@@ -840,13 +840,34 @@ static std::string capture_key(void)
     }
     return got;
 }
+/* One key, one action, as on the launcher's Controls page: the key leaves every other
+ * binding line. Only the chosen row's line was rewritten before, so a key taken from
+ * another row did both (GitHub #28: MOUSE2 on Aim and on Alternate fire). */
 static void keys_set(int row, const std::string& key)
 {
-    KeyRow& r = s_keys[row];
+    const KeyRow r = s_keys[row];
     char line[256]; snprintf(line, sizeof line, "%-10s = %-10s # %s", key.c_str(), r.action.c_str(), r.label.c_str());
-    s_ctl_lines[r.line] = line; r.key = key;
-    if (write_lines("controls.txt", s_ctl_lines)) cellpad_reload_controls();
-    LOG("key binding: %s -> %s (%s)", key.c_str(), r.action.c_str(), r.label.c_str());
+    s_ctl_lines[r.line] = line;
+    std::vector<int> drop;   /* ascending: s_keys is in file order */
+    std::string from;
+    for (const KeyRow& o : s_keys)
+        if (o.line != r.line && !_stricmp(o.key.c_str(), key.c_str())) {
+            drop.push_back(o.line);
+            if (from.empty() && _stricmp(o.label.c_str(), r.label.c_str())) from = o.label;
+        }
+    int at = r.line;
+    for (auto it = drop.rbegin(); it != drop.rend(); ++it) { s_ctl_lines.erase(s_ctl_lines.begin() + *it); if (*it < at) at--; }
+    const bool ok = write_lines("controls.txt", s_ctl_lines);
+    if (ok) cellpad_reload_controls();
+    keys_load();
+    for (int i = 0; ok && i < (int)s_keys.size(); i++) if (s_keys[i].line == at) { s_sel = i; break; }
+    if (s_sel > (int)s_keys.size() + 1) s_sel = (int)s_keys.size() + 1;
+    LOG("key binding: %s -> %s (%s), %d other line(s) for %s removed", key.c_str(), r.action.c_str(), r.label.c_str(),
+        (int)drop.size(), key.c_str());
+    if (ok && !from.empty()) {
+        const std::string t = key + " was removed from \"" + from + "\" and now does \"" + r.label + "\".";
+        r2pf_toast("Key binding moved", t.c_str(), '!');
+    }
 }
 
 static int rows(void)

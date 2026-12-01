@@ -1017,7 +1017,8 @@ static void port_note_layout(uint32_t opts)
             const uint32_t p2 = vm_read32(0x00DED008u - 0x7938u), tbl = p2 ? vm_read32(p2 - 0x7FF0u) : 0u;
             if (tbl && tbl < 0xF0000000u) ea = tbl + idx * 0xA4u + (sep ? 0x290u : 0u);
         }
-        info = 0x100u | (idx & 0xFFu) | (sep << 9);
+        const uint32_t other = vm_read8(opts + (mode == 1 ? 0x32u : 0x31u));
+        info = 0x100u | (idx & 0xFFu) | (sep << 9) | (mode == 1 ? 0u : 0x400u) | ((other & 0xFFu) << 16);
     }
     g_port_layout_info = info;
     g_port_layout_ea = ea;

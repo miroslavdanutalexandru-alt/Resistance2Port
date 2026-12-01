@@ -782,8 +782,9 @@ static u16 kbm_translate(u16 btns, int l2)
         { static u32 last[KBM_LAYOUT_SLOTS], last_info = 0xFFFFFFFFu;
           if (info != last_info || memcmp(last, cur, sizeof cur)) {
               last_info = info; memcpy(last, cur, sizeof cur);
-              char b[600]; int n = snprintf(b, sizeof b, "[controls] keys follow the game's controller layout: preset %u%s%s:",
-                                            info & 0xFF, (info & 0x200) ? ", separate crouch" : "", ok ? "" : " (unreadable, old table used)");
+              char b[600]; int n = snprintf(b, sizeof b, "[controls] keys follow the game's controller layout: preset %u%s%s (byte +0x%X; +0x%X = %u):",
+                                            info & 0xFF, (info & 0x200) ? ", separate crouch" : "", ok ? "" : " (unreadable, old table used)",
+                                            (info & 0x400) ? 0x32u : 0x31u, (info & 0x400) ? 0x31u : 0x32u, (info >> 16) & 0xFFu);
               int moved = 0;
               for (int i = 0; i < KBM_LAYOUT_SLOTS && n < (int)sizeof b - 32; i++)
                   if (cur[i] != kbm_def_layout[i]) { moved++; n += snprintf(b + n, sizeof b - n, " slot%d 0x%04X->0x%04X", i, kbm_def_layout[i], cur[i]); }

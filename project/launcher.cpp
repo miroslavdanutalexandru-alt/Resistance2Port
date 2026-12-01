@@ -1189,9 +1189,27 @@ enum { TG_INVERT = 1 };
 enum { BT_RESET_CTL = 1, BT_RESET_GFX, BT_FOLDER, BT_LOGS, BT_WEB, BT_CONTROLS_TXT, BT_SAVES, BT_SHOTS, BT_RESET_ALL, BT_REBUILD_SHADERS, BT_REPORT, BT_DECK };
 // key capture
 static int g_cap_a = -1, g_cap_k = -1;   // action/slot being captured (-2 = mouse release key)
-static std::wstring g_toast; static DWORD g_toast_until = 0;
+static std::wstring g_toast, g_toast_sub; static DWORD g_toast_until = 0;
 
-static void toast(const std::string& s) { g_toast = W(s); g_toast_until = GetTickCount() + 5000; SetTimer(g_hw, 1, 5100, NULL); }
+static void toast(const std::string& s) { g_toast = W(s); g_toast_sub.clear(); g_toast_until = GetTickCount() + 5000; SetTimer(g_hw, 1, 5100, NULL); }
+
+// GitHub #19 / #28: 0.3.0 pressed the PS3 default buttons, so with the game's controls on a preset that swaps
+// L1 / R2 the advice was Aim on F and Alternate fire on right mouse. Since 0.3.1 keys follow the game's layout
+// and that file feels mirrored; updates keep it (a changed controls.txt). Said at every start while it matches.
+static bool ctl_has(int a, const char* key)
+{
+    for (int k = 0; a >= 0 && k < NSLOT; k++) if (!_stricmp(g_bind[a][k].c_str(), key)) return true;
+    return false;
+}
+static void ctl_note_old_swap()
+{
+    const int aim = act_named("Aim / zoom"), alt = act_named("Alternate fire");
+    if (!ctl_has(aim, "F") || ctl_has(aim, "MOUSE2") || !ctl_has(alt, "MOUSE2")) return;
+    toast("Aim is on F and right mouse is Alternate fire: the old 0.3.0 workaround.");
+    g_toast_sub = W("Keys follow the game's own controller layout since 0.3.1, so this feels swapped. Controls > Restore "
+                    "default controls, or put Aim / zoom on right mouse and Alternate fire on F.");
+    g_toast_until = GetTickCount() + 15000; SetTimer(g_hw, 1, 15100, NULL);
+}
 
 // ---- offline shader scan state (see the shaderscan block above click()) ----
 enum { WM_SCAN_PROGRESS = WM_APP + 0x53, WM_SCAN_DONE };
@@ -1743,7 +1761,7 @@ static void paint(HDC hdc)
             t2 = L"Any key works, including Esc. Click anywhere else to cancel.";
             c1 = C_ACCENT_HOT;
         } else if (!g_toast.empty() && GetTickCount() < g_toast_until) {
-            t1 = g_toast; c1 = C_WARN;
+            t1 = g_toast; t2 = g_toast_sub; c1 = C_WARN;
         } else if (g_hot >= 0 && !g_w[g_hot].help.empty() && g_w[g_hot].t != W_NAV) {
             t1 = W(g_w[g_hot].title); t2 = W(g_w[g_hot].help);
         } else if (g_hot >= 0 && g_w[g_hot].t == W_KEY) {
@@ -2730,6 +2748,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR cmd, int show)
     if (cmd && strstr(cmd, "--scroll ")) g_scroll[g_page] = (float)atof(strstr(cmd, "--scroll ") + 9);
     ShowWindow(g_hw, show);
     UpdateWindow(g_hw);
+    ctl_note_old_swap();
     dist_start(g_hw);                       // launcher_dist.inc: update check, Deck controller
     port_report_start(g_hw, g_dir);         // port_report.cpp
 
