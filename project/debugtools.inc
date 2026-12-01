@@ -1635,7 +1635,8 @@ extern "C" volatile unsigned long long g_pad_release_until;   /* cellPad.c */
 extern "C" volatile long g_pad_getdata_n;                      /* cellPad.c */
 extern "C" volatile long g_fs_guest_reads;                     /* ppu_fs.cpp */
 static void noflip_file_only(const char* s) { if (s_dbg_out) fputs(s, s_dbg_out); }
-/* RSX_STALL_DIAG_MS=<ms> (default 0 = off: a diagnostic; 3000 = the old default): polled from the noflip watchdog thread. When the RSX's
+/* RSX_STALL_DIAG_MS=<ms> (default 5000; 0 = off): polled from the noflip watchdog thread. On by default again (issue #32: the
+ * same freeze in a release build, with nothing in the log to say why). Read-only, a few loads every 250 ms. When the RSX's
  * GET has not moved for that long while PUT is elsewhere (report #153831: the game's "GPU sit and spin
  * timeout" after ~20 min), say once per stall in run.log what the puller sits on -- decoded command at
  * GET, a jump-to-self park or a semaphore acquire with the label's value -- and the raw SPUs' state. */
@@ -1670,7 +1671,7 @@ static DWORD WINAPI noflip_watchdog(LPVOID)
     static const unsigned secs = [] { const char* e = getenv("PORT_NOFLIP_WATCHDOG"); return (e && *e) ? (unsigned)atoi(e) : 5u; }();
     static const unsigned nudge_ms = [] { const char* e = getenv("PORT_NOFLIP_NUDGE"); const int v = (e && *e) ? atoi(e) : 500;
                                           return v <= 0 ? 0u : (unsigned)(v > 5000 ? 5000 : v); }();
-    static const unsigned stall_ms = [] { const char* e = getenv("RSX_STALL_DIAG_MS"); const int v = (e && *e) ? atoi(e) : 0;
+    static const unsigned stall_ms = [] { const char* e = getenv("RSX_STALL_DIAG_MS"); const int v = (e && *e) ? atoi(e) : 5000;
                                           return v <= 0 ? 0u : (unsigned)(v < 500 ? 500 : v); }();
     if (!secs && !stall_ms) return 0;
     diag_thread_register();

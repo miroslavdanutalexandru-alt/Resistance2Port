@@ -1190,12 +1190,18 @@ extern "C" int r2_occ_wait(ppu_context* ctx)
                                            "culling queries without one visible)"
                                          : "flare/glare points with their last exact flag (<= 8 frames old, else not "
                                            "visible); culling queries visible");
-            if (g_nw_on && g_occ_log)
-                fprintf(stderr, "[occ] R2_OCC_NOWAIT=%d: an occlusion set still late after %lld us (R2_OCC_NOWAIT_US) is drawn "
-                                "visible instead of stalling the frame (%s); the next frame drains the RSX once (<= %lld ms, "
-                                "R2_OCC_NOWAIT_DRAIN_MS) so results stay exact. 0 = the game's own wait\n",
-                        g_nw_on, g_nw_us, g_nw_on == 2 ? "per-object and global sets" : "per-object sets 0x001723C8",
-                        g_nw_drain_us / 1000);
+            /* the "off" line only when it really is off: with PORT_HITCH_LOG=0 (the release default) an
+               active R2_OCC_NOWAIT used to fall through to it (issue #32's log) */
+            if (g_nw_on) {
+                if (g_occ_log)
+                    fprintf(stderr, "[occ] R2_OCC_NOWAIT=%d: an occlusion set still late after %lld us (R2_OCC_NOWAIT_US) is drawn "
+                                    "visible instead of stalling the frame (%s); the next frame drains the RSX once (<= %lld ms, "
+                                    "R2_OCC_NOWAIT_DRAIN_MS) so results stay exact. 0 = the game's own wait\n",
+                            g_nw_on, g_nw_us, g_nw_on == 2 ? "per-object and global sets" : "per-object sets 0x001723C8",
+                            g_nw_drain_us / 1000);
+                else
+                    fprintf(stderr, "[occ] R2_OCC_NOWAIT=%d: on (late occlusion sets drawn visible after %lld us)\n", g_nw_on, g_nw_us);
+            }
             else if (nw)
                 fprintf(stderr, "[occ] R2_OCC_NOWAIT: off (needs R2_OCC_BLOCKING=1 and RSX_OCC_SPEC_VISIBLE=0)\n");
         }
