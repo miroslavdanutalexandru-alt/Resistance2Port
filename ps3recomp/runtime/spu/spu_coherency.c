@@ -48,9 +48,21 @@ static __declspec(align(64)) volatile long g_lockline_pair[16];
  * idle job-policy pollers saturate the line and delay every other SPU atomic
  * -- FMOD's mixer task among them, 25-40 ms at a time. */
 SPU_THREAD_LOCAL spu_rt_lane g_spu_rt;
+/* Upstream #666 (MaChInEgUn3): after ~1 ms of spinning (six rounds of 4096
+ * pauses) the waiter sleeps instead. SwitchToThread only hands the core to a
+ * thread queued on this same processor, so with every core busy the waiters
+ * could keep a lower-priority holder off the CPU for tens of milliseconds. A
+ * normal wait is far under a microsecond and never gets here.
+ * SPU_LOCKLINE_SLEEP=0 keeps the plain spin-and-yield. */
+static void spu_lockline_backoff(unsigned* rounds)
+{
+    static int s_sleep = -1;
+    if (s_sleep < 0) { const char* e = getenv("SPU_LOCKLINE_SLEEP"); s_sleep = !(e && e[0] == '0'); }
+    if ((*rounds)++ < 6 || !s_sleep) SwitchToThread(); else Sleep(1);
+}
 void spu_lockline_lock(void)
 {
-    unsigned spins = 0;
+    unsigned spins = 0, rounds = 0;
     if (!_InterlockedExchange(&g_lockline, 1)) return;
     /* contended: on the audio lane, account the wait (spu_coherency.h) */
     LARGE_INTEGER t0; t0.QuadPart = 0;
@@ -58,7 +70,7 @@ void spu_lockline_lock(void)
     do {
         do {
             _mm_pause();
-            if (++spins >= 4096) { spins = 0; SwitchToThread(); if (t0.QuadPart) g_spu_rt.yield_n++; }
+            if (++spins >= 4096) { spins = 0; spu_lockline_backoff(&rounds); if (t0.QuadPart) g_spu_rt.yield_n++; }
         } while (g_lockline);
     } while (_InterlockedExchange(&g_lockline, 1));
     if (t0.QuadPart) {
