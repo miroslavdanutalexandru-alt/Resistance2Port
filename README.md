@@ -635,6 +635,17 @@ Not done, and why: large pages for guest memory (the 4 GB guest reservation is c
 
 Tracy's crash handler is off in this build, because the port's own exception handler commits guest memory on access faults.
 
+### ps3recomp upstream fixes (unreleased)
+
+Runtime fixes taken from upstream ps3recomp (upstream PR numbers in brackets). Where one changes timing, an env switch restores the old behaviour:
+
+- **Atomics** (#758, #522): the PPU reservation registry is now thread-safe, and a `stwcx.`/`stdcx.` whose reservation an SPU write broke while it waited for the line lock now fails as on hardware instead of storing. No switch (bug fixes).
+- **Thread join** (#623): joining a thread waits until its host thread has really ended before its slot is freed; joining yourself is `EDEADLK` and a second joiner `EINVAL`. No switch.
+- **Event queues** (#804, #794): a new queue is only visible once it is fully set up, and destroying a queue releases its waiters (`CELL_ECANCELED`) and waits for threads still using it before freeing it, instead of pulling the lock out from under them. `PS3_EVQ_DESTROY_LEGACY=1` = the old immediate destroy.
+- **SPU line lock** (#666): a wait longer than about 1 ms sleeps instead of only yielding, so a lower-priority holder gets a core. `SPU_LOCKLINE_SLEEP=0` = old.
+- **SPURS task signal wait** (#894): a parked task re-checks its signal every 2 ms instead of every second, so a missed wake-up costs 2 ms, not a 1 s freeze. `PS3RECOMP_SPU_SIGNAL_POLL_MS=<ms>` (1 to 1000, `1000` = old).
+- **Faster lookups** (#634): per-thread caches for import (HLE) dispatch, indirect calls and the profiler's call-site lookup. Same results, no switch.
+
 ### GoW Ascension adoptions
 
 Switches taken from the MIT-licensed God of War: Ascension recomp (see `THIRD_PARTY_NOTICES.md`). Each can be set back to the old behaviour.
