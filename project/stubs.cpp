@@ -1498,14 +1498,16 @@ extern "C" double r2_frame_period(double f1)
     return 0.0001;   /* the game's own wait then never holds the frame */
 }
 
-/* the hero's controller is controller 0 (pad port 0 = keyboard & mouse)? */
+extern "C" int cellpad_kbm_guest_port(int* only_kbm);   /* cellPad.c */
+/* the hero's controller is the keyboard & mouse's guest port? (0, or 1 with
+ * PAD_P2_KEYBOARD, where player 1's controller is port 0: issue #49) */
 static int r2ml_is_pad0(uint32_t slot)
 {
     const uint32_t t = vm_read32(0x00DED008u - 0x7E98u); if (!t) return 1;
     const uint32_t p = vm_read32(t - 0x8000u);            if (!p) return 1;
     const uint32_t base = vm_read32(p);                   if (!base) return 1;
     if (slot < base || slot >= base + 8u * 0x1AC4u) return 1;   /* unknown: don't block */
-    return slot - base < 0x1AC4u;
+    return (slot - base) / 0x1AC4u == (uint32_t)cellpad_kbm_guest_port(NULL);
 }
 extern "C" volatile double g_ml_sens_y;   /* cellPad.c: PAD_MOUSE_SENS_Y */
 /* cellPad.c (SDL3): gyro aiming with player 1's controller, taken here like
