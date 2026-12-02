@@ -10,6 +10,8 @@ This is a **beta**. The campaign has been played through the opening Iceland lev
 
 ## Unreleased (after 0.3.2-beta)
 
+### Fixes
+- **Frame-time report: shader preload, loading screens and menus no longer count as gameplay.** With `PORT_FRAMETIME=1` the report counted every present, so the shader-preload screen (400-700 ms per frame), loading screens and menus pulled the 1% low and the worst frame down (one R3 report: 1% low 2.5 fps, worst 998 ms, nearly all of it preload). These frames, and the first frame after them, are now left out of the numbers and listed on their own `excluded:` line; real hitches during play (including hangs of 1 s or more) are still shown. The report also says how long the first frame took. `PORT_FT_EXCLUDE=0` restores the old counting. *Not yet tested in game.*
 ### New options
 - **Unlock all extras (cheat, off by default).** Launcher > Advanced > *Cheats (single player)* > *Unlock all extras*, also in F9 (`PORT_CHEAT_UNLOCK=1`). The RPCS3 patch *Unlock All Extras*: the main menu treats the campaign as completed, so Superhuman difficulty, arcade mode and the hybrid weapons are open (it shows the next time the main menu loads). The cheat writes nothing to your save, but **anything the game saves while it is on (for example progress on Superhuman) stays in that save for good**; use a separate save if you care. Not online or in a benchmark run. Trophies are off until the game is restarted. `tools\hooks\r2.json` changed, so the PowerPC code is regenerated once on update. *Not yet tested in game.*
 ## Unreleased

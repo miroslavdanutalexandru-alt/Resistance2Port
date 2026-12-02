@@ -33,6 +33,10 @@ extern "C" uint32_t ppu_prof_resolve_host(void* ra);   /* ppu_loader.cpp: host p
 extern "C" int r2rsx_enabled(void);
 extern "C" uint64_t r2rsx_last_flip_time(void);
 extern "C" void rsx_null_refresh_restore_on_crash(void);   /* rsx_null_backend.c: PORT_REFRESH_SWITCH */
+extern "C" int rsx_null_backend_splash_active(void);       /* rsx_null_backend.c: start-up screen up */
+extern "C" volatile unsigned long long g_r2_hero_ms;       /* stubs.cpp: a hero update last ran (in play) */
+extern "C" volatile unsigned long long g_kbm_mouse_abs;   /* cellPad.c: total mouse travel */
+extern "C" volatile int g_ml_fed_rx, g_ml_fed_ry;          /* cellPad.c: right stick fed to the game */
 
 static uint64_t r2c_frames(void) { return (uint64_t)(ULONG)r2_game_frames; }
 static uint64_t r2c_rsx(void) { return r2rsx_enabled() ? r2rsx_last_flip_time() : 0; }
@@ -161,6 +165,11 @@ static void r2_crash_init(void)
     f.title = c.title;
     f.paused = r2c_paused;
     f.pause_gen = [](void) -> long { return g_port_pause_gen; };
+    f.preload = rsx_null_backend_splash_active;   /* start-up screen: renderer start + shader preload */
+    f.play_ms = [](void) -> unsigned long long {   /* hero update (stubs.cpp r2_mouselook_pre) or look input */
+        static port_ft::PlayInput in;
+        return port_ft::play_tick(&in, g_r2_hero_ms, g_kbm_mouse_abs, g_ml_fed_rx, g_ml_fed_ry, GetTickCount64());
+    };
     port_ft_init(f);
 }
 #else

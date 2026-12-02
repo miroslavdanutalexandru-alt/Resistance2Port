@@ -1089,6 +1089,8 @@ extern "C" void port_mouselook(uint32_t player)
  * drives the emulated right stick (cellPad.c). */
 extern "C" volatile unsigned long long g_r2_look_ms;
 volatile unsigned long long g_r2_look_ms = 0;
+extern "C" volatile unsigned long long g_r2_hero_ms;
+volatile unsigned long long g_r2_hero_ms = 0;   /* any hero update ran (in play), also with mouse_look=stick: port_frametime.h */
 static int s_r2ml_sx = 0, s_r2ml_sy = 0, s_r2ml_bad_x = 0, s_r2ml_bad_y = 0, s_r2ml_saved = 0;
 static uint32_t s_r2ml_hero = 0;      /* set by the pre hook for this frame's call */
 static float s_r2ml_zoom = 1.0f;
@@ -1619,6 +1621,7 @@ extern "C" void r2_mouselook_pre(ppu_context* ctx, uint32_t hero, uint32_t slot,
 {
     aim_assist_apply(hero, slot);
     s_r2ml_hero = 0;
+    if (hero) g_r2_hero_ms = GetTickCount64();
     if (!g_ml_mode || !hero || !r2ml_is_pad0(slot)) return;
     g_r2_look_ms = GetTickCount64();
     r2ml_load();

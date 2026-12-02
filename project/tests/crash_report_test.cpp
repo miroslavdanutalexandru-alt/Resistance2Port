@@ -348,6 +348,36 @@ static std::string zip_read(const std::wstring& zip, const char* member, const s
     return slurp(scratch + "\\" + m);
 }
 
+/* port_frametime.h: the recorder's walk through the phases (port_ft_present): a phase at each present
+ * (phase_at), each interval classified by the phases at both ends (stats_interval); times in ms */
+struct FtSim { port_ft::Stats* s; int prev; uint64_t prev_play, now; };
+static void ft_sim(FtSim* m, double ms, int preload, uint64_t play)
+{
+    m->now += (uint64_t)ms;
+    const int ph = port_ft::phase_at(preload, 1, play, m->prev_play, m->now);
+    port_ft::stats_interval(m->s, m->prev, ph, ms, m->now / 1000.0);
+    m->prev = ph;
+    m->prev_play = play;
+}
+/* shader preload (5 x 500 ms, then an 800 ms first frame), 200 frames of play and a 300 ms in-play hitch,
+ * a loading screen (the in-play tick stops: in play for 1.5 s more, then 7 frames, a 3 s freeze and the first
+ * frame back are left out), a 1.2 s in-play hang (a stall) and 100 frames of play */
+static void ft_sim_session(port_ft::Stats* s)
+{
+    using namespace port_ft;
+    FtSim m = { s, PH_PRELOAD, 0, 10000 };
+    for (int i = 0; i < 5; i++) ft_sim(&m, 500.0, 1, 0);
+    ft_sim(&m, 800.0, 0, m.now + 800);
+    for (int i = 0; i < 200; i++) ft_sim(&m, 16.0, 0, m.now + 16);
+    ft_sim(&m, 300.0, 0, m.now + 300);
+    const uint64_t last = m.now;
+    for (int i = 0; i < 100; i++) ft_sim(&m, 16.0, 0, last);
+    ft_sim(&m, 3000.0, 0, last);
+    ft_sim(&m, 40.0, 0, m.now + 40);
+    ft_sim(&m, 1200.0, 0, m.now + 1200);
+    for (int i = 0; i < 100; i++) ft_sim(&m, 16.0, 0, m.now + 16);
+}
+
 /* port_frametime.h (stats, report, marker, file rotation) and savedata_backup.h (backup rotation) */
 static port_ft::Stats g_fts;
 static char g_ftbuf[64 * 1024];
@@ -388,6 +418,24 @@ static void frametime_backup_tests(const std::string& work)
     const size_t hn = hook_warning(75.0, 0, hw, sizeof hw);
     check(hn && has(hw, "present hook") && has(hw, "75 s") && !hook_warning(75.0, 1, hw, sizeof hw) && !hook_warning(30.0, 0, hw, sizeof hw),
           "frametime: missing-present-hook warning only after 60 s with no presents");
+    memset(s, 0, sizeof *s);
+    ft_sim_session(s);
+    s->first_t = 4.5f;
+    check(s->n == 200 + 1 + 93 + 100 && s->max == 300.0 && s->stalls == 1 && s->ex_n[EX_PRELOAD] == 6 &&
+          fabs(s->ex_ms[EX_PRELOAD] - 3300.0) < 0.01 && s->ex_n[EX_IDLE] == 9 && fabs(s->ex_ms[EX_IDLE] - 3152.0) < 0.01,
+          "frametime: preload, loading screen and the first frame after them left out; in-play hitch and hang kept",
+          port_report::fmt("n=%llu max=%.1f stalls=%u pre=%llu/%.0f idle=%llu/%.0f", (unsigned long long)s->n, s->max, s->stalls,
+                           (unsigned long long)s->ex_n[EX_PRELOAD], s->ex_ms[EX_PRELOAD], (unsigned long long)s->ex_n[EX_IDLE], s->ex_ms[EX_IDLE]));
+    const std::string exr(g_ftbuf, format_report(s, &in, "", g_ftbuf, sizeof g_ftbuf));
+    check(has(exr, "excluded:  shader preload 3.3 s (6 frames), menus / loading / movies 3.2 s (9 frames)") &&
+          has(exr, "first frame: 4.5 s") && has(exr, "worst       300.00 ms"), "frametime: report shows the excluded time apart", exr);
+    PlayInput pi = {};
+    const uint64_t p0 = play_tick(&pi, 100, 500, 0, 0, 1000), p1 = play_tick(&pi, 100, 500, 0, 0, 2000);
+    const uint64_t p2 = play_tick(&pi, 100, 600, 0, 0, 3000), p3 = play_tick(&pi, 100, 600, 40, 0, 4000);
+    check(p0 == 100 && p1 == 100 && p2 == 3000 && p3 == 4000 && play_tick(&pi, 5000, 600, 0, 0, 5000) == 5000 &&
+          phase_at(0, 0, 0, 0, 9000) == PH_PLAY && phase_at(1, 1, 8999, 0, 9000) == PH_PRELOAD,
+          "frametime: look input (turrets, vehicles) counts as play; no tick = play",
+          port_report::fmt("%llu %llu %llu %llu", (unsigned long long)p0, (unsigned long long)p1, (unsigned long long)p2, (unsigned long long)p3));
 
     const char bn[][SDBK_NAME] = { "20250101_000003", "20250101_000001", "20250101_000001_2", "notes", "20250101_000002.tmp",
                                    "20250101_000004", "20250101_000005", "20250101_000006" };

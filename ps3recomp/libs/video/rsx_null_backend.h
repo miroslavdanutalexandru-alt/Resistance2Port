@@ -72,6 +72,8 @@ void  rsx_null_backend_suppress_present(int on);
 int   rsx_null_backend_splash(int step, int steps, unsigned done, unsigned total);
 /* 1 once the user pressed Esc / Space / Enter or clicked during the screen. */
 int   rsx_null_backend_splash_skip(void);
+/* nonzero while the start-up screen is up (renderer start, shader preload) */
+int   rsx_null_backend_splash_active(void);
 /* 0: the renderer presents the start-up screen into its swap chain itself; this window keeps
  * the splash state, the skip keys and the caption but paints nothing (no GDI over the swap
  * chain). 1 (default): GDI paints the screen. */
