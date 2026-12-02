@@ -8,6 +8,17 @@ A native PC port of *Resistance 2* (PS3) built by static recompilation: the game
 
 This is a **beta**. The campaign has been played through the opening Iceland levels on one PC (Ryzen 5 5600X, GeForce RTX 5070, Windows 11). Later levels are untested. Please report what you find (see *Reporting problems*).
 
+## Unreleased
+
+### Experimental (opt-in, off by default)
+
+- `SPU_LLPOLL_PARK=1`: rawSPU0 sleeps while its job queue is empty instead of re-reading it millions of times a second. It wakes as soon as the queue is written, or after 200 µs at the latest (`SPU_LLPOLL_PARK_US`). Should free most of one CPU core. `SPU_LLPOLL_PARK_STATS=1` shows how often it slept and woke.
+- `PS3_USLEEP_WATCH_HOLD_US=2000`: the main thread's wait for SPU jobs stays asleep in one go (re-checking every 128 µs itself) instead of returning to the game after every 128 µs timeout.
+
+### Technical details
+
+- The dd413 triangle-cull native kernel (`R2_NATIVE_JOBS` bit 5, on since earlier builds) was re-verified bit-exact against the translated code with a rebuilt offline harness (`tools\native_jobs\build_cull.bat`, 63000 random cases, 0 mismatches).
+
 ## 0.3.2-beta (2026-11-28)
 
 An update on top of 0.3.1: the AMD sky ghost, walking above 60 fps, the stuck elevators, the quarter-frame flicker, the water slowdown, frozen dead enemies and the slowdown in the last Chicxulub domes, Frame Generation at its full real frame rate with less ghosting, real surround sound, a choice of ambient occlusion and game files on another drive. Run Setup over your install (or use *Update now* in the launcher); your settings, saves and game copy are kept. **This update changes the generated game code, so Setup / *Update now* regenerates the PowerPC code once: expect 10 to 25 minutes before the build itself starts.** Tested in game for this release: the AMD sky ghost (#16, on a Radeon 780M), walking above 60 fps (#21) and the quarter-frame water flicker (#27). Items marked *Not yet tested* are new and have not been played with yet; please report how they work.

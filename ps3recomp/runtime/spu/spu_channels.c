@@ -1070,6 +1070,130 @@ static SPU_THREAD_LOCAL unsigned t_llpoll_same;
 static SPU_THREAD_LOCAL uint8_t t_llpoll_prev[MFC_ATOMIC_LINE];
 static SPU_THREAD_LOCAL unsigned t_llfast_run;   /* consecutive lock-free GETLLAR re-reads */
 
+/* SPU_LLPOLL_PARK: park a GETLLAR spin-poller instead of spinning.
+ *
+ * R2's rawSPU0 job kernel (image rawprogA, 0xCE8) re-issues GETLLAR on the
+ * same line ~5.5M times a second while its queue is empty: ~86% of a host
+ * core, even with SPU_FAST_LLPOLL's pauses. Its decision word (LS[LS[0x1B600]]
+ * = 0x1B5B0) lies inside the line it re-reads, so the answer can only change
+ * when the line is written -- and every writer of a reserved line (PPU coherent
+ * store, PUTLLC/PUTLLUC, coherent DMA PUT, HLE sync) clears resv_valid and
+ * calls spu_ch_wake (spu_coherency.c). Mailbox, signal and raw-SPU stop
+ * writes call spu_ch_wake too.
+ *
+ * So after SPU_LLPOLL_PARK_AFTER (default 256) unchanged lock-free re-reads,
+ * the next GETLLAR first waits on a per-thread event that spu_ch_wake sets,
+ * with a high-resolution timer as the bound (SPU_LLPOLL_PARK_US, default 200):
+ * a write that notifies nobody (PORT_NOTIFY_ALL_WRITES off, a PPU store
+ * straight into raw-SPU LS) costs at most that much latency. The wait runs
+ * BEFORE the read, as the pauses above do, never between a GETLLAR and its
+ * PUTLLC. A parked SPU re-reads the line afterwards as usual; a write that
+ * landed meanwhile already cleared the reservation, so the read takes the
+ * locked path and sees it.
+ *
+ * SPU_LLPOLL_PARK=1 parks raw SPUs only (R2's rawSPU0), =2 any SPU thread,
+ * 0/unset = off. SPU_LLPOLL_PARK_STATS=1 prints a 10 s summary. */
+extern int spu_raw_stop_requested(const spu_context*);
+#define SPU_PARK_SLOTS 16
+typedef struct { spu_context* volatile ctx; volatile long armed; HANDLE ev; } spu_park_slot;
+static spu_park_slot s_park[SPU_PARK_SLOTS];
+static volatile long s_park_used, s_park_n;
+static int s_park_mode = -1;
+static unsigned s_park_after = 256, s_park_us = 200;
+static int s_park_stats;
+static volatile long long s_pk_wait, s_pk_woken, s_pk_tmo, s_pk_miss, s_pk_skip, s_pk_next;
+static SPU_THREAD_LOCAL long t_park_slot = -1;
+static SPU_THREAD_LOCAL HANDLE t_park_timer;
+
+static void spu_park_kick(spu_context* ctx)
+{
+    long n = s_park_used; if (n > SPU_PARK_SLOTS) n = SPU_PARK_SLOTS;
+    for (long i = 0; i < n; i++) {
+        spu_park_slot* s = &s_park[i];
+        if (s->ctx == ctx && s->armed && InterlockedExchange(&s->armed, 0)) SetEvent(s->ev);
+    }
+}
+
+static int spu_park_cfg(void)
+{
+    if (__builtin_expect(s_park_mode >= 0, 1)) return s_park_mode;
+    const char* e = getenv("SPU_LLPOLL_PARK");
+    const char* a = getenv("SPU_LLPOLL_PARK_AFTER");
+    const char* u = getenv("SPU_LLPOLL_PARK_US");
+    const char* st = getenv("SPU_LLPOLL_PARK_STATS");
+    if (a && *a && atoi(a) > 0) s_park_after = (unsigned)atoi(a);
+    if (u && *u && atoi(u) > 0) { int v = atoi(u); s_park_us = (unsigned)(v < 20 ? 20 : v > 5000 ? 5000 : v); }
+    s_park_stats = st && *st && *st != '0';
+    int m = (e && *e) ? atoi(e) : 0;
+    m = m < 0 ? 0 : m > 2 ? 2 : m;
+    if (m) fprintf(stderr, "[spu-llpark] SPU_LLPOLL_PARK=%d (%s) after %u unchanged re-reads, max %u us\n",
+                   m, m == 1 ? "raw SPUs" : "all SPUs", s_park_after, s_park_us);
+    s_park_mode = m;
+    return m;
+}
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+/* Wait until the reservation on `ea` is lost, a channel producer wakes this
+ * SPU, or the timer runs out. Called before a GETLLAR re-read. */
+static void spu_llpoll_park(spu_context* ctx, uint32_t ea)
+{
+    if (t_park_slot == -1) {
+        t_park_slot = -2;
+        const long i = InterlockedIncrement(&s_park_used) - 1;
+        if (i < SPU_PARK_SLOTS) {
+            HANDLE ev = CreateEventW(NULL, FALSE, FALSE, NULL);
+            t_park_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_MANUAL_RESET |
+                                                  CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+            if (!t_park_timer) t_park_timer = CreateWaitableTimerW(NULL, TRUE, NULL);
+            if (ev && t_park_timer) { s_park[i].ev = ev; t_park_slot = i; }
+        }
+    }
+    if (t_park_slot < 0) return;
+    spu_park_slot* s = &s_park[t_park_slot];
+    s->ctx = ctx;
+    InterlockedIncrement(&s_park_n);
+    InterlockedExchange(&s->armed, 1);
+    /* Armed (full barrier), then re-check: a producer that changed state
+     * before the arm is seen here, one after it sets the event. */
+    if (!ctx->resv_valid || ctx->resv_ea != ea ||
+        (ctx->event_status & ctx->event_mask) ||
+        ctx->ch_in_mbox.count || ctx->rcv_evt_n ||
+        ctx->ch_sig_notify[0].count || ctx->ch_sig_notify[1].count ||
+        (ctx->ls != ctx->ls_store && spu_raw_stop_requested(ctx))) {
+        InterlockedIncrement64(&s_pk_skip);
+    } else {
+        InterlockedIncrement64(&s_pk_wait);
+        LARGE_INTEGER due; due.QuadPart = -(LONGLONG)s_park_us * 10;
+        SetWaitableTimer(t_park_timer, &due, 0, NULL, NULL, FALSE);
+        HANDLE hs[2] = { s->ev, t_park_timer };
+        if (WaitForMultipleObjects(2, hs, FALSE, s_park_us / 1000 + 20) == WAIT_OBJECT_0) {
+            InterlockedIncrement64(&s_pk_woken);
+        } else {
+            InterlockedIncrement64(&s_pk_tmo);
+            /* the line changed with nobody notified: the timer caught it */
+            if (s_park_stats && ctx->resv_valid && memcmp(vm_base + ea, ctx->resv_line, 128))
+                InterlockedIncrement64(&s_pk_miss);
+        }
+    }
+    /* a waker that already disarmed may still set the event: drop it */
+    if (!InterlockedExchange(&s->armed, 0)) WaitForSingleObject(s->ev, 0);
+    InterlockedDecrement(&s_park_n);
+    if (s_park_stats) {
+        LARGE_INTEGER now, f; QueryPerformanceCounter(&now);
+        if (now.QuadPart >= s_pk_next) {
+            QueryPerformanceFrequency(&f);
+            const long long nx = now.QuadPart + 10 * f.QuadPart, prev = s_pk_next;
+            if (InterlockedCompareExchange64(&s_pk_next, nx, prev) == prev && prev)
+                fprintf(stderr, "[spu-llpark] 10 s: %lld parks, %lld woken, %lld timed out (%lld with an unnotified change), %lld skipped\n",
+                        (long long)InterlockedExchange64(&s_pk_wait, 0), (long long)InterlockedExchange64(&s_pk_woken, 0),
+                        (long long)InterlockedExchange64(&s_pk_tmo, 0), (long long)InterlockedExchange64(&s_pk_miss, 0),
+                        (long long)InterlockedExchange64(&s_pk_skip, 0));
+        }
+    }
+}
+
 static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
 {
     /* Classify FIRST. Every MFC_Cmd write lands here, and only the switch at
@@ -1267,6 +1391,10 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
             s_bo = v;
         }
         if (s_bo && t_llfast_run >= s_bo_after) for (int k = 0; k < s_bo; k++) _mm_pause();
+        if (t_llfast_run >= s_park_after && spu_park_cfg() &&
+            (s_park_mode == 2 || (ctx->ls != ctx->ls_store && ctx->spu_id < 8)) &&
+            ctx->resv_valid && ctx->resv_ea == ea)
+            spu_llpoll_park(ctx, ea);
         /* Re-read of a line this SPU already holds: lock-free seqlock copy
          * (spu_coherency.c). Same snapshot and reservation as the locked path. */
         if (spu_coh_llar_fast(ctx, ea, ls)) {
@@ -1779,7 +1907,11 @@ void spu_ch_wake(spu_context* ctx)
     if (s_wl) {
         AcquireSRWLockExclusive((SRWLOCK*)&ctx->ch_wait_lock);
         ReleaseSRWLockExclusive((SRWLOCK*)&ctx->ch_wait_lock);
-    }
+    } else if (s_park_n) MemoryBarrier();
+    /* SPU_LLPOLL_PARK: the lock above is a full barrier, so the producer's
+     * state is visible before we read the park flags (the parker arms, then
+     * re-checks). */
+    if (s_park_n) spu_park_kick(ctx);
     WakeAllConditionVariable((CONDITION_VARIABLE*)&ctx->ch_wait_cv);
 }
 

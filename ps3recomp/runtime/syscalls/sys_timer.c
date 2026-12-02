@@ -208,7 +208,8 @@ void ps3_guest_mem_notify_put(uint32_t ea)
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
 static volatile long s_watch_on = -1, s_watch_max_us = 0;   /* 0 = the guest's usec */
-static volatile long long s_wst_wait, s_wst_woken, s_wst_tmo, s_wst_ready, s_wst_next;
+static volatile long s_watch_hold_us = 0;   /* PS3_USLEEP_WATCH_HOLD_US, 0 = off */
+static volatile long long s_wst_wait, s_wst_woken, s_wst_tmo, s_wst_ready, s_wst_next, s_wst_held;
 static void ps3_watch_widen(uint32_t lo, uint32_t hi)
 {
     for (;;) {
@@ -228,9 +229,12 @@ static int ps3_usleep_watch_wait(void* ctx, uint64_t usec, int* early)
         const char* m = getenv("PS3_USLEEP_WATCH_MAX_US");
         long v = m && *m ? atol(m) : 0;
         s_watch_max_us = v <= 0 ? 0 : v < 50 ? 50 : v;
+        const char* h = getenv("PS3_USLEEP_WATCH_HOLD_US");
+        long hv = h && *h ? atol(h) : 0;
+        s_watch_hold_us = hv <= 0 ? 0 : hv > 20000 ? 20000 : hv;
         s_watch_on = ps3_perf_on("PS3_USLEEP_WATCH", 1);
-        fprintf(stderr, "[usleep] PS3_USLEEP_WATCH=%ld (max %ld us, 0 = the guest's usleep time; hook %s)\n", s_watch_on, s_watch_max_us,
-                g_ps3_usleep_watch ? "set" : "none");
+        fprintf(stderr, "[usleep] PS3_USLEEP_WATCH=%ld (max %ld us, 0 = the guest's usleep time; hold %ld us; hook %s)\n", s_watch_on, s_watch_max_us,
+                s_watch_hold_us, g_ps3_usleep_watch ? "set" : "none");
     }
     int (*hook)(void*, uint32_t*, uint32_t*) = g_ps3_usleep_watch;
     if (!s_watch_on || !hook) return 0;
@@ -260,26 +264,37 @@ static int ps3_usleep_watch_wait(void* ctx, uint64_t usec, int* early)
         ps3_watch_slot* s = &s_watch[t_ws];
         s->lo = lo; s->hi = hi;
         InterlockedIncrement(&s_watch_n);
-        InterlockedExchange(&s->armed, 1);
-        /* armed (full barrier), then re-check: a store that landed before the
-         * arm is seen here, one after it sets the event */
-        uint32_t l2, h2;
-        if (hook(ctx, &l2, &h2) == 2) {
-            InterlockedIncrement64(&s_wst_ready);
-            *early = 1;
-        } else {
-            const uint64_t us = !s_watch_max_us ? usec : usec > (uint64_t)s_watch_max_us ? usec : (uint64_t)s_watch_max_us;
-            LARGE_INTEGER due; due.QuadPart = -(LONGLONG)us * 10;
-            SetWaitableTimer(t_wtimer, &due, 0, NULL, NULL, FALSE);
-            HANDLE hs[2] = { s->ev, t_wtimer };
-            if (WaitForMultipleObjects(2, hs, FALSE, (DWORD)(us / 1000 + 20)) == WAIT_OBJECT_0) {
-                InterlockedIncrement64(&s_wst_woken);
+        const uint64_t us = !s_watch_max_us ? usec : usec > (uint64_t)s_watch_max_us ? usec : (uint64_t)s_watch_max_us;
+        /* PS3_USLEEP_WATCH_HOLD_US: on a timeout, keep waiting here (one more
+         * guest interval at a time, the predicate re-checked before each)
+         * instead of returning to the guest loop only for it to re-check and
+         * sleep again. Bounded by the hold time, so the guest's own 2 s
+         * watchdog in that loop still runs; 0 (default) = one interval. */
+        uint64_t held = 0;
+        for (;;) {
+            InterlockedExchange(&s->armed, 1);
+            /* armed (full barrier), then re-check: a store that landed before the
+             * arm is seen here, one after it sets the event */
+            uint32_t l2, h2;
+            if (hook(ctx, &l2, &h2) == 2) {
+                InterlockedIncrement64(&s_wst_ready);
                 *early = 1;
-            } else InterlockedIncrement64(&s_wst_tmo);
+            } else {
+                LARGE_INTEGER due; due.QuadPart = -(LONGLONG)us * 10;
+                SetWaitableTimer(t_wtimer, &due, 0, NULL, NULL, FALSE);
+                HANDLE hs[2] = { s->ev, t_wtimer };
+                if (WaitForMultipleObjects(2, hs, FALSE, (DWORD)(us / 1000 + 20)) == WAIT_OBJECT_0) {
+                    InterlockedIncrement64(&s_wst_woken);
+                    *early = 1;
+                } else InterlockedIncrement64(&s_wst_tmo);
+            }
+            /* a notifier that already disarmed the slot may still set the event:
+             * drop that so the next wait is not cut short */
+            if (!InterlockedExchange(&s->armed, 0)) WaitForSingleObject(s->ev, 0);
+            held += us;
+            if (*early || held >= (uint64_t)s_watch_hold_us) break;
+            InterlockedIncrement64(&s_wst_held);
         }
-        /* a notifier that already disarmed the slot may still set the event:
-         * drop that so the next wait is not cut short */
-        if (!InterlockedExchange(&s->armed, 0)) WaitForSingleObject(s->ev, 0);
         InterlockedDecrement(&s_watch_n);
     }
     LARGE_INTEGER now, f; QueryPerformanceCounter(&now);
@@ -287,9 +302,10 @@ static int ps3_usleep_watch_wait(void* ctx, uint64_t usec, int* early)
         QueryPerformanceFrequency(&f);
         const long long nx = now.QuadPart + 10 * f.QuadPart, prev = s_wst_next;
         if (InterlockedCompareExchange64(&s_wst_next, nx, prev) == prev && prev && !g_port_hitch.off) {   /* PORT_HITCH_LOG=1 */
-            fprintf(stderr, "[usleep-watch] 10 s: %lld waits, %lld woken by the writer, %lld timed out, %lld already done\n",
+            fprintf(stderr, "[usleep-watch] 10 s: %lld waits, %lld woken by the writer, %lld timed out, %lld already done, %lld held in host\n",
                     (long long)InterlockedExchange64(&s_wst_wait, 0), (long long)InterlockedExchange64(&s_wst_woken, 0),
-                    (long long)InterlockedExchange64(&s_wst_tmo, 0), (long long)InterlockedExchange64(&s_wst_ready, 0));
+                    (long long)InterlockedExchange64(&s_wst_tmo, 0), (long long)InterlockedExchange64(&s_wst_ready, 0),
+                    (long long)InterlockedExchange64(&s_wst_held, 0));
         }
     }
     return 1;
