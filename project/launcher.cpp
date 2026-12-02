@@ -480,6 +480,12 @@ static void register_pc_options()
                "In the game, Ctrl+F1 toggles God mode and Ctrl+F2 Infinite ammo and grenades. Off: only this page and "
                "the F9 menu change them.",
                "PORT_CHEAT_KEYS", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "cheat_unlock", "Unlock all extras",
+               "The main menu treats the campaign as completed, so Superhuman difficulty, arcade mode and the hybrid "
+               "weapons are open (the RPCS3 \"Unlock All Extras\" patch). The cheat itself does not write your save, but "
+               "anything the game saves while it is on (for example progress on Superhuman) stays in that save. Not "
+               "online or in a benchmark run. Trophies are off until the game is restarted.",
+               "PORT_CHEAT_UNLOCK", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "trophytoast", "Trophy notifications",
                "A small notification in the corner of the game window when you earn a trophy. Trophies are always "
                "recorded (see the Trophies page).",

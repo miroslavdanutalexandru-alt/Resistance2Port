@@ -100,6 +100,49 @@ extern "C" int r2_cheat_set(int which, int on)
 }
 extern "C" int r2_cheat_toggle(int which) { return r2_cheat_set(which, -1); }
 
+/* ---- Unlock all extras (PORT_CHEAT_UNLOCK) ----
+ * The RPCS3 patch.yml "Unlock All Extras" (digant73) for BCES00226 / BCUS98120
+ * 1.00 (PPU-08da3b60..., our EBOOT): 0x00271CF4 beq -> b. func_00271CB0 is the main
+ * menu's Lua init; on that path it sets c_completedPlaythrough, superHumanUnlocked,
+ * arcadeModeUnlocked and pimpHybridWeaponsUnlocked to 1 instead of reading the
+ * profile. The hook (tools/hooks/r2.json) takes that branch while this is on, so
+ * it shows the next time the main menu is built. The save is not written by it.
+ * Trophies are off until restart once it has been on; never online / benchmark. */
+extern "C" volatile int g_r2_unlock = 0;
+static int s_unlock_init = 0;
+static void unlock_init(void)
+{
+    if (s_unlock_init) return;
+    s_unlock_init = 1;
+    if (!env_on("PORT_CHEAT_UNLOCK")) return;
+    if (const int why = cheats_blocked()) {
+        fprintf(stderr, "[unlock] %s: unlock all extras is off\n", why == 1 ? "benchmark run" : "online (PORT_ONLINE)");
+        return;
+    }
+    g_r2_unlock = 1;
+    block_trophies();
+    fprintf(stderr, "[unlock] all extras unlocked (PORT_CHEAT_UNLOCK)\n");
+}
+/* on: 1 / 0. Returns the new state, -1 in a benchmark run, -2 with online on (F9 row). */
+extern "C" int r2_unlock_set(int on)
+{
+    unlock_init();
+    if (const int why = cheats_blocked()) return -why;
+    on = on ? 1 : 0;
+    if (on) block_trophies();
+    if (g_r2_unlock != on) fprintf(stderr, "[unlock] all extras %s\n", on ? "unlocked" : "back to the save's own");
+    g_r2_unlock = on;
+    return on;
+}
+/* main menu init hook: 1 = take the "campaign completed" branch */
+extern "C" int r2_unlock_extras(void)
+{
+    unlock_init();
+    if (!g_r2_unlock) return 0;
+    fprintf(stderr, "[unlock] main menu: Superhuman, arcade mode and hybrid weapons unlocked\n");
+    return 1;
+}
+
 static const uint64_t R2_TOC = 0x00DED008ULL;
 
 static uint64_t gcall(ppu_context* c, void (*f)(ppu_context*), uint64_t a, uint64_t b = 0, uint64_t d = 0)
