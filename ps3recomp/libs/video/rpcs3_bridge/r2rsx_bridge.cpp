@@ -887,10 +887,12 @@ namespace
 			}
 			// RSX_FIFO_HOOKS_FAST: FIFO packets and the housekeeping split (each bucket includes nested od scopes)
 			bp("[r2rsx-prof]   fifo: run_FIFO calls %.0f/f (%.1f methods each) | housekeeping runs %.1f/f (interrupt-forced %.1f/f, draw-light %.1f/f): "
-				"context %.3f + local task %.3f + zcull %.3f + labels %.3f + host dma %.3f ms/f\n",
+				"context %.3f + local task %.3f + zcull %.3f + labels %.3f + host dma %.3f ms/f | crit-flush checks skipped (RSX_HK_ZCULL_FAST) %.1f/f | "
+				"unprotect split ms/f: protect %.3f (%.1f ranges/f) + discard %.3f\n",
 				dx(r2prof::fifo_packets) / fr, dx(r2prof::fifo_methods) / std::max(dx(r2prof::fifo_packets), 1.0),
 				dx(r2prof::hk_runs) / fr, dx(r2prof::hk_irq) / fr, dx(r2prof::hk_light) / fr, dx(r2prof::hk_ctx_ns) / ms, dx(r2prof::hk_local_ns) / ms,
-				dx(r2prof::hk_zcull_ns) / ms, dx(r2prof::hk_labels_ns) / ms, dx(r2prof::hk_dma_ns) / ms);
+				dx(r2prof::hk_zcull_ns) / ms, dx(r2prof::hk_labels_ns) / ms, dx(r2prof::hk_dma_ns) / ms,
+				dx(r2prof::hk_crit_skip) / fr, dx(r2prof::unp_protect_ns) / ms, dx(r2prof::unp_ranges) / fr, dx(r2prof::unp_discard_ns) / ms);
 			// Round-9: usage census (R2_RSX_CENSUS=1): what to specialise for
 			if (r2prof::census_on)
 			{

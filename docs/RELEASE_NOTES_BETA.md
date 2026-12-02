@@ -8,6 +8,11 @@ A native PC port of *Resistance 2* (PS3) built by static recompilation: the game
 
 This is a **beta**. The campaign has been played through the opening Iceland levels on one PC (Ryzen 5 5600X, GeForce RTX 5070, Windows 11). Later levels are untested. Please report what you find (see *Reporting problems*).
 
+## Unreleased (after 0.3.2-beta)
+
+### Performance
+- **Small RSX-thread trims** (picture unchanged; *not yet tested in game*): the occlusion-submit check no longer rescans the report queue and reads the clock thousands of times per frame while it cannot be due (`RSX_HK_ZCULL_FAST=0` = old), and the per-draw graphics hook skips its diagnostic blocks when no diagnostic is enabled (`RSX_GX_DIAG_FAST=0` = old). Opt-in: `RSX_HK_TICK=128` runs the RSX housekeeping half as often (default `64`). Test aid: `RSX_THREAD_AB=1` (or `2` to include `RSX_HK_TICK=128`) alternates new and old settings every `RSX_THREAD_AB_SEC` seconds (default 20) and logs `[rsxab]` fps and RSX busy ms per frame for each.
+
 ## 0.3.2-beta (2026-11-28)
 
 An update on top of 0.3.1: the AMD sky ghost, walking above 60 fps, the stuck elevators, the quarter-frame flicker, the water slowdown, frozen dead enemies and the slowdown in the last Chicxulub domes, Frame Generation at its full real frame rate with less ghosting, real surround sound, a choice of ambient occlusion and game files on another drive. Run Setup over your install (or use *Update now* in the launcher); your settings, saves and game copy are kept. **This update changes the generated game code, so Setup / *Update now* regenerates the PowerPC code once: expect 10 to 25 minutes before the build itself starts.** Tested in game for this release: the AMD sky ghost (#16, on a Radeon 780M), walking above 60 fps (#21) and the quarter-frame water flicker (#27). Items marked *Not yet tested* are new and have not been played with yet; please report how they work.

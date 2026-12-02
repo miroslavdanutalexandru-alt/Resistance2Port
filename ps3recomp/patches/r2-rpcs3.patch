@@ -2533,7 +2533,7 @@ index 28d765f..24084a1 100644
  
  		cpu_range = address_range32(memory_range);
 diff --git a/rpcs3/Emu/RSX/Common/texture_cache.h b/rpcs3/Emu/RSX/Common/texture_cache.h
-index 2a88085..e0654ea 100644
+index 2a88085..e3d2011 100644
 --- a/rpcs3/Emu/RSX/Common/texture_cache.h
 +++ b/rpcs3/Emu/RSX/Common/texture_cache.h
 @@ -8,13 +8,95 @@
@@ -2828,7 +2828,36 @@ index 2a88085..e0654ea 100644
  			auto protect_ranges = [](address_range_vector32& _set, utils::protection _prot)
  			{
  				//u32 count = 0;
-@@ -1138,6 +1365,7 @@ namespace rsx
+@@ -924,6 +1151,7 @@ namespace rsx
+ 				{
+ 					if (range.valid())
+ 					{
++						r2prof::addx(r2prof::unp_ranges); // R2PORT
+ 						rsx::memory_protect(range, _prot);
+ 						//count++;
+ 					}
+@@ -1024,10 +1252,16 @@ namespace rsx
+ 			AUDIT(!ranges_to_protect_ro.overlaps(ranges_to_unprotect));
+ 
+ 			// Unprotect and discard
+-			protect_ranges(ranges_to_unprotect, utils::protection::rw);
+-			protect_ranges(ranges_to_protect_ro, utils::protection::ro);
+-			discard_set(data.sections_to_unprotect);
+-			discard_set(data.sections_to_flush);
++			{
++				r2prof::scope_x r2_pr(r2prof::unp_protect_ns); // R2PORT: unprotect_set split
++				protect_ranges(ranges_to_unprotect, utils::protection::rw);
++				protect_ranges(ranges_to_protect_ro, utils::protection::ro);
++			}
++			{
++				r2prof::scope_x r2_ds(r2prof::unp_discard_ns); // R2PORT: unprotect_set split
++				discard_set(data.sections_to_unprotect);
++				discard_set(data.sections_to_flush);
++			}
+ 
+ #ifdef TEXTURE_CACHE_DEBUG
+ 			// Check that the cache looks sane
+@@ -1138,6 +1372,7 @@ namespace rsx
  			std::function<void()> on_data_transfer_completed = {},
  			Args&&... extras)
  		{
@@ -2836,7 +2865,7 @@ index 2a88085..e0654ea 100644
  #ifdef TEXTURE_CACHE_DEBUG
  			// Check that the cache has the correct protections
  			tex_cache_checker.verify();
-@@ -1146,8 +1374,14 @@ namespace rsx
+@@ -1146,8 +1381,14 @@ namespace rsx
  			AUDIT(cause.valid());
  			AUDIT(fault_range_in.valid());
  			address_range32 fault_range = fault_range_in.to_page_range();
@@ -2852,7 +2881,7 @@ index 2a88085..e0654ea 100644
  
  			thrashed_set result = {};
  			result.cause = cause;
-@@ -1191,6 +1425,7 @@ namespace rsx
+@@ -1191,6 +1432,7 @@ namespace rsx
  						{
  							// Discard - this section won't be needed any more
  							tex.discard(/* set_dirty */ true);
@@ -2860,7 +2889,7 @@ index 2a88085..e0654ea 100644
  							result.invalidate_samplers = true;
  							result.num_discarded++;
  						}
-@@ -1235,7 +1470,28 @@ namespace rsx
+@@ -1235,7 +1477,28 @@ namespace rsx
  
  
  			// Decide which sections to flush, unprotect, and exclude
@@ -2890,7 +2919,7 @@ index 2a88085..e0654ea 100644
  
  			for (auto &obj : trampled_set.sections)
  			{
-@@ -1271,6 +1527,56 @@ namespace rsx
+@@ -1271,6 +1534,56 @@ namespace rsx
  
  				if (tex.is_flushable())
  				{
@@ -2947,7 +2976,7 @@ index 2a88085..e0654ea 100644
  					// Write if and only if no one else has trashed section memory already
  					// TODO: Proper section management should prevent this from happening
  					// TODO: Blit engine section merge support and/or partial texture memory buffering
-@@ -1318,6 +1624,12 @@ namespace rsx
+@@ -1318,6 +1631,12 @@ namespace rsx
  				fmt::throw_exception("Unreachable");
  			}
  
@@ -2960,7 +2989,7 @@ index 2a88085..e0654ea 100644
  			result.violation_handled = true;
  #ifdef TEXTURE_CACHE_DEBUG
  			// Check that result makes sense
-@@ -1326,6 +1638,7 @@ namespace rsx
+@@ -1326,6 +1645,7 @@ namespace rsx
  
  			const bool has_flushables = !result.sections_to_flush.empty();
  			const bool has_unprotectables = !result.sections_to_unprotect.empty();
@@ -2968,7 +2997,7 @@ index 2a88085..e0654ea 100644
  
  			if (cause.deferred_flush() && has_flushables)
  			{
-@@ -1342,10 +1655,27 @@ namespace rsx
+@@ -1342,10 +1662,27 @@ namespace rsx
  				// or there is nothing to flush but we have something to unprotect
  				if (has_flushables && !cause.skip_flush())
  				{
@@ -2997,7 +3026,7 @@ index 2a88085..e0654ea 100644
  
  				// Everything has been handled
  				result.clear_sections();
-@@ -1374,6 +1704,15 @@ namespace rsx
+@@ -1374,6 +1711,15 @@ namespace rsx
  		template <typename ...FlushArgs, typename ...Args>
  		section_storage_type* lock_memory_region_impl(commandbuffer_type& cmd, image_storage_type* image, const address_range32& rsx_range, bool is_active_surface, u16 width, u16 height, u32 pitch, Args&&... extras)
  		{
@@ -3013,7 +3042,7 @@ index 2a88085..e0654ea 100644
  			// Find a cached section to use
  			image_section_attributes_t search_desc = { .gcm_format = RSX_GCM_FORMAT_IGNORED, .width = width, .height = height };
  			section_storage_type& region = *find_cached_texture(rsx_range, search_desc, true, true, false);
-@@ -1388,10 +1727,15 @@ namespace rsx
+@@ -1388,10 +1734,15 @@ namespace rsx
  
  			if (!region.is_locked() || region.get_context() != texture_upload_context::framebuffer_storage)
  			{
@@ -3029,7 +3058,7 @@ index 2a88085..e0654ea 100644
  			if (!region.is_locked() || region.can_be_reused())
  			{
  				// New region, we must prepare it
-@@ -1408,8 +1752,11 @@ namespace rsx
+@@ -1408,8 +1759,11 @@ namespace rsx
  				ensure(region.get_image_type() == rsx::texture_dimension_extended::texture_dimension_2d);
  			}
  
@@ -3043,7 +3072,7 @@ index 2a88085..e0654ea 100644
  
  			region.set_dirty(false);
  			region.touch(m_cache_update_tag);
-@@ -1428,7 +1775,7 @@ namespace rsx
+@@ -1428,7 +1782,7 @@ namespace rsx
  				}
  			}
  
@@ -3052,7 +3081,7 @@ index 2a88085..e0654ea 100644
  
  #ifdef TEXTURE_CACHE_DEBUG
  			// Check that the cache makes sense
-@@ -1592,8 +1939,8 @@ namespace rsx
+@@ -1592,8 +1946,8 @@ namespace rsx
  						src_area.y2 += offset_y;
  					}
  
@@ -3063,7 +3092,7 @@ index 2a88085..e0654ea 100644
  					{
  						cached_src = surface;
  						break;
-@@ -1676,7 +2023,7 @@ namespace rsx
+@@ -1676,7 +2030,7 @@ namespace rsx
  				u8 dst_bpp,
  				const address_range32& dst_range,
  				const GCM_tile_reference& dst_tile,
@@ -3072,7 +3101,7 @@ index 2a88085..e0654ea 100644
  				u32 preferred_dst_format,
  				bool src_is_render_target,
  				bool dst_is_argb8,
-@@ -1692,6 +2039,7 @@ namespace rsx
+@@ -1692,6 +2046,7 @@ namespace rsx
  				Args&&... extras)
  			{
  				ensure(!dest_texture);
@@ -3080,7 +3109,7 @@ index 2a88085..e0654ea 100644
  
  				// Need to calculate the minimum required size that will fit the data, anchored on the rsx_address
  				// If the application starts off with an 'inseted' section, the guessed dimensions may not fit!
-@@ -1725,6 +2073,33 @@ namespace rsx
+@@ -1725,6 +2080,33 @@ namespace rsx
  				const u32 usable_section_length = std::max(write_end, block_end) - dst_base_address;
  				dst_dimensions.height = align2(usable_section_length, dst.pitch) / dst.pitch;
  
@@ -3114,7 +3143,7 @@ index 2a88085..e0654ea 100644
  				const u32 full_section_length = ((dst_dimensions.height - 1) * dst.pitch) + (dst_dimensions.width * dst_bpp);
  				const auto rsx_range = address_range32::start_length(dst_base_address, full_section_length);
  
-@@ -1846,12 +2221,14 @@ namespace rsx
+@@ -1846,12 +2228,14 @@ namespace rsx
  
  		void clear()
  		{
@@ -3129,7 +3158,7 @@ index 2a88085..e0654ea 100644
  		}
  
  		virtual void on_frame_end()
-@@ -1865,6 +2242,330 @@ namespace rsx
+@@ -1865,6 +2249,330 @@ namespace rsx
  			m_temporary_subresource_cache.clear();
  			m_predictor.on_frame_end();
  			reset_frame_statistics();
@@ -3460,7 +3489,7 @@ index 2a88085..e0654ea 100644
  		}
  
  		template <bool check_unlocked = false>
-@@ -2005,7 +2706,7 @@ namespace rsx
+@@ -2005,7 +2713,7 @@ namespace rsx
  			}
  
  			// Create and return a new section
@@ -3469,7 +3498,7 @@ index 2a88085..e0654ea 100644
  			auto tex = &block.create_section();
  			return tex;
  		}
-@@ -2030,7 +2731,15 @@ namespace rsx
+@@ -2030,7 +2738,15 @@ namespace rsx
  		{
  			AUDIT(g_cfg.video.write_color_buffers || g_cfg.video.write_depth_buffer); // this method is only called when either WCB or WDB are enabled
  
@@ -3485,7 +3514,7 @@ index 2a88085..e0654ea 100644
  
  			lock_memory_region_impl(cmd, image, rsx_range, is_active_surface, width, height, pitch, std::forward<Args>(extras)...);
  		}
-@@ -2043,7 +2752,9 @@ namespace rsx
+@@ -2043,7 +2759,9 @@ namespace rsx
  			if (!region_intersects_cache(rsx_range, true))
  				return;
  
@@ -3495,7 +3524,7 @@ index 2a88085..e0654ea 100644
  			invalidate_range_impl_base(cmd, rsx_range, invalidation_cause::committed_as_fbo, {}, std::forward<Args>(extras)...);
  		}
  
-@@ -2142,6 +2853,8 @@ namespace rsx
+@@ -2142,6 +2860,8 @@ namespace rsx
  				return{};
  
  			std::lock_guard lock(m_cache_mutex);
@@ -3504,7 +3533,7 @@ index 2a88085..e0654ea 100644
  			return invalidate_range_impl_base(cmd, range, cause, on_data_transfer_completed, std::forward<Args>(extras)...);
  		}
  
-@@ -2165,6 +2878,7 @@ namespace rsx
+@@ -2165,6 +2885,7 @@ namespace rsx
  		bool flush_all(commandbuffer_type& cmd, thrashed_set& data, std::function<void()> on_data_transfer_completed = {}, Args&&... extras)
  		{
  			std::lock_guard lock(m_cache_mutex);
@@ -3512,7 +3541,7 @@ index 2a88085..e0654ea 100644
  
  			AUDIT(data.cause.deferred_flush());
  			AUDIT(!data.flushed);
-@@ -2232,12 +2946,14 @@ namespace rsx
+@@ -2232,12 +2953,14 @@ namespace rsx
  		void purge_unreleased_sections()
  		{
  			std::lock_guard lock(m_cache_mutex);
@@ -3527,7 +3556,7 @@ index 2a88085..e0654ea 100644
  			if (m_storage.m_unreleased_texture_objects)
  			{
  				m_storage.purge_unreleased_sections();
-@@ -2256,6 +2972,7 @@ namespace rsx
+@@ -2256,6 +2979,7 @@ namespace rsx
  		void trim_sections()
  		{
  			std::lock_guard lock(m_cache_mutex);
@@ -3535,7 +3564,7 @@ index 2a88085..e0654ea 100644
  
  			m_storage.trim_sections();
  		}
-@@ -2508,6 +3225,59 @@ namespace rsx
+@@ -2508,6 +3232,59 @@ namespace rsx
  			}
  		}
  
@@ -3595,7 +3624,7 @@ index 2a88085..e0654ea 100644
  		template <typename SurfaceStoreType, typename... Args>
  		sampled_image_descriptor fast_texture_search(
  			commandbuffer_type& cmd,
-@@ -2524,6 +3294,7 @@ namespace rsx
+@@ -2524,6 +3301,7 @@ namespace rsx
  				// Most mesh textures are stored as compressed to make the most of the limited memory
  				if (auto cached_texture = find_texture_from_dimensions(attr.address, attr.gcm_format, attr.width, attr.height, attr.depth))
  				{
@@ -3603,7 +3632,7 @@ index 2a88085..e0654ea 100644
  					return
  					{
  						cached_texture->get_view(remap),
-@@ -2542,7 +3313,9 @@ namespace rsx
+@@ -2542,7 +3320,9 @@ namespace rsx
  			if (m_rtts.address_is_bound(attr.address)) [[unlikely]]
  			{
  				if (auto texptr = m_rtts.get_surface_at(attr.address);
@@ -3614,7 +3643,7 @@ index 2a88085..e0654ea 100644
  				{
  					const bool force_convert = !render_target_format_is_compatible(texptr, attr.gcm_format);
  
-@@ -2594,6 +3367,7 @@ namespace rsx
+@@ -2594,6 +3374,7 @@ namespace rsx
  			{
  				const u32 block_h = (attr.depth * attr.slice_h);
  				overlapping_fbos = m_rtts.get_merged_texture_memory_region(cmd, attr.address, attr.width, block_h, attr.pitch, attr.bpp, rsx::surface_access::shader_read);
@@ -3622,7 +3651,7 @@ index 2a88085..e0654ea 100644
  
  				if (!overlapping_fbos.empty())
  				{
-@@ -2637,6 +3411,7 @@ namespace rsx
+@@ -2637,6 +3418,7 @@ namespace rsx
  						break;
  					}
  
@@ -3630,7 +3659,7 @@ index 2a88085..e0654ea 100644
  					return
  					{
  						cached_texture->get_view(remap),
-@@ -2663,6 +3438,7 @@ namespace rsx
+@@ -2663,6 +3445,7 @@ namespace rsx
  				// Now check for surface cache hits
  				const u32 block_h = (attr.depth * attr.slice_h);
  				overlapping_fbos = m_rtts.get_merged_texture_memory_region(cmd, attr.address, attr.width, block_h, attr.pitch, attr.bpp, rsx::surface_access::shader_read);
@@ -3638,7 +3667,7 @@ index 2a88085..e0654ea 100644
  			}
  
  			if (!overlapping_fbos.empty() || !overlapping_locals.empty())
-@@ -2880,6 +3656,12 @@ namespace rsx
+@@ -2880,6 +3663,12 @@ namespace rsx
  		template <typename surface_store_type, typename RsxTextureType>
  		bool test_if_descriptor_expired(commandbuffer_type& cmd, surface_store_type& surface_cache, sampled_image_descriptor* descriptor, const RsxTextureType& tex)
  		{
@@ -3651,7 +3680,7 @@ index 2a88085..e0654ea 100644
  			auto result = descriptor->is_expired(surface_cache);
  			if (result.second && descriptor->is_cyclic_reference)
  			{
-@@ -3072,6 +3854,74 @@ namespace rsx
+@@ -3072,6 +3861,74 @@ namespace rsx
  		{
  			m_texture_upload_calls_this_frame++;
  
@@ -3726,7 +3755,7 @@ index 2a88085..e0654ea 100644
  			image_section_attributes_t attributes{};
  			texture_cache_search_options options{};
  			attributes.address = rsx::get_address(m_ctx, tex.offset(), tex.location());
-@@ -3097,7 +3947,10 @@ namespace rsx
+@@ -3097,7 +3954,10 @@ namespace rsx
  				{
  				case rsx::texture_dimension_extended::texture_dimension_3d:
  				case rsx::texture_dimension_extended::texture_dimension_cubemap:
@@ -3738,7 +3767,7 @@ index 2a88085..e0654ea 100644
  					[[ fallthrough ]];
  				case rsx::texture_dimension_extended::texture_dimension_2d:
  					scale.height /= attributes.height;
-@@ -3180,9 +4033,136 @@ namespace rsx
+@@ -3180,9 +4040,136 @@ namespace rsx
  			const auto lookup_range = utils::address_range32::start_length(attributes.address, attributes.pitch * required_surface_height);
  			reader_lock lock(m_cache_mutex);
  
@@ -3878,7 +3907,7 @@ index 2a88085..e0654ea 100644
  
  			if (result.validate())
  			{
-@@ -3328,11 +4308,66 @@ namespace rsx
+@@ -3328,11 +4315,66 @@ namespace rsx
  
  			// Invalidate
  			const address_range32 tex_range = address_range32::start_length(attributes.address, tex_size);
@@ -3947,7 +3976,7 @@ index 2a88085..e0654ea 100644
  
  			return
  			{
-@@ -3361,6 +4396,7 @@ namespace rsx
+@@ -3361,6 +4403,7 @@ namespace rsx
  			const u8 dst_bpp = dst_is_argb8 ? 4 : 2;
  
  			typeless_xfer typeless_info = {};
@@ -3955,7 +3984,7 @@ index 2a88085..e0654ea 100644
  			image_resource_type vram_texture = 0;
  			image_resource_type dest_texture = 0;
  
-@@ -3382,6 +4418,14 @@ namespace rsx
+@@ -3382,6 +4425,14 @@ namespace rsx
  			u16 dst_w = dst.clip_width;
  			u16 dst_h = dst.clip_height;
  
@@ -3970,7 +3999,7 @@ index 2a88085..e0654ea 100644
  			blit_engine_helpers::apply_pixel_transforms(src, dst, typeless_info, src_address, src_w, src_h, src_bpp);
  
  			const auto get_tiled_region = [&](const utils::address_range32& range)
-@@ -3409,6 +4453,21 @@ namespace rsx
+@@ -3409,6 +4460,21 @@ namespace rsx
  			dst_subres = blit_engine_internals::rtt_lookup(m_rtts, cmd, dst_address, dst_w, dst_h, dst.pitch, dst_bpp, surface_access::transfer_write, false, scale_x, scale_y);
  			dst_is_render_target = dst_subres.surface != nullptr;
  
@@ -3992,7 +4021,7 @@ index 2a88085..e0654ea 100644
  			if (!dst_is_render_target && get_location(dst_address) != CELL_GCM_LOCATION_LOCAL)
  			{
  				// Surface only exists in main memory.
-@@ -3677,7 +4736,7 @@ namespace rsx
+@@ -3677,7 +4743,7 @@ namespace rsx
  
  				cached_dest->reprotect(utils::protection::no, { mem_offset, dst_payload_length });
  				cached_dest->touch(m_cache_update_tag);
@@ -4001,7 +4030,7 @@ index 2a88085..e0654ea 100644
  
  				// Set swizzle flag
  				cached_dest->set_swizzled(raster_type == rsx::surface_raster_type::swizzle || dst.swizzled);
-@@ -3714,7 +4773,7 @@ namespace rsx
+@@ -3714,7 +4780,7 @@ namespace rsx
  					if (section.matches(test_range))
  					{
  						section.touch(m_cache_update_tag);
@@ -4010,7 +4039,7 @@ index 2a88085..e0654ea 100644
  
  						ensure(!dest_section, "More than one section matches our surface!");
  						dest_section = &section;
-@@ -3812,6 +4871,74 @@ namespace rsx
+@@ -3812,6 +4878,74 @@ namespace rsx
  				// Do preliminary analysis
  				typeless_info.analyse();
  
@@ -4085,7 +4114,7 @@ index 2a88085..e0654ea 100644
  				blitter.scale_image(cmd, vram_texture, dest_texture, src_area, dst_area, interpolate, typeless_info);
  			}
  			else if (cached_dest)
-@@ -3858,6 +4985,7 @@ namespace rsx
+@@ -3858,6 +4992,7 @@ namespace rsx
  
  			std::lock_guard lock(m_cache_mutex);
  			bool update_tag = false;
@@ -4093,7 +4122,7 @@ index 2a88085..e0654ea 100644
  
  			for (const auto &It : m_flush_always_cache)
  			{
-@@ -3873,11 +5001,13 @@ namespace rsx
+@@ -3873,11 +5008,13 @@ namespace rsx
  
  				section.reprotect(utils::protection::no);
  				update_tag = true;
@@ -8341,21 +8370,22 @@ index 0de96bb..e600356 100644
  
  	template<typename T>
 diff --git a/rpcs3/Emu/RSX/RSXThread.cpp b/rpcs3/Emu/RSX/RSXThread.cpp
-index a572df4..feb5e0a 100644
+index a572df4..89711e1 100644
 --- a/rpcs3/Emu/RSX/RSXThread.cpp
 +++ b/rpcs3/Emu/RSX/RSXThread.cpp
-@@ -12,6 +12,10 @@
+@@ -12,6 +12,11 @@
  #include "NV47/HW/context_accessors.define.h"
  #include "Program/GLSLCommon.h"
  #include "rsx_methods.h"
 +#include "port_prof.h" // R2PORT
++#include "port_r2memo.h" // R2PORT: RSX_HK_ZCULL_FAST / RSX_HK_TICK / RSX_THREAD_AB
 +#include "../../../../../../project/port_native_summary.h" // R2PORT: RSX_ZCULL_IDLE_FLUSH switch rules
 +#include "../../../../../include/ps3emu/port_hitch.h" // R2PORT: [spike] forced ZCULL submit count
 +#include "r2_fifo_trace.h" // R2PORT: R2_FIFO_TRACE desync dump (rpcs3_shim/r2_fifo_trace.cpp)
  
  #include "gcm_printing.h"
  #include "RSXDisAsm.h"
-@@ -49,6 +53,11 @@ rsx::frame_capture_data frame_capture;
+@@ -49,6 +54,11 @@ rsx::frame_capture_data frame_capture;
  
  extern CellGcmOffsetTable offsetTable;
  extern thread_local std::string(*g_tls_log_prefix)();
@@ -8367,7 +8397,7 @@ index a572df4..feb5e0a 100644
  
  namespace rsx
  {
-@@ -579,7 +588,8 @@ namespace rsx
+@@ -579,7 +589,8 @@ namespace rsx
  		// The ZCULL unit belongs to the thread. The renderer only provides the host queries.
  		zcull_ctrl = std::make_unique<reports::ZCULL_control>();
  
@@ -8377,7 +8407,7 @@ index a572df4..feb5e0a 100644
  		{
  			m_overlay_manager = g_fxo->init<rsx::overlays::display_manager>(0);
  
-@@ -671,6 +681,8 @@ namespace rsx
+@@ -671,6 +682,8 @@ namespace rsx
  
  	void thread::clear_surface(u32 arg)
  	{
@@ -8386,7 +8416,7 @@ index a572df4..feb5e0a 100644
  		m_ctx->core.clear(arg);
  	}
  
-@@ -719,8 +731,15 @@ namespace rsx
+@@ -719,8 +732,15 @@ namespace rsx
  		}
  		else
  		{
@@ -8403,7 +8433,7 @@ index a572df4..feb5e0a 100644
  		}
  	}
  
-@@ -731,6 +750,9 @@ namespace rsx
+@@ -731,6 +751,9 @@ namespace rsx
  
  	void thread::on_task()
  	{
@@ -8413,7 +8443,7 @@ index a572df4..feb5e0a 100644
  		g_tls_log_prefix = []
  		{
  			const auto rsx = get_current_renderer();
-@@ -759,6 +781,7 @@ namespace rsx
+@@ -759,6 +782,7 @@ namespace rsx
  
  		is_initialized = true;
  		is_initialized.notify_all();
@@ -8421,7 +8451,7 @@ index a572df4..feb5e0a 100644
  
  		zcull_ctrl->set_provider(m_renderer->occlusion_queries());
  
-@@ -857,7 +880,8 @@ namespace rsx
+@@ -857,7 +881,8 @@ namespace rsx
  		} join_vblank_obj{ m_display };
  
  		// Raise priority above other threads
@@ -8431,7 +8461,7 @@ index a572df4..feb5e0a 100644
  
  		if (g_cfg.core.thread_scheduler != thread_scheduler_mode::os)
  		{
-@@ -893,12 +917,41 @@ namespace rsx
+@@ -893,12 +918,42 @@ namespace rsx
  			// Update sub-units every 64 cycles. The local handler is invoked for other functions externally on-demand anyway.
  			// This avoids expensive calls to check timestamps which involves reading some values from TLS storage on windows.
  			// If something is going on in the backend that requires an update, set the interrupt bit explicitly.
@@ -8439,7 +8469,7 @@ index a572df4..feb5e0a 100644
 +			// RSX_HK_DRAW_LIGHT (default on, 0 = off): the per-draw backend interrupt only needs the local task;
 +			// zcull/labels/context/DMA keep the 64-packet tick and every other interrupt.
 +			static const bool s_hk_light = r2memo::env_switch("RSX_HK_DRAW_LIGHT", true);
-+			const int hk_level = r2memo::housekeeping_level((m_cycles_counter++ & 63) == 0, static_cast<u32>(eng_interrupt_mask.load()), s_hk_light, static_cast<u32>(rsx::backend_interrupt));
++			const int hk_level = r2memo::housekeeping_level((m_cycles_counter++ & r2memo::g_hk_tick_mask) == 0, static_cast<u32>(eng_interrupt_mask.load()), s_hk_light, static_cast<u32>(rsx::backend_interrupt));
 +			if (hk_level == 1)
  			{
 -				do_context_management();
@@ -8462,6 +8492,7 @@ index a572df4..feb5e0a 100644
 +					r2prof::addx_st(r2prof::hk_runs);
 +					if (eng_interrupt_mask) r2prof::addx_st(r2prof::hk_irq);
 +				}
++				r2_rsx_thread_ab(); // R2PORT: RSX_THREAD_AB (opt-in)
 +				{
 +					r2prof::scope_x r2hk(r2prof::hk_ctx_ns);
 +					do_context_management();
@@ -8476,7 +8507,7 @@ index a572df4..feb5e0a 100644
  
  				// Give other contexts their turn
  				if (m_context_count > 1) [[unlikely]]
-@@ -907,15 +960,50 @@ namespace rsx
+@@ -907,15 +962,50 @@ namespace rsx
  				}
  
  				// Update other sub-units
@@ -8528,7 +8559,7 @@ index a572df4..feb5e0a 100644
  			run_FIFO();
  		}
  	}
-@@ -929,6 +1017,7 @@ namespace rsx
+@@ -929,6 +1019,7 @@ namespace rsx
  
  		// Retire the queued reports, then stop calling into the renderer's host queries
  		zcull_ctrl->sync(this);
@@ -8536,7 +8567,7 @@ index a572df4..feb5e0a 100644
  		zcull_ctrl->set_provider(nullptr);
  
  		// Deregister violation handler
-@@ -987,6 +1076,7 @@ namespace rsx
+@@ -987,6 +1078,7 @@ namespace rsx
  
  		// Queries still in flight complete as "always visible"
  		zcull_ctrl->set_provider(nullptr);
@@ -8544,7 +8575,7 @@ index a572df4..feb5e0a 100644
  
  		// Pending evaluations use the old backend's queries and cannot be handed to the new one. They pass as well.
  		for_each_context([this](context* ctx)
-@@ -1141,7 +1231,7 @@ namespace rsx
+@@ -1141,7 +1233,7 @@ namespace rsx
  				fifo_ctrl->sync_get();
  			}
  
@@ -8553,7 +8584,7 @@ index a572df4..feb5e0a 100644
  			{
  				performance_counters.idle_time += now - performance_counters.FIFO_idle_timestamp;
  			}
-@@ -1173,6 +1263,7 @@ namespace rsx
+@@ -1173,6 +1265,7 @@ namespace rsx
  		m_ctx = ctx;
  		load_fifo_channel(ctx->fifo);
  
@@ -8561,7 +8592,7 @@ index a572df4..feb5e0a 100644
  		if (performance_counters.state != FIFO::state::running)
  		{
  			performance_counters.FIFO_idle_timestamp = now;
-@@ -1557,6 +1648,7 @@ namespace rsx
+@@ -1557,6 +1650,7 @@ namespace rsx
  			}
  		}
  
@@ -8569,7 +8600,7 @@ index a572df4..feb5e0a 100644
  		rsx::reservation_lock<true> lock(sink, 16);
  		vm::_ptr<atomic_t<CellGcmReportData>>(sink)->store({timestamp(), value, 0});
  	}
-@@ -1621,6 +1713,8 @@ namespace rsx
+@@ -1621,6 +1715,8 @@ namespace rsx
  			zcull_ctrl->sync(this);
  		}
  
@@ -8578,7 +8609,7 @@ index a572df4..feb5e0a 100644
  		// Fragment constants may have been updated
  		m_ctx->graphics_state |= rsx::pipeline_state::fragment_constants_dirty;
  
-@@ -1638,6 +1732,221 @@ namespace rsx
+@@ -1638,6 +1734,328 @@ namespace rsx
  		m_renderer->on_sync_hint(hint, payload);
  	}
  
@@ -8759,6 +8790,95 @@ index a572df4..feb5e0a 100644
 +		if (g_port_rsx_submit_serial != before) port_hitch_count(PH_ZFORCE, 1);
 +	}
 +
++	// R2PORT: RSX_THREAD_AB=<list> (opt-in test aid; unset = off). Cycles the RSX-thread switches through phases, each for
++	// RSX_THREAD_AB_SEC seconds (default 20): "new" = RSX_HK_ZCULL_FAST / RSX_GX_DIAG_FAST / RSX_HK_TICK as set by their env
++	// (defaults on / on / 64), "old" = all three off (tick 64), "t128" = new with RSX_HK_TICK=128. "1" = new,old;
++	// "2" = new,old,t128. One [rsxab] line per phase: fps and RSX thread busy (wall - FIFO idle) ms per frame.
++	void thread::r2_rsx_thread_ab()
++	{
++		enum : u8 { ph_new, ph_old, ph_t128 };
++		static const std::vector<u8> s_phases = []
++		{
++			std::vector<u8> v;
++			const char* e = std::getenv("RSX_THREAD_AB");
++			if (!e || !*e || (e[0] == '0' && !e[1])) return v;
++			const std::string s = (e[0] == '1' && !e[1]) ? std::string("new,old") : (e[0] == '2' && !e[1]) ? std::string("new,old,t128") : std::string(e);
++			usz pos = 0;
++			while (pos <= s.size())
++			{
++				const usz end = std::min(s.find(',', pos), s.size());
++				const std::string tok = s.substr(pos, end - pos);
++				if (tok == "new") v.push_back(ph_new);
++				else if (tok == "old") v.push_back(ph_old);
++				else if (tok == "t128") v.push_back(ph_t128);
++				pos = end + 1;
++			}
++			return v;
++		}();
++		if (s_phases.empty()) [[likely]] return;
++
++		static const bool s_zf0 = r2memo::g_hk_zcull_fast, s_gx0 = r2memo::g_gx_diag_fast;
++		static const u32 s_tick0 = r2memo::g_hk_tick_mask;
++		static const u64 s_len_us = []
++		{
++			const char* e = std::getenv("RSX_THREAD_AB_SEC");
++			const long long v = (e && *e) ? std::atoll(e) : 20;
++			return static_cast<u64>(std::max(v, 5ll)) * 1'000'000ull;
++		}();
++		static const char* const s_names[] = { "new", "old", "t128" };
++		struct total_t { u64 frames = 0, us = 0, busy_us = 0; };
++		static total_t s_tot[3];
++		static usz s_phase = 0;
++		static u64 s_t0 = 0, s_f0 = 0, s_idle0 = 0, s_round = 1;
++
++		const auto apply = [](u8 ph)
++		{
++			r2memo::g_hk_zcull_fast = ph == ph_old ? false : s_zf0;
++			r2memo::g_gx_diag_fast = ph == ph_old ? false : s_gx0;
++			r2memo::g_hk_tick_mask = ph == ph_old ? 63u : ph == ph_t128 ? 127u : s_tick0;
++		};
++
++		const u64 now = get_system_time();
++		const u64 flips = m_r2_flip_seq, idle = performance_counters.idle_time.load();
++		if (!s_t0)
++		{
++			s_t0 = now;
++			s_f0 = flips;
++			s_idle0 = idle;
++			apply(s_phases[0]);
++			std::fprintf(stderr, "[rsxab] RSX_THREAD_AB: %zu phases of %llu s, starting with %s\n", s_phases.size(),
++				static_cast<unsigned long long>(s_len_us / 1'000'000), s_names[s_phases[0]]);
++			return;
++		}
++		if (now - s_t0 < s_len_us) return;
++
++		const u8 cur = s_phases[s_phase];
++		const u64 frames = flips - s_f0, us = now - s_t0, idle_us = idle - s_idle0;
++		const u64 busy_us = us > idle_us ? us - idle_us : 0;
++		s_tot[cur].frames += frames;
++		s_tot[cur].us += us;
++		s_tot[cur].busy_us += busy_us;
++		std::string totals;
++		for (u8 p = 0; p < 3; p++)
++		{
++			const auto& t = s_tot[p];
++			if (!t.us) continue;
++			fmt::append(totals, "%s%s: %.1f fps, busy %.2f ms/f over %.0f s", totals.empty() ? "" : ", ", s_names[p],
++				static_cast<double>(t.frames) * 1e6 / static_cast<double>(t.us),
++				t.frames ? static_cast<double>(t.busy_us) / 1000.0 / static_cast<double>(t.frames) : 0.0, static_cast<double>(t.us) * 1e-6);
++		}
++		std::fprintf(stderr, "[rsxab] round %llu: %s -> %.1f fps, RSX busy %.2f ms/f (%llu frames in %.1f s) | totals: %s\n",
++			static_cast<unsigned long long>(s_round), s_names[cur], static_cast<double>(frames) * 1e6 / static_cast<double>(us),
++			frames ? static_cast<double>(busy_us) / 1000.0 / static_cast<double>(frames) : 0.0,
++			static_cast<unsigned long long>(frames), static_cast<double>(us) * 1e-6, totals.c_str());
++
++		if (++s_phase == s_phases.size()) { s_phase = 0; s_round++; }
++		s_t0 = now;
++		s_f0 = flips;
++		s_idle0 = idle;
++		apply(s_phases[s_phase]);
++	}
++
 +	// R2PORT (perf 2026-11-15): RSX_ZCULL_CRIT_FLUSH_US=<us> (default 1000, 0 = off). See r2memo::zcull_crit_flush_due.
 +	// R2's main thread polls last-submitted occlusion reports at 0x001723C8 (R2_OCC_BLOCKING) while RSX keeps recording the
 +	// frame into one command buffer; the reports could only retire after the next natural submit. Submitting the newest
@@ -8783,9 +8903,22 @@ index a572df4..feb5e0a 100644
 +			return;
 +		}
 +
++		// RSX_HK_ZCULL_FAST (default on, 0 = off): due needs now >= oldest + delay and now >= last + delay. Claim times are
++		// fresh clock reads taken in queue order and skipped entries stay skipped, so the oldest unhinted claim time never
++		// goes back; until the earliest time it can be due, the scan and the clock read are skipped. update() read the
++		// clock just before (it always does while the front write is claimed, which any due claim needs); a stale value
++		// only defers the check to the next housekeeping run. Same reports, same values: only submit timing can move by µs.
++		const bool fast = r2memo::g_hk_zcull_fast;
++		if (fast && zcull_ctrl->r2_last_tsc() < m_r2_crit_next_us)
++		{
++			if (r2prof::enabled) [[unlikely]] r2prof::addx(r2prof::hk_crit_skip);
++			return;
++		}
++
 +		const u64 oldest = zcull_ctrl->r2_oldest_unhinted_ts();
 +		if (!oldest)
 +		{
++			m_r2_crit_next_us = m_r2_crit_flush_us + delay;
 +			return;
 +		}
 +
@@ -8793,14 +8926,19 @@ index a572df4..feb5e0a 100644
 +		if (r2memo::zcull_crit_flush_due(delay, true, true, now, oldest, m_r2_crit_flush_us))
 +		{
 +			m_r2_crit_flush_us = now;
++			m_r2_crit_next_us = now + delay;
 +			r2_zforce_hint();
++		}
++		else
++		{
++			m_r2_crit_next_us = std::max(oldest, m_r2_crit_flush_us) + delay;
 +		}
 +	}
 +
  	bool thread::is_fifo_idle(const context* ctx) const
  	{
  		const auto channel = ctx->fifo.ctrl;
-@@ -1739,6 +2048,7 @@ namespace rsx
+@@ -1739,6 +2157,7 @@ namespace rsx
  
  	void thread::recover_fifo(std::source_location src_loc)
  	{
@@ -8808,7 +8946,7 @@ index a572df4..feb5e0a 100644
  		bool kill_itself = g_cfg.core.rsx_fifo_accuracy == rsx_fifo_mode::as_ps3;
  
  		const u64 current_time = get_system_time();
-@@ -1761,8 +2071,42 @@ namespace rsx
+@@ -1761,8 +2180,42 @@ namespace rsx
  
  		if (kill_itself)
  		{
@@ -8853,7 +8991,7 @@ index a572df4..feb5e0a 100644
  		}
  
  		// Error. Should reset the queue
-@@ -1770,6 +2114,7 @@ namespace rsx
+@@ -1770,6 +2223,7 @@ namespace rsx
  		fifo_ret_addr = saved_fifo_ret;
  		std::this_thread::sleep_for(2ms);
  		fifo_ctrl->abort();
@@ -8861,7 +8999,7 @@ index a572df4..feb5e0a 100644
  
  		if (std::exchange(m_ctx->in_begin_end, false) && !REGS(m_ctx)->current_draw_clause.empty())
  		{
-@@ -2095,7 +2440,7 @@ namespace rsx
+@@ -2095,7 +2549,7 @@ namespace rsx
  		switch (request_code)
  		{
  		case rsx::mm_backend_ctrl::cmd_mm_flush:
@@ -8870,7 +9008,7 @@ index a572df4..feb5e0a 100644
  			break;
  		default:
  			if (!m_renderer->on_renderctl(request_code, args))
-@@ -2168,6 +2513,7 @@ namespace rsx
+@@ -2168,6 +2622,7 @@ namespace rsx
  
  	void thread::on_frame_end(context* ctx, u32 buffer, bool forced)
  	{
@@ -8878,7 +9016,7 @@ index a572df4..feb5e0a 100644
  		bool pause_emulator = false;
  
  		// MM sync. This is a pre-emptive operation, so we can use a deferred request.
-@@ -2192,7 +2538,7 @@ namespace rsx
+@@ -2192,7 +2647,7 @@ namespace rsx
  			frame_capture.replay_commands.push_back(std::move(replay_cmd));
  			capture::capture_display_tile_state(this, frame_capture.replay_commands.back());
  		}
@@ -8887,7 +9025,7 @@ index a572df4..feb5e0a 100644
  		{
  			capture_current_frame = false;
  
-@@ -2226,13 +2572,33 @@ namespace rsx
+@@ -2226,13 +2681,33 @@ namespace rsx
  			}
  		}
  
@@ -8923,7 +9061,7 @@ index a572df4..feb5e0a 100644
  		}
  
  		// Save current state for the next flip
-@@ -2277,9 +2643,29 @@ namespace rsx
+@@ -2277,9 +2752,29 @@ namespace rsx
  			thread_ctrl::wait_for(30'000);
  		}
  
@@ -8955,7 +9093,7 @@ index a572df4..feb5e0a 100644
  
  	void thread::request_renderer_update()
 diff --git a/rpcs3/Emu/RSX/RSXThread.h b/rpcs3/Emu/RSX/RSXThread.h
-index 7f134af..d571098 100644
+index 7f134af..2beab19 100644
 --- a/rpcs3/Emu/RSX/RSXThread.h
 +++ b/rpcs3/Emu/RSX/RSXThread.h
 @@ -129,6 +129,16 @@ namespace rsx
@@ -8983,7 +9121,7 @@ index 7f134af..d571098 100644
  			FIFO::state state = FIFO::state::running;
  			u32 approximate_load = 0;
  			u32 sampled_frames = 0;
-@@ -325,6 +336,20 @@ namespace rsx
+@@ -325,6 +336,22 @@ namespace rsx
  		flags32_t read_barrier(u32 memory_address, u32 memory_range, bool unconditional);
  		void sync_hint(FIFO::interrupt_hint hint, reports::sync_hint_payload_t payload);
  
@@ -9000,6 +9138,8 @@ index 7f134af..d571098 100644
 +		void r2_zcull_crit_flush(); // R2PORT: RSX_ZCULL_CRIT_FLUSH_US
 +		void r2_zforce_hint(); // R2PORT: idle / crit flush hint, [spike] zcull-forced when it submitted
 +		u64 m_r2_crit_flush_us = 0; // R2PORT: last RSX_ZCULL_CRIT_FLUSH_US submit (system time us)
++		u64 m_r2_crit_next_us = 0; // R2PORT: RSX_HK_ZCULL_FAST, earliest time the crit flush can be due
++		void r2_rsx_thread_ab(); // R2PORT: RSX_THREAD_AB
 +
  		// id
  		std::string_view renderer_info() const { return m_renderer_info; }
@@ -9515,7 +9655,7 @@ index 8f61814..cbdd6da 100644
  				return result_none;
  
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.h b/rpcs3/Emu/RSX/RSXZCULL.h
-index d262cec..7e14870 100644
+index d262cec..9147103 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.h
 +++ b/rpcs3/Emu/RSX/RSXZCULL.h
 @@ -11,6 +11,7 @@
@@ -9600,7 +9740,7 @@ index d262cec..7e14870 100644
  			// Forcefully flushes all
  			void sync(class ::rsx::thread* ptimer);
  
-@@ -222,6 +262,66 @@ namespace rsx
+@@ -222,6 +262,67 @@ namespace rsx
  			// Check for pending writes
  			bool has_pending() const { return !m_pending_writes.empty(); }
  
@@ -9613,6 +9753,7 @@ index d262cec..7e14870 100644
 +				return n;
 +			}
 +			bool r2_has_critical() const { return m_critical_reports_in_flight != 0; }
++			u64 r2_last_tsc() const { return m_tsc; } // R2PORT: RSX_HK_ZCULL_FAST (clock read by the last update())
 +			// Submits the newest claimed query to the GPU so that the reports retire without a later hard sync
 +			void r2_hint_newest(class ::rsx::thread* ptimer);
 +			// R2PORT: RSX_ZCULL_CRIT_FLUSH_US. Recording timestamp (us) of the oldest claimed query not yet hinted, 0 = none.
@@ -22556,10 +22697,10 @@ index 0000000..4cf37ad
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..7af3886
+index 0000000..a205f09
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,2766 @@
+@@ -0,0 +1,2773 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -22575,6 +22716,7 @@ index 0000000..7af3886
 +#include "VKR2DlssQuality.h" // RSX_SSAO_NOISE (pdq_ssao_*)
 +#include "VKR2Cacao.h" // R2_AO_MODE=cacao (FidelityFX CACAO port)
 +#include "Emu/RSX/port_diag.h" // PORT: PORT_DIAG statistics lines
++#include "Emu/RSX/port_r2memo.h" // R2PORT: RSX_GX_DIAG_FAST
 +#include "VKCompute.h"
 +#include "VKHelpers.h"
 +#include "VKRenderPass.h"
@@ -23632,6 +23774,11 @@ index 0000000..7af3886
 +int VKGSRender::r2gx_on_draw()
 +{
 +	auto& st = g_gx;
++	// RSX_GX_DIAG_FAST: the three blocks below only log; skip them unless one of their switches is set
++	static const bool s_diag_any = dbcfg().log || [] { const char* e = std::getenv("RSX_SHADOW_DIAG"); return e && *e && std::atoi(e) > 0; }() ||
++		[] { const char* e = std::getenv("RSX_DEPTH_DIAG"); return e && *e && std::atoi(e) > 0; }();
++	if (s_diag_any || !r2memo::g_gx_diag_fast) [[unlikely]]
++	{
 +	if (const auto& d = dbcfg(); d.log)
 +	{
 +		static u32 logged = 0;
@@ -23716,6 +23863,7 @@ index 0000000..7af3886
 +			}
 +		}
 +	}
++	} // RSX_GX_DIAG_FAST
 +	const auto& c = gxcfg();
 +	if (!c.any) return 0;
 +	if (st.cur_scene && REGS(m_ctx)->depth_test_enabled()) st.cur_draws++;
@@ -52341,10 +52489,10 @@ index 0000000..1c510c6
 +}
 diff --git a/rpcs3/Emu/RSX/port_prof.h b/rpcs3/Emu/RSX/port_prof.h
 new file mode 100644
-index 0000000..7ff4f1a
+index 0000000..b486ba2
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_prof.h
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,302 @@
 +#pragma once
 +
 +// R2PORT: R2_RSX_PROF=1 counters for the Resistance 2 port. The bridge (r2rsx_bridge.cpp) sets
@@ -52480,6 +52628,9 @@ index 0000000..7ff4f1a
 +		// their split in ns (each includes nested od scopes such as flushes)
 +		fifo_packets, hk_runs, hk_irq, hk_ctx_ns, hk_local_ns, hk_zcull_ns, hk_labels_ns, hk_dma_ns, hk_light, aa_link_memo,
 +		set0_alloc, set0_adopt, set0_inval,
++		// unprotect_set split (ns): host protection changes (rsx::memory_protect of the merged ranges) and section discards
++		// (incl. post_protect / surface unlock); merged ranges protected. RSX_HK_ZCULL_FAST: crit-flush checks skipped.
++		unp_protect_ns, unp_discard_ns, unp_ranges, hk_crit_skip,
 +		x_count
 +	};
 +	static_assert(x_count <= 192);
@@ -52774,10 +52925,10 @@ index 0000000..e2e8596
 +}
 diff --git a/rpcs3/Emu/RSX/port_r2memo.h b/rpcs3/Emu/RSX/port_r2memo.h
 new file mode 100644
-index 0000000..22322ca
+index 0000000..1ba191a
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_r2memo.h
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,410 @@
 +#pragma once
 +
 +// R2PORT round 8: upload memos for the Vulkan renderer (pure logic, unit tested in scratch\enginetest).
@@ -52872,6 +53023,25 @@ index 0000000..22322ca
 +		if (!v || !v[0]) return def;
 +		return v[0] != '0';
 +	}
++
++	// RSX thread switches that RSX_THREAD_AB flips at run time (rsx::thread only; plain globals, read per use).
++	// RSX_HK_ZCULL_FAST (default on, 0 = off): see thread::r2_zcull_crit_flush.
++	inline bool g_hk_zcull_fast = env_switch("RSX_HK_ZCULL_FAST", true);
++	// RSX_HK_TICK=<packets> (default 64 = upstream): full housekeeping every n FIFO packets; rounded down to a power of 2, 16..1024
++	inline uint32_t hk_tick_mask_from(const char* v)
++	{
++		if (!v || !v[0]) return 63;
++		long n = std::atol(v);
++		if (n < 16) n = 16;
++		if (n > 1024) n = 1024;
++		uint32_t p = 16;
++		while (p * 2 <= static_cast<uint32_t>(n)) p *= 2;
++		return p - 1;
++	}
++	inline uint32_t g_hk_tick_mask = hk_tick_mask_from(std::getenv("RSX_HK_TICK"));
++	// RSX_GX_DIAG_FAST (default on, 0 = off): r2gx_on_draw skips its three diagnostic blocks when none of
++	// RSX_DLSS_DEPTH_BIAS_LOG / RSX_SHADOW_DIAG / RSX_DEPTH_DIAG is set (they only log)
++	inline bool g_gx_diag_fast = env_switch("RSX_GX_DIAG_FAST", true);
 +
 +	// Persistent VkPipelineCache blob: only handed back to the driver when its VkPipelineCacheHeaderVersionOne
 +	// (header size >= 32, version 1, vendor, device, pipelineCacheUUID) names this exact GPU and driver build.
