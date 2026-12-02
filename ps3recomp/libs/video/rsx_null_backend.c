@@ -857,6 +857,13 @@ int rsx_null_backend_splash(int step, int steps, unsigned done, unsigned total)
     return s_state.hwnd != NULL;
 }
 
+/* nonzero while the start-up screen is up (renderer start, shader preload); port_frametime.h leaves those
+ * frames out of the frame statistics */
+int rsx_null_backend_splash_active(void)
+{
+    return s_splash_step != 0;
+}
+
 int rsx_null_backend_splash_skip(void)
 {
     return s_splash_skip != 0;
@@ -1250,6 +1257,7 @@ void rsx_null_backend_present(void) { nullsw_present(NULL, 0); }
 void* rsx_null_backend_get_hwnd(void) { return 0; }
 void  rsx_null_backend_suppress_present(int on) { (void)on; }
 int   rsx_null_backend_splash(int step, int steps, unsigned done, unsigned total) { (void)step; (void)steps; (void)done; (void)total; return 0; }
+int   rsx_null_backend_splash_active(void) { return 0; }
 int   rsx_null_backend_splash_skip(void) { return 0; }
 void  rsx_null_backend_splash_gdi(int on) { (void)on; }
 
