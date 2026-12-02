@@ -8,6 +8,12 @@ A native PC port of *Resistance 2* (PS3) built by static recompilation: the game
 
 This is a **beta**. The campaign has been played through the opening Iceland levels on one PC (Ryzen 5 5600X, GeForce RTX 5070, Windows 11). Later levels are untested. Please report what you find (see *Reporting problems*).
 
+## Unreleased (after 0.3.2-beta)
+
+### Engine fixes from upstream ps3recomp
+- **Fewer rare hangs and crashes at level changes and loading.** Several fixes from upstream ps3recomp: thread-safe PowerPC atomics (#758, #522), a thread join that waits for the thread to really end (#623), and event queues that are only used once fully created and are destroyed safely while other threads still wait on them (#804, #794; `PS3_EVQ_DESTROY_LEGACY=1` = old). *Not yet tested in game.*
+- **Shorter stalls.** A thread waiting for the SPU memory line lock sleeps after about 1 ms instead of spinning (#666; `SPU_LOCKLINE_SLEEP=0` = old), and a SPURS task whose wake-up was missed waits at most 2 ms instead of 1 s (#894; `PS3RECOMP_SPU_SIGNAL_POLL_MS=1000` = old). Import calls and indirect calls look their targets up through small per-thread caches (#634). *Not yet tested in game.*
+
 ## 0.3.2-beta (2026-11-28)
 
 An update on top of 0.3.1: the AMD sky ghost, walking above 60 fps, the stuck elevators, the quarter-frame flicker, the water slowdown, frozen dead enemies and the slowdown in the last Chicxulub domes, Frame Generation at its full real frame rate with less ghosting, real surround sound, a choice of ambient occlusion and game files on another drive. Run Setup over your install (or use *Update now* in the launcher); your settings, saves and game copy are kept. **This update changes the generated game code, so Setup / *Update now* regenerates the PowerPC code once: expect 10 to 25 minutes before the build itself starts.** Tested in game for this release: the AMD sky ghost (#16, on a Radeon 780M), walking above 60 fps (#21) and the quarter-frame water flicker (#27). Items marked *Not yet tested* are new and have not been played with yet; please report how they work.
