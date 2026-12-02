@@ -8,6 +8,10 @@ A native PC port of *Resistance 2* (PS3) built by static recompilation: the game
 
 This is a **beta**. The campaign has been played through the opening Iceland levels on one PC (Ryzen 5 5600X, GeForce RTX 5070, Windows 11). Later levels are untested. Please report what you find (see *Reporting problems*).
 
+## Unreleased
+
+### Fixes
+- **"VHS tracking" glitch in the helicopter sequence with DLSS / FSR / XeSS (RecompLauncher report 161012).** In the Bay Area helicopter scene the upscaler's scene detection flipped every 4 frames between the scene's depth buffer and its resolved copy. Each flip rebuilt DLSS (Performance ↔ DLAA), reset its history and changed the render size for a frame, which caused horizontal bands, jumps and frame-time spikes. A scene that was taken over only briefly and then handed back is no longer taken again for 10 s while the earlier scene is still drawn (`RSX_AA_SCENE_PINGPONG=0` = old; `=N` holds it for N frames). *Not yet tested in game.*
 ## Unreleased (after 0.3.2-beta)
 
 ### Engine fixes from upstream ps3recomp
