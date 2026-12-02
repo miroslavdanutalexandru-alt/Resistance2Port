@@ -1,5 +1,5 @@
 /* R2 native SPURS job kernels -- the kernels themselves (no ctx / env), so the
- * offline harness (scratch\native_jobs) links exactly this file. See
+ * offline harness (tools\native_jobs_test) links exactly this file. See
  * r2_native_jobs.h. Must be compiled with the lifted SPU sources' flags
  * (/arch:AVX2, FMA contraction as in spu_helpers.h). */
 #include "r2_native_jobs.h"
@@ -624,6 +624,80 @@ int r2nj_dd413_cull(uint8_t* ls, u128* gpr)
     }
     return 1;
 }
+
+/* ======================================================================
+ * 4154 ocean FFT stages 0x4D88 / 0x4430 (the 0x9A88 / 0x9628 path of 0x9F70)
+ * and 0x4030 / 0x47B0 (its other path): generated from the lifted loop bodies
+ * by tools/native_jobs_test/gen_fft.py (see there for the proof obligations
+ * it checks), two lines per ymm, exact lifted op order. Requires FMA (the
+ * lifted fma/fnms use _mm_fmadd_ps etc. in this build). */
+#if defined(__FMA__)
+/* shufb control that moves whole words in order (no special bytes): output
+ * word w = word k_w & 3 of a (k_w < 4) or b. Anything else: 0 (decline). */
+typedef struct { __m256i idx; __m256 selb; } nj_wperm;
+static inline int nj_wperm_mk(nj_wperm* p, __m128i c)
+{
+    uint32_t cw[4];
+    int32_t ix[8], sb[8];
+    _mm_storeu_si128((__m128i*)cw, c);              /* host form: word w = BE bytes 4w..4w+3, MSB first */
+    for (int w = 0; w < 4; w++) {
+        const uint32_t b0 = cw[w] >> 24;
+        if ((b0 & 0x80u) || (b0 & 3u)) return 0;
+        for (int j = 1; j < 4; j++) {
+            const uint32_t bj = (cw[w] >> (24 - 8 * j)) & 0xFFu;
+            if ((bj & 0x80u) || (bj & 0x1Fu) != (b0 & 0x1Fu) + (uint32_t)j) return 0;
+        }
+        const int k = (int)((b0 & 0x1Fu) >> 2);
+        ix[w] = ix[w + 4] = k & 3;
+        sb[w] = sb[w + 4] = k >= 4 ? -1 : 0;
+    }
+    p->idx = _mm256_loadu_si256((const __m256i*)ix);
+    p->selb = _mm256_castsi256_ps(_mm256_loadu_si256((const __m256i*)sb));
+    return 1;
+}
+static inline __m256 nj_wperm_ap(const nj_wperm* p, __m256 a, __m256 b)
+{ return _mm256_blendv_ps(_mm256_permutevar_ps(a, p->idx), _mm256_permutevar_ps(b, p->idx), p->selb); }
+/* host-form ymm -> two quads (low lane at a0, high lane at a1) */
+static inline void nj_st2(uint8_t* ls, uint32_t a0, uint32_t a1, __m256i v)
+{
+    const __m256i r = _mm256_shuffle_epi8(v, _mm256_broadcastsi128_si256(nj_wswap128()));
+    _mm_storeu_si128((__m128i*)(ls + (a0 & NJ_QM)), _mm256_castsi256_si128(r));
+    _mm_storeu_si128((__m128i*)(ls + (a1 & NJ_QM)), _mm256_extracti128_si256(r, 1));
+}
+#include "r2_native_jobs_fft.inc"
+#else
+int r2nj_4154_fft_4d88(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
+int r2nj_4154_fft_4430(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
+int r2nj_4154_fft_4030(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
+int r2nj_4154_fft_47b0(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
+#endif
+
+/* ======================================================================
+ * 4154 0x9CBC -- the loop after the FFT in 0x9A88: $r6 = $r7 = $r83 (base),
+ * per iteration the word at $r6 (rotqby + cwd + shufb) replaces the word at
+ * $r7 in its quad, $r6 += 8, $r7 += 4, until $r6 == $r82 (end): an in-place
+ * forward copy of the even words (the real parts of the complex FFT output),
+ * word base + 4i = word base + 8i. Native does all but the last iteration (the
+ * lifted loop runs that one, so its registers end exactly as before); 8 words
+ * per step (2 loads, shuffle_ps + permute4x64, 1 store: a step's loads come
+ * before its store and never read below what earlier steps wrote).
+ * Declines unaligned base, a count the lifted loop would spin on, LS wrap. */
+uint32_t r2nj_4154_compact_ls(uint8_t* ls, uint32_t base, uint32_t end)
+{
+    if ((base & 3u) || end <= base || ((end - base) & 7u) || end > R2NJ_LS_SIZE) return 0;
+    const uint32_t k = ((end - base) >> 3) - 1u;
+    if (k == 0) return 0;
+    uint8_t* const p = ls + base;
+    uint32_t i = 0;
+    for (; i + 8u <= k; i += 8u) {
+        const __m256 a = _mm256_loadu_ps((const float*)(p + 8u * i));
+        const __m256 b = _mm256_loadu_ps((const float*)(p + 8u * i + 32u));
+        const __m256 e = _mm256_shuffle_ps(a, b, 0x88);   /* a0 a2 b0 b2 | a4 a6 b4 b6 */
+        _mm256_storeu_ps((float*)(p + 4u * i), _mm256_castpd_ps(_mm256_permute4x64_pd(_mm256_castps_pd(e), 0xD8)));
+    }
+    for (; i < k; i++) memcpy(p + 4u * i, p + 8u * i, 4);
+    return k;
+}
 #else
 /* baseline build (PORT_SPU_AVX2=OFF, no /arch:AVX2): the kernels are
  * AVX2-only (the lifted code there uses the exact soft-float helpers, which
@@ -634,6 +708,11 @@ int r2nj_7db0_grad(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 int r2nj_7db0_upblend(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 int r2nj_4154_phasor(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 int r2nj_dd413_cull(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
+int r2nj_4154_fft_4d88(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
+int r2nj_4154_fft_4430(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
+int r2nj_4154_fft_4030(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
+int r2nj_4154_fft_47b0(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
+uint32_t r2nj_4154_compact_ls(uint8_t* ls, uint32_t base, uint32_t end) { (void)ls; (void)base; (void)end; return 0; }
 #endif
 
 /* ======================================================================
@@ -692,12 +771,13 @@ int r2nj_kernel_run(int k, uint8_t* ls, u128* gpr)
 }
 const char* r2nj_kernel_name(int k)
 {
-    static const char* const n[R2NJ_K_COUNT] = { "dd413_xform4", "edge_zlib", "7db0_grad", "7db0_upblend", "4154_phasor", "dd413_cull", "029d_memcpy" };
+    static const char* const n[R2NJ_K_COUNT] = { "dd413_xform4", "edge_zlib", "7db0_grad", "7db0_upblend", "4154_phasor", "dd413_cull", "029d_memcpy", "-",
+                                                        "4154_fft_col", "4154_fft_row", "4154_fft_row0", "4154_fft_col0", "4154_compact" };
     return (unsigned)k < R2NJ_K_COUNT ? n[k] : "?";
 }
 uint32_t r2nj_kernel_entry(int k)
 {
-    static const uint32_t e[R2NJ_K_COUNT] = { 0x4030u, 0x8240u, 0x9440u, 0xAC48u, 0x81C0u, 0x42E0u, 0x1DF90u };
+    static const uint32_t e[R2NJ_K_COUNT] = { 0x4030u, 0x8240u, 0x9440u, 0xAC48u, 0x81C0u, 0x42E0u, 0x1DF90u, 0, 0x4D88u, 0x4430u, 0x4030u, 0x47B0u, 0x9CBCu };
     return (unsigned)k < R2NJ_K_COUNT ? e[k] : 0;
 }
 /* No caller reads a volatile register these routines leave behind
@@ -707,4 +787,19 @@ uint32_t r2nj_kernel_entry(int k)
  * callers, 4154 0x81C0's caller (0x9A88) reloads r3..r6 before the 0x9F70 FFT).
  * dd413 0x42E0 returns the kept-index count in $r3 (its 0x4F38 caller reads
  * $r3 and no other volatile register). 029d 0x1DF90 (memcpy) returns $r3 unchanged. */
-uint64_t r2nj_kernel_outregs(int k) { return k == R2NJ_K_DD413_CULL ? 1ull << 3 : 0; }
+/* 4154 FFT stages: every register the lifted routine writes back (r2..r63;
+ * the 0x9F70 caller reloads what it needs, but they are cheap to reproduce
+ * and the self-check then compares them all). */
+uint64_t r2nj_kernel_outregs(int k)
+{
+    switch (k) {
+    case R2NJ_K_DD413_CULL: return 1ull << 3;
+#if defined(__AVX2__) && defined(__FMA__)
+    case R2NJ_K_4154_FFT_COL:  return R2NJ_FFT_4D88_OUTREGS;
+    case R2NJ_K_4154_FFT_ROW:  return R2NJ_FFT_4430_OUTREGS;
+    case R2NJ_K_4154_FFT_ROW0: return R2NJ_FFT_4030_OUTREGS;
+    case R2NJ_K_4154_FFT_COL0: return R2NJ_FFT_47B0_OUTREGS;
+#endif
+    default: return 0;
+    }
+}

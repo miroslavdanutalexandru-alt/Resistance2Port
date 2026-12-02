@@ -8,6 +8,10 @@ A native PC port of *Resistance 2* (PS3) built by static recompilation: the game
 
 This is a **beta**. The campaign has been played through the opening Iceland levels on one PC (Ryzen 5 5600X, GeForce RTX 5070, Windows 11). Later levels are untested. Please report what you find (see *Reporting problems*).
 
+## Unreleased
+
+- **Faster ocean water** (`R2_NATIVE_JOBS`, on by default): the ocean job's FFT (its four radix stages) and the compaction loop after it now run as native, bit-exact code (about 3-4x faster per call). Mask bits 8-12 of `R2_NATIVE_JOBS_MASK` (default `0x1F7F`); `R2_NATIVE_JOBS_WATER=0` turns them off with the other water kernels. Checked offline against the translated code (`tools\native_jobs_test`) and at run time by the usual self-check.
+
 ## 0.3.2-beta (2026-11-28)
 
 An update on top of 0.3.1: the AMD sky ghost, walking above 60 fps, the stuck elevators, the quarter-frame flicker, the water slowdown, frozen dead enemies and the slowdown in the last Chicxulub domes, Frame Generation at its full real frame rate with less ghosting, real surround sound, a choice of ambient occlusion and game files on another drive. Run Setup over your install (or use *Update now* in the launcher); your settings, saves and game copy are kept. **This update changes the generated game code, so Setup / *Update now* regenerates the PowerPC code once: expect 10 to 25 minutes before the build itself starts.** Tested in game for this release: the AMD sky ghost (#16, on a Radeon 780M), walking above 60 fps (#21) and the quarter-frame water flicker (#27). Items marked *Not yet tested* are new and have not been played with yet; please report how they work.

@@ -24,16 +24,29 @@
  *                         $r3 = kept index count
  *   R2NJ_K_029D_MEMCPY    jobmod_029d48175a74_e1A6D8 (img 203, the 3 ms/run
  *                         job) 0x1DF90: its memcpy (byte-disjoint ranges)
- *   All seven kernel bits (0..6) are on by default: byte-exact on the offline
- *   fuzz (dd413 0x4030 also on replayed real inputs; bit 6, the 029d memcpy at
+ *   (bit 7 unused)
+ *   R2NJ_K_4154_FFT_COL   jobmod_41541a94f5a5_e6848 0x4D88 / 0x4430 /
+ *   R2NJ_K_4154_FFT_ROW   0x4030 / 0x47B0 (bits 8..11): the four radix stages
+ *   R2NJ_K_4154_FFT_ROW0  of the ocean FFT (0x9F70: column + row pass, both
+ *   R2NJ_K_4154_FFT_COL0  of its paths). Generated from the lifted loop bodies
+ *                         by tools/native_jobs_test/gen_fft.py (two loop
+ *                         iterations per ymm, same op order and rounding);
+ *                         decline unless the shufb controls are whole-word
+ *                         permutations and the line count is even.
+ *   R2NJ_K_4154_COMPACT   0x9A88 loop at 0x9CBC (bit 12): in-place even-word
+ *                         compaction after the FFT (hooked inside 0x9A88 via
+ *                         r2nj_4154_compact; does all but the last iteration).
+ *   Kernel bits 0..6 and 8..12 are on by default: byte-exact on the offline
+ *   fuzz (tools/native_jobs_test: lifted vs native, whole LS + registers;
+ *   dd413 0x4030 also on replayed real inputs; bit 6, the 029d memcpy at
  *   0x1DF90, on the real img-203 capture replay) and guarded at run time by
  *   the self-check with confirm-before-disable. dd413 and the water kernels are
- *   AVX2-only; the baseline build clears their bits.
+ *   AVX2-only (the FFT stages also need FMA); the baseline build clears their bits.
  *
  * Switches (read once; on/off switches take 1/on/true/yes, 0/off/false/no,
  * any case -- port_native_parse_bool, the same rules in all ports):
  *   R2_NATIVE_JOBS=1         native kernels on (DEFAULT). 0 = lifted only.
- *   R2_NATIVE_JOBS_MASK=0x7F kernels to replace (bit k = kernel k). Default =
+ *   R2_NATIVE_JOBS_MASK=0x1F7F kernels to replace (bit k = kernel k). Default =
  *                            the kernels proven byte-exact offline.
  *   R2_NATIVE_JOBS_CHECK=N   runtime self-check: the first 8 calls of each
  *                            kernel and then every Nth (default 4096; 0 = off)
@@ -45,7 +58,7 @@
  *                            run (logged once; else counted as a race) -- the lifted result
  *                            is kept, so the game never sees the bad output.
  *   R2_NATIVE_JOBS_VERIFY=1  check every call (slow; for test runs).
- *   R2_NATIVE_JOBS_WATER=0   turns the water kernels (bits 2..4) off; =1 adds
+ *   R2_NATIVE_JOBS_WATER=0   turns the water kernels (bits 2..4, 8..12) off; =1 adds
  *                            them even if the mask omits them (default: per
  *                            mask = on; [native] line: water-jobs).
  *   R2_NATIVE_JOBS_STATS=1   periodic per-kernel counters on stderr.
@@ -77,6 +90,12 @@ enum {
     R2NJ_K_4154_PHASOR,
     R2NJ_K_DD413_CULL,       /* dd413 0x42E0 */
     R2NJ_K_029D_MEMCPY,      /* 029d48175a74 (img 203) 0x1DF90 memcpy */
+    R2NJ_K_RSVD7,            /* unused (kept free for another kernel) */
+    R2NJ_K_4154_FFT_COL = 8, /* 4154 0x4D88: ocean FFT column stage */
+    R2NJ_K_4154_FFT_ROW,     /* 4154 0x4430: ocean FFT row stage */
+    R2NJ_K_4154_FFT_ROW0,    /* 4154 0x4030: row stage of the other 0x9F70 path */
+    R2NJ_K_4154_FFT_COL0,    /* 4154 0x47B0: column stage of the other 0x9F70 path */
+    R2NJ_K_4154_COMPACT,     /* 4154 0x9CBC: in-place even-word compaction loop in 0x9A88 */
     R2NJ_K_COUNT
 };
 
@@ -94,7 +113,16 @@ int r2nj_7db0_upblend(uint8_t* ls, u128* gpr);
 int r2nj_4154_phasor(uint8_t* ls, u128* gpr);
 int r2nj_dd413_cull(uint8_t* ls, u128* gpr);
 int r2nj_029d_memcpy(uint8_t* ls, u128* gpr);
-
+int r2nj_4154_fft_4d88(uint8_t* ls, u128* gpr);
+int r2nj_4154_fft_4430(uint8_t* ls, u128* gpr);
+int r2nj_4154_fft_4030(uint8_t* ls, u128* gpr);
+int r2nj_4154_fft_47b0(uint8_t* ls, u128* gpr);
+/* 4154 0x9CBC compaction: LS word base + 4i = word base + 8i for
+ * i = 0 .. k-1, k = (end - base) / 8 - 1 (the lifted loop then runs its
+ * last iteration itself). Returns k, or 0 = declined (nothing written). */
+uint32_t r2nj_4154_compact_ls(uint8_t* ls, uint32_t base, uint32_t end);
+/* hook in the lifted 0x9A88 just before the 0x9CBC loop (gate + self-check) */
+uint32_t r2nj_4154_compact(spu_context* ctx, uint32_t base, uint32_t end);
 /* Gate called from the hook line at the top of each lifted target function
  * (tools/hooks/spu/r2_jobmod_dd413431e518_e1970.json, r2_spuelf0.json).
  * 1 = handled (the hook does SPU_RET). */
