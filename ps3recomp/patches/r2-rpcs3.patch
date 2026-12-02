@@ -2533,7 +2533,7 @@ index 28d765f..24084a1 100644
  
  		cpu_range = address_range32(memory_range);
 diff --git a/rpcs3/Emu/RSX/Common/texture_cache.h b/rpcs3/Emu/RSX/Common/texture_cache.h
-index 2a88085..e0654ea 100644
+index 2a88085..35e3d90 100644
 --- a/rpcs3/Emu/RSX/Common/texture_cache.h
 +++ b/rpcs3/Emu/RSX/Common/texture_cache.h
 @@ -8,13 +8,95 @@
@@ -2632,7 +2632,25 @@ index 2a88085..e0654ea 100644
  	namespace helpers = rsx::texture_cache_helpers;
  
  	template <typename derived_type, typename _traits>
-@@ -657,6 +739,46 @@ namespace rsx
+@@ -587,7 +669,16 @@ namespace rsx
+ 
+ 				// Expired, but may still be valid. Check if the texture is still accessible
+ 				auto ref_image = image_handle ? image_handle->image() : external_subresource_desc.external_handle;
+-				surface_type surface = dynamic_cast<surface_type>(ref_image);
++				surface_type surface;
++				if constexpr (requires { ref_image->r3_rtt; }) // R3PORT: RSX_TEX_EXPIRY_FAST
++				{
++					surface = !r3_tex_expiry_fast() ? dynamic_cast<surface_type>(ref_image)
++						: (ref_image && ref_image->r3_rtt) ? static_cast<surface_type>(ref_image) : nullptr;
++				}
++				else
++				{
++					surface = dynamic_cast<surface_type>(ref_image);
++				}
+ 
+ 				// Try and grab a cache reference in case of MSAA resolve target or compositing op
+ 				if (!surface)
+@@ -657,6 +748,46 @@ namespace rsx
  
  		atomic_t<u64> m_cache_update_tag = {0};
  
@@ -2679,7 +2697,7 @@ index 2a88085..e0654ea 100644
  		address_range32 read_only_range;
  		address_range32 no_access_range;
  
-@@ -708,6 +830,30 @@ namespace rsx
+@@ -708,6 +839,30 @@ namespace rsx
  		virtual void prepare_for_dma_transfers(commandbuffer_type&) = 0;
  		virtual void cleanup_after_dma_transfers(commandbuffer_type&) = 0;
  
@@ -2710,7 +2728,7 @@ index 2a88085..e0654ea 100644
  	public:
  		void set_context(rsx::context* ctx) { m_ctx = ctx; }
  
-@@ -727,6 +873,45 @@ namespace rsx
+@@ -727,6 +882,45 @@ namespace rsx
  		inline void update_cache_tag()
  		{
  			m_cache_update_tag = rsx::get_shared_tag();
@@ -2756,7 +2774,7 @@ index 2a88085..e0654ea 100644
  		}
  
  		template <typename CharT, usz N, typename... Args>
-@@ -787,6 +972,12 @@ namespace rsx
+@@ -787,6 +981,12 @@ namespace rsx
  			return true;
  		}
  
@@ -2769,7 +2787,7 @@ index 2a88085..e0654ea 100644
  		/**
  		 * Section invalidation
  		 */
-@@ -834,6 +1025,39 @@ namespace rsx
+@@ -834,6 +1034,39 @@ namespace rsx
  				cleanup_after_dma_transfers(cmd);
  			}
  
@@ -2809,7 +2827,7 @@ index 2a88085..e0654ea 100644
  			if (on_data_transfer_completed)
  			{
  				on_data_transfer_completed();
-@@ -893,7 +1117,9 @@ namespace rsx
+@@ -893,7 +1126,9 @@ namespace rsx
  			}
  
  			data.flushed = true;
@@ -2820,7 +2838,7 @@ index 2a88085..e0654ea 100644
  		}
  
  
-@@ -917,6 +1143,7 @@ namespace rsx
+@@ -917,6 +1152,7 @@ namespace rsx
  		//       Otherwise the page protections will end up incorrect and things will break!
  		void unprotect_set(thrashed_set& data)
  		{
@@ -2828,7 +2846,7 @@ index 2a88085..e0654ea 100644
  			auto protect_ranges = [](address_range_vector32& _set, utils::protection _prot)
  			{
  				//u32 count = 0;
-@@ -1138,6 +1365,7 @@ namespace rsx
+@@ -1138,6 +1374,7 @@ namespace rsx
  			std::function<void()> on_data_transfer_completed = {},
  			Args&&... extras)
  		{
@@ -2836,7 +2854,7 @@ index 2a88085..e0654ea 100644
  #ifdef TEXTURE_CACHE_DEBUG
  			// Check that the cache has the correct protections
  			tex_cache_checker.verify();
-@@ -1146,8 +1374,14 @@ namespace rsx
+@@ -1146,8 +1383,14 @@ namespace rsx
  			AUDIT(cause.valid());
  			AUDIT(fault_range_in.valid());
  			address_range32 fault_range = fault_range_in.to_page_range();
@@ -2852,7 +2870,7 @@ index 2a88085..e0654ea 100644
  
  			thrashed_set result = {};
  			result.cause = cause;
-@@ -1191,6 +1425,7 @@ namespace rsx
+@@ -1191,6 +1434,7 @@ namespace rsx
  						{
  							// Discard - this section won't be needed any more
  							tex.discard(/* set_dirty */ true);
@@ -2860,7 +2878,7 @@ index 2a88085..e0654ea 100644
  							result.invalidate_samplers = true;
  							result.num_discarded++;
  						}
-@@ -1235,7 +1470,28 @@ namespace rsx
+@@ -1235,7 +1479,28 @@ namespace rsx
  
  
  			// Decide which sections to flush, unprotect, and exclude
@@ -2890,7 +2908,7 @@ index 2a88085..e0654ea 100644
  
  			for (auto &obj : trampled_set.sections)
  			{
-@@ -1271,6 +1527,56 @@ namespace rsx
+@@ -1271,6 +1536,56 @@ namespace rsx
  
  				if (tex.is_flushable())
  				{
@@ -2947,7 +2965,7 @@ index 2a88085..e0654ea 100644
  					// Write if and only if no one else has trashed section memory already
  					// TODO: Proper section management should prevent this from happening
  					// TODO: Blit engine section merge support and/or partial texture memory buffering
-@@ -1318,6 +1624,12 @@ namespace rsx
+@@ -1318,6 +1633,12 @@ namespace rsx
  				fmt::throw_exception("Unreachable");
  			}
  
@@ -2960,7 +2978,7 @@ index 2a88085..e0654ea 100644
  			result.violation_handled = true;
  #ifdef TEXTURE_CACHE_DEBUG
  			// Check that result makes sense
-@@ -1326,6 +1638,7 @@ namespace rsx
+@@ -1326,6 +1647,7 @@ namespace rsx
  
  			const bool has_flushables = !result.sections_to_flush.empty();
  			const bool has_unprotectables = !result.sections_to_unprotect.empty();
@@ -2968,7 +2986,7 @@ index 2a88085..e0654ea 100644
  
  			if (cause.deferred_flush() && has_flushables)
  			{
-@@ -1342,10 +1655,27 @@ namespace rsx
+@@ -1342,10 +1664,27 @@ namespace rsx
  				// or there is nothing to flush but we have something to unprotect
  				if (has_flushables && !cause.skip_flush())
  				{
@@ -2997,7 +3015,7 @@ index 2a88085..e0654ea 100644
  
  				// Everything has been handled
  				result.clear_sections();
-@@ -1374,6 +1704,15 @@ namespace rsx
+@@ -1374,6 +1713,15 @@ namespace rsx
  		template <typename ...FlushArgs, typename ...Args>
  		section_storage_type* lock_memory_region_impl(commandbuffer_type& cmd, image_storage_type* image, const address_range32& rsx_range, bool is_active_surface, u16 width, u16 height, u32 pitch, Args&&... extras)
  		{
@@ -3013,7 +3031,7 @@ index 2a88085..e0654ea 100644
  			// Find a cached section to use
  			image_section_attributes_t search_desc = { .gcm_format = RSX_GCM_FORMAT_IGNORED, .width = width, .height = height };
  			section_storage_type& region = *find_cached_texture(rsx_range, search_desc, true, true, false);
-@@ -1388,10 +1727,15 @@ namespace rsx
+@@ -1388,10 +1736,15 @@ namespace rsx
  
  			if (!region.is_locked() || region.get_context() != texture_upload_context::framebuffer_storage)
  			{
@@ -3029,7 +3047,7 @@ index 2a88085..e0654ea 100644
  			if (!region.is_locked() || region.can_be_reused())
  			{
  				// New region, we must prepare it
-@@ -1408,8 +1752,11 @@ namespace rsx
+@@ -1408,8 +1761,11 @@ namespace rsx
  				ensure(region.get_image_type() == rsx::texture_dimension_extended::texture_dimension_2d);
  			}
  
@@ -3043,7 +3061,7 @@ index 2a88085..e0654ea 100644
  
  			region.set_dirty(false);
  			region.touch(m_cache_update_tag);
-@@ -1428,7 +1775,7 @@ namespace rsx
+@@ -1428,7 +1784,7 @@ namespace rsx
  				}
  			}
  
@@ -3052,7 +3070,7 @@ index 2a88085..e0654ea 100644
  
  #ifdef TEXTURE_CACHE_DEBUG
  			// Check that the cache makes sense
-@@ -1592,8 +1939,8 @@ namespace rsx
+@@ -1592,8 +1948,8 @@ namespace rsx
  						src_area.y2 += offset_y;
  					}
  
@@ -3063,7 +3081,7 @@ index 2a88085..e0654ea 100644
  					{
  						cached_src = surface;
  						break;
-@@ -1676,7 +2023,7 @@ namespace rsx
+@@ -1676,7 +2032,7 @@ namespace rsx
  				u8 dst_bpp,
  				const address_range32& dst_range,
  				const GCM_tile_reference& dst_tile,
@@ -3072,7 +3090,7 @@ index 2a88085..e0654ea 100644
  				u32 preferred_dst_format,
  				bool src_is_render_target,
  				bool dst_is_argb8,
-@@ -1692,6 +2039,7 @@ namespace rsx
+@@ -1692,6 +2048,7 @@ namespace rsx
  				Args&&... extras)
  			{
  				ensure(!dest_texture);
@@ -3080,7 +3098,7 @@ index 2a88085..e0654ea 100644
  
  				// Need to calculate the minimum required size that will fit the data, anchored on the rsx_address
  				// If the application starts off with an 'inseted' section, the guessed dimensions may not fit!
-@@ -1725,6 +2073,33 @@ namespace rsx
+@@ -1725,6 +2082,33 @@ namespace rsx
  				const u32 usable_section_length = std::max(write_end, block_end) - dst_base_address;
  				dst_dimensions.height = align2(usable_section_length, dst.pitch) / dst.pitch;
  
@@ -3114,7 +3132,7 @@ index 2a88085..e0654ea 100644
  				const u32 full_section_length = ((dst_dimensions.height - 1) * dst.pitch) + (dst_dimensions.width * dst_bpp);
  				const auto rsx_range = address_range32::start_length(dst_base_address, full_section_length);
  
-@@ -1846,12 +2221,14 @@ namespace rsx
+@@ -1846,12 +2230,14 @@ namespace rsx
  
  		void clear()
  		{
@@ -3129,7 +3147,7 @@ index 2a88085..e0654ea 100644
  		}
  
  		virtual void on_frame_end()
-@@ -1865,6 +2242,330 @@ namespace rsx
+@@ -1865,6 +2251,330 @@ namespace rsx
  			m_temporary_subresource_cache.clear();
  			m_predictor.on_frame_end();
  			reset_frame_statistics();
@@ -3460,7 +3478,7 @@ index 2a88085..e0654ea 100644
  		}
  
  		template <bool check_unlocked = false>
-@@ -2005,7 +2706,7 @@ namespace rsx
+@@ -2005,7 +2715,7 @@ namespace rsx
  			}
  
  			// Create and return a new section
@@ -3469,7 +3487,7 @@ index 2a88085..e0654ea 100644
  			auto tex = &block.create_section();
  			return tex;
  		}
-@@ -2030,7 +2731,15 @@ namespace rsx
+@@ -2030,7 +2740,15 @@ namespace rsx
  		{
  			AUDIT(g_cfg.video.write_color_buffers || g_cfg.video.write_depth_buffer); // this method is only called when either WCB or WDB are enabled
  
@@ -3485,7 +3503,7 @@ index 2a88085..e0654ea 100644
  
  			lock_memory_region_impl(cmd, image, rsx_range, is_active_surface, width, height, pitch, std::forward<Args>(extras)...);
  		}
-@@ -2043,7 +2752,9 @@ namespace rsx
+@@ -2043,7 +2761,9 @@ namespace rsx
  			if (!region_intersects_cache(rsx_range, true))
  				return;
  
@@ -3495,7 +3513,7 @@ index 2a88085..e0654ea 100644
  			invalidate_range_impl_base(cmd, rsx_range, invalidation_cause::committed_as_fbo, {}, std::forward<Args>(extras)...);
  		}
  
-@@ -2142,6 +2853,8 @@ namespace rsx
+@@ -2142,6 +2862,8 @@ namespace rsx
  				return{};
  
  			std::lock_guard lock(m_cache_mutex);
@@ -3504,7 +3522,7 @@ index 2a88085..e0654ea 100644
  			return invalidate_range_impl_base(cmd, range, cause, on_data_transfer_completed, std::forward<Args>(extras)...);
  		}
  
-@@ -2165,6 +2878,7 @@ namespace rsx
+@@ -2165,6 +2887,7 @@ namespace rsx
  		bool flush_all(commandbuffer_type& cmd, thrashed_set& data, std::function<void()> on_data_transfer_completed = {}, Args&&... extras)
  		{
  			std::lock_guard lock(m_cache_mutex);
@@ -3512,7 +3530,7 @@ index 2a88085..e0654ea 100644
  
  			AUDIT(data.cause.deferred_flush());
  			AUDIT(!data.flushed);
-@@ -2232,12 +2946,14 @@ namespace rsx
+@@ -2232,12 +2955,14 @@ namespace rsx
  		void purge_unreleased_sections()
  		{
  			std::lock_guard lock(m_cache_mutex);
@@ -3527,7 +3545,7 @@ index 2a88085..e0654ea 100644
  			if (m_storage.m_unreleased_texture_objects)
  			{
  				m_storage.purge_unreleased_sections();
-@@ -2256,6 +2972,7 @@ namespace rsx
+@@ -2256,6 +2981,7 @@ namespace rsx
  		void trim_sections()
  		{
  			std::lock_guard lock(m_cache_mutex);
@@ -3535,7 +3553,7 @@ index 2a88085..e0654ea 100644
  
  			m_storage.trim_sections();
  		}
-@@ -2508,6 +3225,59 @@ namespace rsx
+@@ -2508,6 +3234,59 @@ namespace rsx
  			}
  		}
  
@@ -3595,7 +3613,7 @@ index 2a88085..e0654ea 100644
  		template <typename SurfaceStoreType, typename... Args>
  		sampled_image_descriptor fast_texture_search(
  			commandbuffer_type& cmd,
-@@ -2524,6 +3294,7 @@ namespace rsx
+@@ -2524,6 +3303,7 @@ namespace rsx
  				// Most mesh textures are stored as compressed to make the most of the limited memory
  				if (auto cached_texture = find_texture_from_dimensions(attr.address, attr.gcm_format, attr.width, attr.height, attr.depth))
  				{
@@ -3603,7 +3621,7 @@ index 2a88085..e0654ea 100644
  					return
  					{
  						cached_texture->get_view(remap),
-@@ -2542,7 +3313,9 @@ namespace rsx
+@@ -2542,7 +3322,9 @@ namespace rsx
  			if (m_rtts.address_is_bound(attr.address)) [[unlikely]]
  			{
  				if (auto texptr = m_rtts.get_surface_at(attr.address);
@@ -3614,7 +3632,7 @@ index 2a88085..e0654ea 100644
  				{
  					const bool force_convert = !render_target_format_is_compatible(texptr, attr.gcm_format);
  
-@@ -2594,6 +3367,7 @@ namespace rsx
+@@ -2594,6 +3376,7 @@ namespace rsx
  			{
  				const u32 block_h = (attr.depth * attr.slice_h);
  				overlapping_fbos = m_rtts.get_merged_texture_memory_region(cmd, attr.address, attr.width, block_h, attr.pitch, attr.bpp, rsx::surface_access::shader_read);
@@ -3622,7 +3640,7 @@ index 2a88085..e0654ea 100644
  
  				if (!overlapping_fbos.empty())
  				{
-@@ -2637,6 +3411,7 @@ namespace rsx
+@@ -2637,6 +3420,7 @@ namespace rsx
  						break;
  					}
  
@@ -3630,7 +3648,7 @@ index 2a88085..e0654ea 100644
  					return
  					{
  						cached_texture->get_view(remap),
-@@ -2663,6 +3438,7 @@ namespace rsx
+@@ -2663,6 +3447,7 @@ namespace rsx
  				// Now check for surface cache hits
  				const u32 block_h = (attr.depth * attr.slice_h);
  				overlapping_fbos = m_rtts.get_merged_texture_memory_region(cmd, attr.address, attr.width, block_h, attr.pitch, attr.bpp, rsx::surface_access::shader_read);
@@ -3638,7 +3656,7 @@ index 2a88085..e0654ea 100644
  			}
  
  			if (!overlapping_fbos.empty() || !overlapping_locals.empty())
-@@ -2880,6 +3656,12 @@ namespace rsx
+@@ -2880,6 +3665,12 @@ namespace rsx
  		template <typename surface_store_type, typename RsxTextureType>
  		bool test_if_descriptor_expired(commandbuffer_type& cmd, surface_store_type& surface_cache, sampled_image_descriptor* descriptor, const RsxTextureType& tex)
  		{
@@ -3651,7 +3669,7 @@ index 2a88085..e0654ea 100644
  			auto result = descriptor->is_expired(surface_cache);
  			if (result.second && descriptor->is_cyclic_reference)
  			{
-@@ -3072,6 +3854,74 @@ namespace rsx
+@@ -3072,6 +3863,74 @@ namespace rsx
  		{
  			m_texture_upload_calls_this_frame++;
  
@@ -3726,7 +3744,7 @@ index 2a88085..e0654ea 100644
  			image_section_attributes_t attributes{};
  			texture_cache_search_options options{};
  			attributes.address = rsx::get_address(m_ctx, tex.offset(), tex.location());
-@@ -3097,7 +3947,10 @@ namespace rsx
+@@ -3097,7 +3956,10 @@ namespace rsx
  				{
  				case rsx::texture_dimension_extended::texture_dimension_3d:
  				case rsx::texture_dimension_extended::texture_dimension_cubemap:
@@ -3738,7 +3756,7 @@ index 2a88085..e0654ea 100644
  					[[ fallthrough ]];
  				case rsx::texture_dimension_extended::texture_dimension_2d:
  					scale.height /= attributes.height;
-@@ -3180,9 +4033,136 @@ namespace rsx
+@@ -3180,9 +4042,136 @@ namespace rsx
  			const auto lookup_range = utils::address_range32::start_length(attributes.address, attributes.pitch * required_surface_height);
  			reader_lock lock(m_cache_mutex);
  
@@ -3878,7 +3896,7 @@ index 2a88085..e0654ea 100644
  
  			if (result.validate())
  			{
-@@ -3328,11 +4308,66 @@ namespace rsx
+@@ -3328,11 +4317,66 @@ namespace rsx
  
  			// Invalidate
  			const address_range32 tex_range = address_range32::start_length(attributes.address, tex_size);
@@ -3947,7 +3965,7 @@ index 2a88085..e0654ea 100644
  
  			return
  			{
-@@ -3361,6 +4396,7 @@ namespace rsx
+@@ -3361,6 +4405,7 @@ namespace rsx
  			const u8 dst_bpp = dst_is_argb8 ? 4 : 2;
  
  			typeless_xfer typeless_info = {};
@@ -3955,7 +3973,7 @@ index 2a88085..e0654ea 100644
  			image_resource_type vram_texture = 0;
  			image_resource_type dest_texture = 0;
  
-@@ -3382,6 +4418,14 @@ namespace rsx
+@@ -3382,6 +4427,14 @@ namespace rsx
  			u16 dst_w = dst.clip_width;
  			u16 dst_h = dst.clip_height;
  
@@ -3970,7 +3988,7 @@ index 2a88085..e0654ea 100644
  			blit_engine_helpers::apply_pixel_transforms(src, dst, typeless_info, src_address, src_w, src_h, src_bpp);
  
  			const auto get_tiled_region = [&](const utils::address_range32& range)
-@@ -3409,6 +4453,21 @@ namespace rsx
+@@ -3409,6 +4462,21 @@ namespace rsx
  			dst_subres = blit_engine_internals::rtt_lookup(m_rtts, cmd, dst_address, dst_w, dst_h, dst.pitch, dst_bpp, surface_access::transfer_write, false, scale_x, scale_y);
  			dst_is_render_target = dst_subres.surface != nullptr;
  
@@ -3992,7 +4010,7 @@ index 2a88085..e0654ea 100644
  			if (!dst_is_render_target && get_location(dst_address) != CELL_GCM_LOCATION_LOCAL)
  			{
  				// Surface only exists in main memory.
-@@ -3677,7 +4736,7 @@ namespace rsx
+@@ -3677,7 +4745,7 @@ namespace rsx
  
  				cached_dest->reprotect(utils::protection::no, { mem_offset, dst_payload_length });
  				cached_dest->touch(m_cache_update_tag);
@@ -4001,7 +4019,7 @@ index 2a88085..e0654ea 100644
  
  				// Set swizzle flag
  				cached_dest->set_swizzled(raster_type == rsx::surface_raster_type::swizzle || dst.swizzled);
-@@ -3714,7 +4773,7 @@ namespace rsx
+@@ -3714,7 +4782,7 @@ namespace rsx
  					if (section.matches(test_range))
  					{
  						section.touch(m_cache_update_tag);
@@ -4010,7 +4028,7 @@ index 2a88085..e0654ea 100644
  
  						ensure(!dest_section, "More than one section matches our surface!");
  						dest_section = &section;
-@@ -3812,6 +4871,74 @@ namespace rsx
+@@ -3812,6 +4880,74 @@ namespace rsx
  				// Do preliminary analysis
  				typeless_info.analyse();
  
@@ -4085,7 +4103,7 @@ index 2a88085..e0654ea 100644
  				blitter.scale_image(cmd, vram_texture, dest_texture, src_area, dst_area, interpolate, typeless_info);
  			}
  			else if (cached_dest)
-@@ -3858,6 +4985,7 @@ namespace rsx
+@@ -3858,6 +4994,7 @@ namespace rsx
  
  			std::lock_guard lock(m_cache_mutex);
  			bool update_tag = false;
@@ -4093,7 +4111,7 @@ index 2a88085..e0654ea 100644
  
  			for (const auto &It : m_flush_always_cache)
  			{
-@@ -3873,11 +5001,13 @@ namespace rsx
+@@ -3873,11 +5010,13 @@ namespace rsx
  
  				section.reprotect(utils::protection::no);
  				update_tag = true;
@@ -44349,10 +44367,18 @@ index aca6799..3fa7cd7 100644
  			optimize_copy = optimize_copy && !memory_load;
  			newest_tag = src_texture->last_use_tag;
 diff --git a/rpcs3/Emu/RSX/VK/VKRenderTargets.h b/rpcs3/Emu/RSX/VK/VKRenderTargets.h
-index 6de3e15..e4deb46 100644
+index 6de3e15..e292287 100644
 --- a/rpcs3/Emu/RSX/VK/VKRenderTargets.h
 +++ b/rpcs3/Emu/RSX/VK/VKRenderTargets.h
-@@ -21,6 +21,14 @@ namespace vk
+@@ -10,6 +10,7 @@
+ #include "vkutils/device.h"
+ #include "vkutils/image.h"
+ #include "vkutils/scratch.h"
++#include "Emu/RSX/port_rbattr.h" // R3PORT: RSX_TEX_EXPIRY_FAST
+ 
+ namespace vk
+ {
+@@ -21,6 +22,14 @@ namespace vk
  	void resolve_image(vk::command_buffer& cmd, vk::viewable_image* dst, vk::viewable_image* src);
  	void unresolve_image(vk::command_buffer& cmd, vk::viewable_image* dst, vk::viewable_image* src);
  
@@ -44367,7 +44393,58 @@ index 6de3e15..e4deb46 100644
  	class image_reference_sync_barrier
  	{
  		u32 m_texture_barrier_count = 0;
-@@ -751,7 +759,7 @@ namespace vk
+@@ -109,6 +118,7 @@ namespace vk
+ 		u64 last_rw_access_tag = 0;     // timestamp when this object was last used
+ 		u64 spill_request_tag = 0;      // timestamp when spilling was requested
+ 		bool is_bound = false;          // set when the surface is bound for rendering
++		bool r3_rtt_tagged = (r3_rtt = true); // R3PORT: RSX_TEX_EXPIRY_FAST, runs for every (inherited) constructor
+ 
+ 		using drawable_surface_t::drawable_surface_t;
+ 
+@@ -131,29 +141,33 @@ namespace vk
+ 		void write_barrier(vk::command_buffer& cmd) { memory_barrier(cmd, rsx::surface_access::shader_write); }
+ 	};
+ 
+-	static inline vk::render_target* as_rtt(vk::image* t)
++	// R3PORT: RSX_TEX_EXPIRY_FAST - the r3_rtt tag is set exactly on vk::render_target objects, so the static_cast
++	// answers the same as the dynamic_cast it replaces.
++	static inline vk::render_target* try_as_rtt(vk::image* t)
+ 	{
+-		return ensure(dynamic_cast<vk::render_target*>(t));
++		if (rsx::r3_tex_expiry_fast()) return (t && t->r3_rtt) ? static_cast<vk::render_target*>(t) : nullptr;
++		return dynamic_cast<vk::render_target*>(t);
+ 	}
+ 
+-	static inline const vk::render_target* as_rtt(const vk::image* t)
++	static inline const vk::render_target* try_as_rtt(const vk::image* t)
+ 	{
+-		return ensure(dynamic_cast<const vk::render_target*>(t));
++		if (rsx::r3_tex_expiry_fast()) return (t && t->r3_rtt) ? static_cast<const vk::render_target*>(t) : nullptr;
++		return dynamic_cast<const vk::render_target*>(t);
+ 	}
+ 
+-	static inline vk::render_target* try_as_rtt(vk::image* t)
++	static inline vk::render_target* as_rtt(vk::image* t)
+ 	{
+-		return dynamic_cast<vk::render_target*>(t);
++		return ensure(try_as_rtt(t));
+ 	}
+ 
+-	static inline const vk::render_target* try_as_rtt(const vk::image* t)
++	static inline const vk::render_target* as_rtt(const vk::image* t)
+ 	{
+-		return dynamic_cast<const vk::render_target*>(t);
++		return ensure(try_as_rtt(t));
+ 	}
+ 
+ 	static inline bool is_rtt(const vk::image* t)
+ 	{
+-		return dynamic_cast<const vk::render_target*>(t) != nullptr;
++		return try_as_rtt(t) != nullptr;
+ 	}
+ 
+ 	struct surface_cache_traits
+@@ -751,7 +765,7 @@ namespace vk
  
  	public:
  		void destroy();
@@ -51385,10 +51462,18 @@ index 9197c5a..0056432 100644
  	}
  
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/image.h b/rpcs3/Emu/RSX/VK/vkutils/image.h
-index a301db6..37df2f9 100644
+index a301db6..d61866e 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/image.h
 +++ b/rpcs3/Emu/RSX/VK/vkutils/image.h
-@@ -145,6 +145,9 @@ namespace vk
+@@ -49,6 +49,7 @@ namespace vk
+ 		u32 current_queue_family = VK_QUEUE_FAMILY_IGNORED;
+ 		VkImageCreateInfo info = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+ 		std::shared_ptr<vk::memory_block> memory;
++		bool r3_rtt = false; // R3PORT: RSX_TEX_EXPIRY_FAST, set only by vk::render_target (VKRenderTargets.h)
+ 
+ 		image(const vk::render_device& dev,
+ 			const memory_type_info& memory_type,
+@@ -145,6 +146,9 @@ namespace vk
  	{
  	protected:
  		std::unordered_map<u64, std::unique_ptr<vk::image_view>> views;
@@ -53957,10 +54042,10 @@ index 0000000..39f7a7b
 +}
 diff --git a/rpcs3/Emu/RSX/port_rbattr.h b/rpcs3/Emu/RSX/port_rbattr.h
 new file mode 100644
-index 0000000..32be100
+index 0000000..7500950
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_rbattr.h
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,312 @@
 +#pragma once
 +
 +// R3PORT: RSX readback attribution and the texture-miss readback avoidance (shared by the R2 and R3 ports).
@@ -54013,6 +54098,22 @@ index 0000000..32be100
 +#include <cstdlib>
 +#include <cstring>
 +#include <mutex>
++
++namespace rsx
++{
++	// R3PORT: RSX_TEX_EXPIRY_FAST (default on; "0" = off). The per-draw expiry test of every still-bound texture unit
++	// (texture_cache.h is_expired) and the VK render-target downcasts (VKRenderTargets.h try_as_rtt) identify a
++	// vk::render_target by a tag its constructor sets instead of dynamic_cast (same answer).
++	inline bool r3_tex_expiry_fast()
++	{
++		static const bool on = []
++		{
++			const char* e = std::getenv("RSX_TEX_EXPIRY_FAST");
++			return !(e && *e == '0');
++		}();
++		return on;
++	}
++}
 +
 +namespace rbattr
 +{

@@ -10,6 +10,8 @@ This is a **beta**. The campaign has been played through the opening Iceland lev
 
 ## Unreleased (after 0.3.2-beta)
 
+### Improvements
+- **Slightly less render-thread CPU per draw (`RSX_TEX_EXPIRY_FAST`, default on; `0` = old code).** The check that runs for every bound texture on every draw no longer uses a slow C++ type check to spot render targets. Same result, so the picture is identical; expect a small saving in busy scenes. *Not yet tested in game.*
 ### Performance
 - **Cheaper occlusion bookkeeping on the RSX thread** (Chicxulub "Hut A" ran at 13-18 fps with the RSX thread busy the whole frame). Two exact speed-ups in the occlusion-report queue, which holds hundreds of reports while the RSX runs behind the GPU: a conditional-render check no longer scans the whole queue for a report that is already written (`RSX_ZCULL_FIND_FAST=0` = always scan), and retiring reports no longer shifts the whole queue each time (`RSX_ZCULL_RETIRE_FAST=0` = old shift). Report values, their order and the rendering are unchanged. *Not yet tested in game.*
 - **Occlusion kick A/B test aid** (off by default; `RSX_OCC_KICK_AB=1` = cycle `RSX_OCC_KICK` through 384, 0, 2048; or a list such as `384,0,2048,384c`; `RSX_OCC_KICK_AB_SEC=<s>`, default `30`, per value): one play session compares the kick values. A value ending in `c` also turns the `R2_RSX_PROF` method census on for that phase (left out of the fps totals). One `[occ] kick A/B round` line per phase with its fps and the running totals per value.
