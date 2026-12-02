@@ -1162,6 +1162,29 @@
      "        ctx->lr = R_lr = 0x001278CC; func_000F0E30(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;"
     ]
    }
+  ],
+  "func_00271CB0": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_00271CB0(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int r2_unlock_extras(void);   /* R2: PORT_CHEAT_UNLOCK, Unlock all extras (r2_cheats.cpp) */",
+     "void func_00271CB0(ppu_context* ctx) {"
+    ]
+   },
+   {
+    "at": 49,
+    "ctx": "        { int64_t a = (int32_t)R_0; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((R_xer >> 31) & 1u); ctx->cr = R_cr = (R_cr & ~(0xFu << 0)) | (cr_val << 0); }",
+    "rm": [
+     "        if (((R_cr >> 1) & 1)) goto loc_00271F7C;"
+    ],
+    "add": [
+     "        if (((R_cr >> 1) & 1) || r2_unlock_extras()) goto loc_00271F7C;   /* PORT_CHEAT_UNLOCK: the RPCS3 \"Unlock All Extras\" branch (0x00271CF4 beq -> b) */"
+    ]
+   }
   ]
  },
  "preamble": [],

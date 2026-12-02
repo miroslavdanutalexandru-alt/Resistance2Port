@@ -8,6 +8,10 @@ A native PC port of *Resistance 2* (PS3) built by static recompilation: the game
 
 This is a **beta**. The campaign has been played through the opening Iceland levels on one PC (Ryzen 5 5600X, GeForce RTX 5070, Windows 11). Later levels are untested. Please report what you find (see *Reporting problems*).
 
+## Unreleased (after 0.3.2-beta)
+
+### New options
+- **Unlock all extras (cheat, off by default).** Launcher > Advanced > *Cheats (single player)* > *Unlock all extras*, also in F9 (`PORT_CHEAT_UNLOCK=1`). The RPCS3 patch *Unlock All Extras*: the main menu treats the campaign as completed, so Superhuman difficulty, arcade mode and the hybrid weapons are open (it shows the next time the main menu loads). The cheat writes nothing to your save, but **anything the game saves while it is on (for example progress on Superhuman) stays in that save for good**; use a separate save if you care. Not online or in a benchmark run. Trophies are off until the game is restarted. `tools\hooks\r2.json` changed, so the PowerPC code is regenerated once on update. *Not yet tested in game.*
 ## Unreleased
 
 - **Faster ocean water** (`R2_NATIVE_JOBS`, on by default): the ocean job's FFT (its four radix stages) and the compaction loop after it now run as native, bit-exact code (about 3-4x faster per call). Mask bits 8-12 of `R2_NATIVE_JOBS_MASK` (default `0x1F7F`); `R2_NATIVE_JOBS_WATER=0` turns them off with the other water kernels. Checked offline against the translated code (`tools\native_jobs_test`) and at run time by the usual self-check.
