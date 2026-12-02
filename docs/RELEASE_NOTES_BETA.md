@@ -8,6 +8,11 @@ A native PC port of *Resistance 2* (PS3) built by static recompilation: the game
 
 This is a **beta**. The campaign has been played through the opening Iceland levels on one PC (Ryzen 5 5600X, GeForce RTX 5070, Windows 11). Later levels are untested. Please report what you find (see *Reporting problems*).
 
+## Unreleased
+
+### Fixes
+- **"VHS tracking" glitch in the helicopter sequence with DLSS / FSR / XeSS (RecompLauncher report 161012).** In the Bay Area helicopter scene the upscaler's scene detection flipped every 4 frames between the scene's depth buffer and its resolved copy. Each flip rebuilt DLSS (Performance ↔ DLAA), reset its history and changed the render size for a frame, which caused horizontal bands, jumps and frame-time spikes. A scene that was taken over only briefly and then handed back is no longer taken again for 10 s while the earlier scene is still drawn (`RSX_AA_SCENE_PINGPONG=0` = old; `=N` holds it for N frames). *Not yet tested in game.*
+
 ## 0.3.2-beta (2026-11-28)
 
 An update on top of 0.3.1: the AMD sky ghost, walking above 60 fps, the stuck elevators, the quarter-frame flicker, the water slowdown, frozen dead enemies and the slowdown in the last Chicxulub domes, Frame Generation at its full real frame rate with less ghosting, real surround sound, a choice of ambient occlusion and game files on another drive. Run Setup over your install (or use *Update now* in the launcher); your settings, saves and game copy are kept. **This update changes the generated game code, so Setup / *Update now* regenerates the PowerPC code once: expect 10 to 25 minutes before the build itself starts.** Tested in game for this release: the AMD sky ghost (#16, on a Radeon 780M), walking above 60 fps (#21) and the quarter-frame water flicker (#27). Items marked *Not yet tested* are new and have not been played with yet; please report how they work.

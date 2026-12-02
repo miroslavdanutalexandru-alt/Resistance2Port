@@ -28329,10 +28329,10 @@ index 0000000..db54a19
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..cc0deda
+index 0000000..ae593b1
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12573 @@
+@@ -0,0 +1,12621 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -28611,6 +28611,11 @@ index 0000000..cc0deda
 +		// depth (R3's tunnels: its half-res proxy depth outvoted the G-buffer depth and the scene flipped every few frames).
 +		bool classify_dwrite = false;
 +		int passlog = 0;       // R2_UPS_LOG=N: log every pass (bind) of every N-th frame: targets, size, draws, depth test/write
++		// RSX_AA_SCENE_PINGPONG=N (default 600, 0 = off): a scene pair that won the vote, was left again within 120 frames
++		// for the pair before it (A -> B -> A) is not taken again for N frames while A is still drawn (R2 RL 161012: the
++		// helicopter cutscene flipped between the scene depth and its resolved copy every 4 frames, each flip recreating
++		// DLSS between Performance and DLAA and resetting its history: "VHS tracking" bands and frame-time spikes).
++		int scene_pingpong = 600;
 +		// RSX_AA_LINK=0: off. Default: with RSX_AA_STRICT, the scene-size colour targets the scene material draws sample
 +		// (light pre-pass accumulation, SSAO) and the depth bound with them also render at the reduced scale (learned
 +		// from the previous frame). At full scale they shade per pixel from the reduced, jittered G-buffer and the
@@ -29159,6 +29164,7 @@ index 0000000..cc0deda
 +			if (const char* e = std::getenv("RSX_AA_CLASSIFY")) r.classify = std::atoi(e) != 0;
 +			if (const char* e = std::getenv("RSX_AA_CLASSIFY_DWRITE")) r.classify_dwrite = std::atoi(e) != 0;
 +			if (const char* e = std::getenv("R2_UPS_LOG")) r.passlog = std::max(0, std::atoi(e));
++			r.scene_pingpong = std::max(0, pdq_env_int("RSX_AA_SCENE_PINGPONG", 600));
 +			if (const char* e = std::getenv("RSX_AA_LINK")) r.link = std::atoi(e) != 0;
 +			if (const char* e = std::getenv("RSX_AA_LINK_JITTER")) r.link_jit = std::max(0, std::min(2, std::atoi(e)));
 +			if (const char* e = std::getenv("RSX_AA_POST_JITTER")) r.post_jit = std::max(0, std::min(2, std::atoi(e)));
@@ -31800,6 +31806,13 @@ index 0000000..cc0deda
 +		bool lock_up = false;          // the lock was taken while upscaling (reduced-scale window)
 +		u32 peak_w[2] = {}, peak_h[2] = {}; // largest scene seen per [upscaling]: context capacity (RSX_AA_DYNRES)
 +		u32 switch_votes = 0;          // consecutive flips another scene pair won (scene hysteresis)
++		// RSX_AA_SCENE_PINGPONG: the pair the last switch left and when; the pair held back and until which frame
++		u64 pp_prev = 0;
++		u32 pp_switch_frame = 0;
++		u64 pp_ban = 0;
++		u32 pp_ban_until = 0;
++		u32 pp_logged = 0;
++		u32 pp_held = 0;
 +
 +		// RSX_AA_DS_LATCH: per depth address, the treatment of its first depth-writing draw since its last clear
 +		struct ds_latch_t { bool live = false; bool reduced = false; bool jit = false; float jx = 0.f, jy = 0.f; u32 frame = 0; u32 jit_frame = 0; bool late = false; bool written = false; bool wjit = false; float wjx = 0.f, wjy = 0.f; u32 wframe = 0; }; // frame: scale age, jit_frame: jitter's frame, late: formed after the upscaler run
@@ -36139,7 +36152,32 @@ index 0000000..cc0deda
 +		// wins 3 flips in a row, or at once when the current scene pair was not drawn at all.
 +		const auto it = st.tally.find((static_cast<u64>(old_rt) << 32) | old_ds);
 +		const bool old_present = it != st.tally.end() && it->second.count >= 30;
-+		if (old_present && ++st.switch_votes < 3)
++		const u64 old_pair = (static_cast<u64>(old_rt) << 32) | old_ds;
++		const u64 cand_pair = (static_cast<u64>(new_rt) << 32) | static_cast<u32>(best_ds);
++		const int pp = r2cfg().scene_pingpong;
++		const auto pp_log = [&](const char* what, u64 held, u64 keep)
++		{
++			if (st.pp_logged >= 6) return;
++			st.pp_logged++;
++			const auto hi = st.tally.find(held), ki = st.tally.find(keep);
++			const pair_tally none{};
++			const pair_tally& h = hi != st.tally.end() ? hi->second : none;
++			const pair_tally& k = ki != st.tally.end() ? ki->second : none;
++			r2logd("scene ping-pong f%u: %s rt %08x ds %08x (%u draws, %u depth-writing, %ux%u); scene stays rt %08x ds %08x (%u draws, %u depth-writing, %ux%u) "
++				"for %d frames (RSX_AA_SCENE_PINGPONG=0: off)", st.frame, what, static_cast<u32>(held >> 32), static_cast<u32>(held), h.count, h.dwrites, h.w, h.h,
++				static_cast<u32>(keep >> 32), static_cast<u32>(keep), k.count, k.dwrites, k.w, k.h, pp);
++		};
++		if (pp > 0 && old_present && st.pp_ban == cand_pair && st.frame < st.pp_ban_until)
++		{
++			// RSX_AA_SCENE_PINGPONG: this pair already won and lost again moments ago; keep the scene (and the ban while it keeps winning)
++			new_rt = old_rt;
++			best_ds = old_ds;
++			st.switch_votes = 0;
++			st.pp_ban_until = st.frame + static_cast<u32>(pp);
++			st.pp_held++;
++			if (st.pp_held == 1) pp_log("won the vote again, held back:", cand_pair, old_pair);
++		}
++		else if (old_present && ++st.switch_votes < 3)
 +		{
 +			new_rt = old_rt;
 +			best_ds = old_ds;
@@ -36147,6 +36185,16 @@ index 0000000..cc0deda
 +		else
 +		{
 +			st.switch_votes = 0;
++			if (pp > 0 && old_present && cand_pair == st.pp_prev && st.frame - st.pp_switch_frame <= 120u)
++			{
++				// back to the pair before the last switch: the pair being left only won briefly; don't take it again soon
++				st.pp_ban = old_pair;
++				st.pp_ban_until = st.frame + static_cast<u32>(pp);
++				st.pp_held = 0;
++				pp_log("back to the earlier scene after a brief switch, holding back", old_pair, cand_pair);
++			}
++			st.pp_prev = old_pair;
++			st.pp_switch_frame = st.frame;
 +		}
 +	}
 +	else
