@@ -25,7 +25,8 @@ static void* R2NJ_AALLOC(size_t n) { void* p = 0; return posix_memalign(&p, 64, 
 
 extern SPU_THREAD_LOCAL uint32_t g_spu_grp_entry;
 
-#define R2NJ_DEFAULT_MASK 0x7Fu     /* kernels proven byte-exact offline (bits 0..6; bit 6 = 029d memcpy, replay-gated on the real img-203 capture) */
+#define R2NJ_DEFAULT_MASK 0x1F7Fu   /* kernels proven byte-exact offline (bits 0..6, 8..12; bit 6 = 029d memcpy, replay-gated on the real img-203 capture; 8..12 = 4154 FFT stages + compaction, tools/native_jobs_test) */
+#define R2NJ_4154_FFT_BITS ((1u << R2NJ_K_4154_FFT_COL) | (1u << R2NJ_K_4154_FFT_ROW) | (1u << R2NJ_K_4154_FFT_ROW0) | (1u << R2NJ_K_4154_FFT_COL0))
 #define R2NJ_FIRST_CHECKS 8u
 
 static volatile int g_r2nj_en = -1;          /* -1 = not read yet */
@@ -145,7 +146,8 @@ static void r2nj_init(void)
         else if (z == 0) g_r2nj_mask &= ~(1u << R2NJ_K_EDGE_ZLIB);
     }
     {   /* R2_NATIVE_JOBS_WATER: 0 = the 7db0 / 4154 water kernels off, 1 = on even if the mask omits them */
-        const uint32_t wb = (1u << R2NJ_K_7DB0_GRAD) | (1u << R2NJ_K_7DB0_UPBLEND) | (1u << R2NJ_K_4154_PHASOR);
+        const uint32_t wb = (1u << R2NJ_K_7DB0_GRAD) | (1u << R2NJ_K_7DB0_UPBLEND) | (1u << R2NJ_K_4154_PHASOR) |
+                            R2NJ_4154_FFT_BITS | (1u << R2NJ_K_4154_COMPACT);
         const int w = envb("R2_NATIVE_JOBS_WATER", -1);
         if (w == 1) g_r2nj_mask |= wb;
         else if (w == 0) g_r2nj_mask &= ~wb;
@@ -154,7 +156,10 @@ static void r2nj_init(void)
 #if !defined(__AVX2__)
     /* AVX2-only kernels (baseline build) */
     g_r2nj_mask &= ~((1u << R2NJ_K_DD413_XFORM4) | (1u << R2NJ_K_7DB0_GRAD) | (1u << R2NJ_K_7DB0_UPBLEND) |
-                     (1u << R2NJ_K_4154_PHASOR) | (1u << R2NJ_K_DD413_CULL));
+                     (1u << R2NJ_K_4154_PHASOR) | (1u << R2NJ_K_DD413_CULL) | R2NJ_4154_FFT_BITS |
+                     (1u << R2NJ_K_4154_COMPACT));
+#elif !defined(__FMA__)
+    g_r2nj_mask &= ~R2NJ_4154_FFT_BITS;   /* the FFT stages need the FMA build */
 #endif
     g_r2nj_mask &= (1u << R2NJ_K_COUNT) - 1u;   /* unknown bits never enable anything */
     if (on && g_r2nj_prof) r2nj_prof_init();
@@ -389,4 +394,49 @@ int r2nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*))
     r2nj_prof_add(k, 1, t0, __rdtsc());
     r2nj_prof_report();
     return 1;
+}
+
+/* ---- 4154 0x9CBC compaction (mid-function hook in the lifted 0x9A88) ------
+ * Not a call, so the gate's lifted-reference check does not apply: the
+ * sampled check runs the lifted loop's per-iteration effect (word at
+ * base + 8i -> base + 4i, in order; see r2nj_4154_compact_ls) as a scalar
+ * reference on a copy of the range and compares it with the native result.
+ * A mismatch keeps the reference result and disables the kernel. Returns the
+ * number of iterations done (the hook advances $r6 / $r7), 0 = lifted. */
+uint32_t r2nj_4154_compact(spu_context* ctx, uint32_t base, uint32_t end)
+{
+    const int k = R2NJ_K_4154_COMPACT;
+    int en = g_r2nj_en;
+    if (__builtin_expect(en != 1, 0) && r2nj_ensure_init() != 1) return 0;
+    if (t_r2nj_guard) return 0;
+    if (ctx->int_enable && (ctx->event_status & ctx->event_mask)) return 0;
+    if (!((g_r2nj_mask >> k) & 1u) || ((g_r2nj_dead >> k) & 1u)) return 0;
+    const uint32_t n = s_calls[k]++;
+    r2nj_stats_tick();
+    if (n == 0)
+        fprintf(stderr, "[native-jobs] %s (LS 0x%X) native ON (self-check: first %u calls, then 1/%u)\n",
+                r2nj_kernel_name(k), r2nj_kernel_entry(k), R2NJ_FIRST_CHECKS, g_r2nj_check);
+    if (g_r2nj_check && (n < R2NJ_FIRST_CHECKS || n % g_r2nj_check == 0) && r2nj_buf_ok() &&
+        end > base && end <= R2NJ_LS_SIZE) {
+        const uint32_t len = end - base;
+        memcpy(t_buf.pre_ls + base, ctx->ls + base, len);
+        memcpy(t_buf.nat_ls + base, ctx->ls + base, len);
+        const uint32_t nk = r2nj_4154_compact_ls(t_buf.nat_ls, base, end);
+        if (!nk) { s_declined[k]++; return 0; }
+        for (uint32_t i = 0; i < nk; i++) memcpy(t_buf.pre_ls + base + 4u * i, t_buf.pre_ls + base + 8u * i, 4);
+        memcpy(ctx->ls + base, t_buf.pre_ls + base, len);
+        if (memcmp(t_buf.pre_ls + base, t_buf.nat_ls + base, len)) {
+            s_vbad[k]++;
+            g_r2nj_dead |= 1u << k;
+            if (!s_logged[k]++)
+                fprintf(stderr, "[native-jobs] %s MISMATCH on call %u (base 0x%05X end 0x%05X): kernel DISABLED, "
+                                "lifted code from now on\n", r2nj_kernel_name(k), n, base, end);
+        } else {
+            s_vok[k]++;
+        }
+        return nk;
+    }
+    const uint32_t nk = r2nj_4154_compact_ls(ctx->ls, base, end);
+    if (nk) s_native[k]++; else s_declined[k]++;
+    return nk;
 }

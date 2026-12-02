@@ -10,6 +10,8 @@ This is a **beta**. The campaign has been played through the opening Iceland lev
 
 ## Unreleased
 
+- **Faster ocean water** (`R2_NATIVE_JOBS`, on by default): the ocean job's FFT (its four radix stages) and the compaction loop after it now run as native, bit-exact code (about 3-4x faster per call). Mask bits 8-12 of `R2_NATIVE_JOBS_MASK` (default `0x1F7F`); `R2_NATIVE_JOBS_WATER=0` turns them off with the other water kernels. Checked offline against the translated code (`tools\native_jobs_test`) and at run time by the usual self-check.
+
 ### Experimental (opt-in, off by default)
 
 - `SPU_LLPOLL_PARK=1`: rawSPU0 sleeps while its job queue is empty instead of re-reading it millions of times a second. It wakes as soon as the queue is written, or after 200 µs at the latest (`SPU_LLPOLL_PARK_US`). Should free most of one CPU core. `SPU_LLPOLL_PARK_STATS=1` shows how often it slept and woke.
