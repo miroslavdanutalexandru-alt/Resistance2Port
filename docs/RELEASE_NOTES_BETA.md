@@ -8,6 +8,11 @@ A native PC port of *Resistance 2* (PS3) built by static recompilation: the game
 
 This is a **beta**. The campaign has been played through the opening Iceland levels on one PC (Ryzen 5 5600X, GeForce RTX 5070, Windows 11). Later levels are untested. Please report what you find (see *Reporting problems*).
 
+## Unreleased (after 0.3.2-beta)
+
+### Performance
+- **Cheaper occlusion bookkeeping on the RSX thread** (Chicxulub "Hut A" ran at 13-18 fps with the RSX thread busy the whole frame). Two exact speed-ups in the occlusion-report queue, which holds hundreds of reports while the RSX runs behind the GPU: a conditional-render check no longer scans the whole queue for a report that is already written (`RSX_ZCULL_FIND_FAST=0` = always scan), and retiring reports no longer shifts the whole queue each time (`RSX_ZCULL_RETIRE_FAST=0` = old shift). Report values, their order and the rendering are unchanged. *Not yet tested in game.*
+- **Occlusion kick A/B test aid** (off by default; `RSX_OCC_KICK_AB=1` = cycle `RSX_OCC_KICK` through 384, 0, 2048; or a list such as `384,0,2048,384c`; `RSX_OCC_KICK_AB_SEC=<s>`, default `30`, per value): one play session compares the kick values. A value ending in `c` also turns the `R2_RSX_PROF` method census on for that phase (left out of the fps totals). One `[occ] kick A/B round` line per phase with its fps and the running totals per value.
 ## Unreleased
 
 ### Fixes
