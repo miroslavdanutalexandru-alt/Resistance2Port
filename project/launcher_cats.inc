@@ -37,6 +37,8 @@ static const CatGroup g_cat[] = {
     { P_ADVANCED, "SAVES",                         "savedir savebackup" },
     { P_ADVANCED, "CPU THREADS",                   "pcores threadprio" },
     { P_ADVANCED, "UPDATES",                       "updates" },
+    { P_ADVANCED, "TESTING (NEW FIXES)",           "t_heli_pingpong t_zcull_find t_zcull_retire t_tex_expiry t_ocean_native t_llpoll_park t_usleep_hold t_evq_destroy t_lockline_sleep t_spurs_poll t_nj_check t_occ_kick_ab" },
+    { P_ADVANCED, "TESTING (DIAGNOSTIC LOGS)",     "t_frametime t_ft_exclude t_hitch_log t_fg_diag t_nj_stats t_llpark_stats" },
 };
 static const char* g_page_title[P_COUNT] = { "Display", "Graphics", "Upscaling & Frame Generation", "Performance",
                                              "Controls", "Audio", "Interface & Notifications", "Advanced",

@@ -353,6 +353,91 @@ static int default_speaker_channels()
     if (SUCCEEDED(ci)) CoUninitialize();
     return ch;
 }
+// Advanced page, TESTING groups (launcher_cats.inc): the switches of the fixes being tested in this build, so they
+// can be turned off one by one without test .bat files, and the diagnostic logs (off by default). Fixes default to On.
+static void register_testing_options()
+{
+    const std::vector<Choice> on_off0 = { {"On  (new fix)", ""}, {"Off  (old behaviour)", "0"} };
+    add_option(SEC_PC, "t_heli_pingpong", "Helicopter VHS-glitch fix",
+               "With DLSS / FSR / XeSS on, the helicopter ride flickered with horizontal 'VHS' bands and jumps, because "
+               "the upscaler kept switching between two pictures of the scene. On holds the first choice. Off: the old "
+               "switching (the glitch may come back).",
+               "RSX_AA_SCENE_PINGPONG", on_off0, 0);
+    add_option(SEC_PC, "t_zcull_find", "Faster occlusion checks  (Chicxulub)",
+               "Speeds up the renderer thread in busy scenes such as Chicxulub Hut A: it no longer searches the whole "
+               "list of pending visibility tests when the answer is already known. Same picture. Off: the old search.",
+               "RSX_ZCULL_FIND_FAST", on_off0, 0);
+    add_option(SEC_PC, "t_zcull_retire", "Faster occlusion clean-up  (Chicxulub)",
+               "Speeds up the renderer thread in busy scenes: finished visibility tests are removed from the front of "
+               "the list instead of moving the whole list each time. Same picture. Off: the old way.",
+               "RSX_ZCULL_RETIRE_FAST", on_off0, 0);
+    add_option(SEC_PC, "t_occ_kick_ab", "Occlusion kick A/B test  (Chicxulub, test aid)",
+               "For a speed comparison only: every 30 s the game switches between three settings of when the renderer "
+               "sends its work to the GPU early (384, 0, 2048) and writes the fps of each to logs\\run.log as "
+               "'[occ] kick A/B round' lines. Play 3-4 minutes in one place. Off: the normal setting (384).",
+               "RSX_OCC_KICK_AB", { {"Off", ""}, {"On  (writes to the log)", "384,0,2048"} }, 0);
+    add_option(SEC_PC, "t_tex_expiry", "Cheaper texture check per draw",
+               "Saves a little renderer-thread time on every draw by spotting render targets with a flag instead of a "
+               "slow type check. Same picture. Off: the old check.",
+               "RSX_TEX_EXPIRY_FAST", on_off0, 0);
+    add_option(SEC_PC, "t_ocean_native", "Faster ocean water",
+               "The ocean's wave calculation (its FFT) runs as native PC code (3-4x faster), checked against the "
+               "original code as it runs. Off: those parts run the translated PS3 code again (the other native water "
+               "parts stay on).",
+               "R2_NATIVE_JOBS_MASK", { {"On  (new fix)", ""}, {"Off  (old behaviour)", "0x7F"} }, 0);
+    add_option(SEC_PC, "t_llpoll_park", "Idle SPU sleeps  (experimental)",
+               "One emulated SPU re-reads an empty job queue millions of times a second, using most of a CPU core. On: "
+               "it sleeps until work arrives (at most 0.2 ms). Should free a core. Off: it spins as before.",
+               "SPU_LLPOLL_PARK", { {"On  (new, experimental)", "1"}, {"Off  (old behaviour)", ""} }, 0);
+    add_option(SEC_PC, "t_usleep_hold", "Main thread waits for SPU jobs in one go  (experimental)",
+               "The main thread's wait for SPU jobs stays asleep (re-checking every 0.128 ms itself) instead of going "
+               "back to the game after every 0.128 ms. Less CPU churn. Off: the old short waits.",
+               "PS3_USLEEP_WATCH_HOLD_US", { {"On  (up to 2 ms)", "2000"}, {"On  (up to 5 ms)", "5000"},
+                                             {"Off  (old behaviour)", ""} }, 0);
+    add_option(SEC_PC, "t_evq_destroy", "Safe event-queue shutdown  (upstream fix)",
+               "Fewer rare hangs and crashes at level changes and loading: an event queue is shut down only after the "
+               "threads still waiting on it have been released. Off: the old immediate shutdown.",
+               "PS3_EVQ_DESTROY_LEGACY", { {"On  (new fix)", ""}, {"Off  (old behaviour)", "1"} }, 0);
+    add_option(SEC_PC, "t_lockline_sleep", "SPU lock wait sleeps  (upstream fix)",
+               "A thread that waits more than about 1 ms for an SPU memory lock sleeps instead of spinning, so the "
+               "thread holding the lock gets a CPU core. Fewer short stalls. Off: it keeps spinning.",
+               "SPU_LOCKLINE_SLEEP", on_off0, 0);
+    add_option(SEC_PC, "t_spurs_poll", "Missed SPU wake-up costs 2 ms, not 1 s  (upstream fix)",
+               "When an SPU task misses its wake-up signal it looks again after 2 ms instead of 1 second, so a missed "
+               "wake-up no longer freezes the game for a second. Off: the old 1 s.",
+               "PS3RECOMP_SPU_SIGNAL_POLL_MS", { {"On  (new fix)", ""}, {"Off  (old behaviour)", "1000"} }, 0);
+    add_option(SEC_PC, "t_nj_check", "Native code self-check",
+               "The native (PC) replacements of SPU code compare themselves against the original code now and then "
+               "and turn themselves off if they ever differ. On is safe; More often catches a problem sooner and costs "
+               "a little speed. Off: no checks.",
+               "R2_NATIVE_JOBS_CHECK", { {"On  (1 call in 4096)", ""}, {"More often  (1 in 256)", "256"},
+                                         {"Off", "0"} }, 0);
+    // diagnostics: logs only, all off by default
+    add_option(SEC_PC, "t_ft_exclude", "Frame-time report: leave loading out",
+               "With the frame-time report on, the shader preload screen, loading screens and menus are left out of "
+               "the numbers (listed on their own line). Off: every frame counts, as before.",
+               "PORT_FT_EXCLUDE", on_off0, 0);
+    add_option(SEC_PC, "t_frametime", "Frame-time report",
+               "Writes logs\\frametimes_<date>_<time>.txt when the game closes: average fps, 1% low, worst frames and "
+               "stalls. Scroll Lock marks a moment in it. Off: no report.",
+               "PORT_FRAMETIME", { {"Off", ""}, {"On  (writes a log file)", "1"} }, 0);
+    add_option(SEC_PC, "t_hitch_log", "Hitch log",
+               "Every frame over 25 ms writes a [hitch] line to logs\\run.log with where the time went, plus 5-second "
+               "summaries (also the occlusion and SPU-wait lines). Off: no hitch lines.",
+               "PORT_HITCH_LOG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    add_option(SEC_PC, "t_fg_diag", "Frame generation log",
+               "For frame generation (DLSS-G) problems: per-second [fg-diag] lines in logs\\run.log, and Full also "
+               "records every frame to logs\\fgdiag.txt (about 0.6 MB a minute; Pause adds a marker). Off: no log.",
+               "R2_FG_DIAG", { {"Off", ""}, {"Per-second lines", "1"}, {"Full recording  (fgdiag.txt)", "3"} }, 0);
+    add_option(SEC_PC, "t_nj_stats", "Native code statistics",
+               "Writes how often each native SPU replacement ran, declined or was checked ([native-jobs] lines in "
+               "logs\\run.log). Off: no lines.",
+               "R2_NATIVE_JOBS_STATS", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    add_option(SEC_PC, "t_llpark_stats", "Idle SPU sleep statistics",
+               "With 'Idle SPU sleeps' on: a [spu-llpark] line every 10 s in logs\\run.log (how often it slept and "
+               "woke). Off: no lines.",
+               "SPU_LLPOLL_PARK_STATS", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+}
 static void register_pc_options()
 {
     std::vector<Choice> mons = { {"Primary monitor", ""} };
@@ -522,6 +607,7 @@ static void register_pc_options()
                              {"French", "fr"}, {"Spanish", "es"}, {"German", "de"}, {"Italian", "it"},
                              {"Portuguese (Brazil)", "pt-br"}, {"Portuguese", "pt"}, {"Dutch", "nl"},
                              {"Russian", "ru"}, {"Polish", "pl"} }, 0);
+    register_testing_options();
 }
 // Controls page
 static void register_input_options()
