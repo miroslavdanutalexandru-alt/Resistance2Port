@@ -33,6 +33,7 @@ static volatile int g_r2nj_en = -1;          /* -1 = not read yet */
 static uint32_t g_r2nj_mask = R2NJ_DEFAULT_MASK;
 static uint32_t g_r2nj_check = 4096;          /* every Nth call (after the first few) */
 static int      g_r2nj_stats = 0;
+static int      g_r2nj_why = 0;               /* R2_NATIVE_JOBS_WHY: FFT decline reasons on the stats line */
 static volatile uint32_t g_r2nj_dead;         /* bit k: kernel k disabled after a mismatch */
 
 static SPU_THREAD_LOCAL int t_r2nj_guard;    /* lifted reference running: gate off */
@@ -41,6 +42,7 @@ static SPU_THREAD_LOCAL int t_r2nj_skip = -1; /* PROF lifted run: its own hook p
 static volatile uint32_t s_calls[R2NJ_K_COUNT], s_native[R2NJ_K_COUNT], s_declined[R2NJ_K_COUNT],
                          s_vok[R2NJ_K_COUNT], s_vbad[R2NJ_K_COUNT], s_logged[R2NJ_K_COUNT],
                          s_races[R2NJ_K_COUNT];
+static volatile uint32_t s_why[R2NJ_K_COUNT][4];   /* r2nj_fft_decline_reason buckets */
 static volatile uint32_t s_total;
 
 /* ---- profiler (R2_NATIVE_JOBS_PROF) -------------------------------------- */
@@ -140,6 +142,7 @@ static void r2nj_init(void)
     g_r2nj_check = envu("R2_NATIVE_JOBS_CHECK", 4096);
     if (envb("R2_NATIVE_JOBS_VERIFY", 0)) g_r2nj_check = 1;
     g_r2nj_stats = envb("R2_NATIVE_JOBS_STATS", 0);
+    g_r2nj_why = g_r2nj_stats && envb("R2_NATIVE_JOBS_WHY", 0);
     {   /* the zlib kernel's original switch: 0 = off, other = on even if the mask omits it */
         const int z = envb("PORT_NATIVE_EDGE_ZLIB", -1);
         if (z == 1) g_r2nj_mask |= (1u << R2NJ_K_EDGE_ZLIB);
@@ -198,10 +201,20 @@ static void r2nj_stats_tick(void)
     const uint32_t t = ++s_total;
     if (t % 20000u) return;
     for (int k = 0; k < R2NJ_K_COUNT; k++)
-        if (s_calls[k])
-            fprintf(stderr, "[native-jobs] %-14s calls=%u native=%u declined=%u check ok=%u BAD=%u races=%u%s\n",
+        if (s_calls[k]) {
+            char why[80] = "";
+            if (g_r2nj_why && (s_why[k][1] | s_why[k][2] | s_why[k][3]))
+                snprintf(why, sizeof why, " why: nofma=%u args=%u table=%u", s_why[k][1], s_why[k][2], s_why[k][3]);
+            fprintf(stderr, "[native-jobs] %-14s calls=%u native=%u declined=%u check ok=%u BAD=%u races=%u%s%s\n",
                     r2nj_kernel_name(k), s_calls[k], s_native[k], s_declined[k], s_vok[k], s_vbad[k], s_races[k],
-                    (g_r2nj_dead >> k) & 1u ? " (disabled)" : "");
+                    why, (g_r2nj_dead >> k) & 1u ? " (disabled)" : "");
+        }
+}
+/* a declined call: count it (and its reason, R2_NATIVE_JOBS_WHY) */
+static void r2nj_declined(int k, const u128* gpr_in)
+{
+    s_declined[k]++;
+    if (g_r2nj_why) s_why[k][r2nj_fft_decline_reason(k, gpr_in) & 3]++;
 }
 
 /* ---- self-check ---------------------------------------------------------- */
@@ -313,7 +326,7 @@ static int r2nj_check(spu_context* ctx, int k, void (*lifted)(spu_context*))
 
     int bad = 0, lsd = -1, rd = -1;
     if (!nrc) {
-        s_declined[k]++;
+        r2nj_declined(k, t_buf.pre_gpr);
         lsd = r2nj_first_ls_diff(t_buf.nat_ls, t_buf.pre_ls);
         if (lsd >= 0 || memcmp(t_buf.nat_gpr, t_buf.pre_gpr, 128 * sizeof(u128))) bad = 2;
     } else {
@@ -384,12 +397,12 @@ int r2nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*))
         if (r2nj_check(ctx, k, lifted)) { if (g_r2nj_prof) r2nj_prof_report(); return 1; }
     if (!g_r2nj_prof) {
         const int rc = r2nj_kernel_run(k, ctx->ls, ctx->gpr);
-        if (rc) s_native[k]++; else s_declined[k]++;
+        if (rc) s_native[k]++; else r2nj_declined(k, ctx->gpr);
         return rc;
     }
     const uint64_t t0 = __rdtsc();
     const int rc = r2nj_kernel_run(k, ctx->ls, ctx->gpr);
-    if (!rc) { s_declined[k]++; return r2nj_prof_lifted(ctx, k, lifted); }
+    if (!rc) { r2nj_declined(k, ctx->gpr); return r2nj_prof_lifted(ctx, k, lifted); }
     s_native[k]++;
     r2nj_prof_add(k, 1, t0, __rdtsc());
     r2nj_prof_report();

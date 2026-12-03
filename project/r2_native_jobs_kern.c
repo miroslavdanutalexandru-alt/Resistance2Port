@@ -766,8 +766,30 @@ int r2nj_kernel_run(int k, uint8_t* ls, u128* gpr)
     case R2NJ_K_4154_PHASOR:  return r2nj_4154_phasor(ls, gpr);
     case R2NJ_K_DD413_CULL:   return r2nj_dd413_cull(ls, gpr);
     case R2NJ_K_029D_MEMCPY:  return r2nj_029d_memcpy(ls, gpr);
+    case R2NJ_K_4154_FFT_COL:  return r2nj_4154_fft_4d88(ls, gpr);
+    case R2NJ_K_4154_FFT_ROW:  return r2nj_4154_fft_4430(ls, gpr);
+    case R2NJ_K_4154_FFT_ROW0: return r2nj_4154_fft_4030(ls, gpr);
+    case R2NJ_K_4154_FFT_COL0: return r2nj_4154_fft_47b0(ls, gpr);
     default:                  return 0;
     }
+}
+/* Why an FFT stage declined (R2_NATIVE_JOBS_WHY): mirrors the generated
+ * kernels' argument checks; anything else is a non-whole-word shufb table.
+ * 0 = not an FFT stage, 1 = build without FMA, 2 = $r3/$r4 shape, 3 = table. */
+int r2nj_fft_decline_reason(int k, const u128* gpr)
+{
+    const int col = k == R2NJ_K_4154_FFT_COL || k == R2NJ_K_4154_FFT_COL0;
+    if (!col && k != R2NJ_K_4154_FFT_ROW && k != R2NJ_K_4154_FFT_ROW0) return 0;
+#if !defined(__AVX2__) || !defined(__FMA__)
+    return 1;
+#else
+    const uint32_t p0 = gpr[3]._u32[0], c0 = gpr[4]._u32[0];
+    if (c0 == 0 || (col && (c0 & 1u))) return 2;
+    const uint32_t n = col ? c0 / 2u : c0;
+    if ((n & 1u) || (p0 & 15u)) return 2;
+    if ((uint64_t)p0 + (uint64_t)(n - 1u) * (col ? 16u : 256u) + (col ? 7952u : 256u) > R2NJ_LS_SIZE) return 2;
+    return 3;
+#endif
 }
 const char* r2nj_kernel_name(int k)
 {

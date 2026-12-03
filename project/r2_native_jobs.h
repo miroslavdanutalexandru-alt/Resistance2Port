@@ -62,6 +62,8 @@
  *                            them even if the mask omits them (default: per
  *                            mask = on; [native] line: water-jobs).
  *   R2_NATIVE_JOBS_STATS=1   periodic per-kernel counters on stderr.
+ *   R2_NATIVE_JOBS_WHY=1     with STATS: FFT-stage decline reasons on the
+ *                            stats line (why: nofma / args / table).
  *   R2_NATIVE_JOBS_PROF=1    per-function profiler: times every hooked call
  *                            (native, or the lifted routine when the kernel is
  *                            masked off / declines) with rdtsc
@@ -105,6 +107,7 @@ int         r2nj_kernel_run(int k, uint8_t* ls, u128* gpr);
 const char* r2nj_kernel_name(int k);
 uint32_t    r2nj_kernel_entry(int k);
 uint64_t    r2nj_kernel_outregs(int k);
+int         r2nj_fft_decline_reason(int k, const u128* gpr);
 
 /* individual kernels (harness entry points) */
 int r2nj_dd413_xform4(uint8_t* ls, u128* gpr);
