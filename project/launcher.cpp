@@ -373,6 +373,16 @@ static void register_testing_options()
                "result came in late, because each frame the light was at a new spot. On: such a light keeps its result "
                "from up to 2 frames ago. Off: the old behaviour (the flashing may come back).",
                "R2_OCC_LATE_GLARE_SLOT", on_off0, 0);
+    add_option(SEC_PC, "t_reflex_auto", "Skip Reflex wait when the game already waits  (frame rate)",
+               "With frame generation / Reflex on, the game paused 6-8 ms at the start of every frame for Reflex, "
+               "even in frames where it then also waited for the graphics side. On: that pause is skipped while "
+               "the game is already waiting on the graphics side anyway. Same picture. Off: Reflex pauses every frame.",
+               "R2_REFLEX_SLEEP_AUTO", on_off0, 0);
+    add_option(SEC_PC, "t_occ_precise_hot", "Send awaited visibility checks to the GPU sooner  (frame rate)",
+               "The visibility checks the game waited for in the last frames are now handed to the GPU as soon as "
+               "they are recorded instead of later in a batch, so the game waits less for their answers. Same "
+               "picture. Off: the old timing.",
+               "RSX_OCC_PRECISE_HOT", on_off0, 0);
     add_option(SEC_PC, "t_zcull_find", "Faster occlusion checks  (Chicxulub)",
                "Speeds up the renderer thread in busy scenes such as Chicxulub Hut A: it no longer searches the whole "
                "list of pending visibility tests when the answer is already known. Same picture. Off: the old search.",
