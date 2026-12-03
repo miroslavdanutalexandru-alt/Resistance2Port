@@ -78,6 +78,11 @@ static void run_lifted(void (*f)(spu_context*))
     }
     g_spu_trampoline_fn = 0;
 }
+/* the FFT stages through the dispatch table the gate uses (r2nj_kernel_run) */
+static int d_4d88(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_4154_FFT_COL, l, g); }
+static int d_4430(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_4154_FFT_ROW, l, g); }
+static int d_4030(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_4154_FFT_ROW0, l, g); }
+static int d_47b0(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_4154_FFT_COL0, l, g); }
 static void snapshot(void) { memcpy(ILS, C->ls, SPU_LS_SIZE); memcpy(IG, C->gpr, sizeof IG); }
 
 typedef struct { const char* name; int (*nat)(uint8_t*, u128*); void (*lif)(spu_context*); int kid; unsigned cases, ok, declined, bad; double tl, tn; unsigned nb; } kstat;
@@ -160,7 +165,7 @@ static void fft_case(kstat* k, int col, int bench)
     fill_floats(ls, 0xA980, 0xAE00, 5);
     const int badctl = !bench && rr(20) == 0;
     wperm(ls, 0x33880, badctl); wperm(ls, 0xABE0, badctl); wperm(ls, 0xAAC0, badctl); wperm(ls, 0xAAD0, badctl);
-    uint32_t n = bench ? 16 : 2 * (1 + rr(20));                 /* lines */
+    uint32_t n = bench ? (col ? 16 : 32) : 2 * (1 + rr(20));  /* lines; bench = the game's 0x9F70 calls ($r4 = 32) */
     if (!bench && rr(10) == 0) n |= 1;                         /* odd: native declines */
     const uint32_t foot = col ? 16 * n + 0x1F00 : 256 * n;
     uint32_t p = bench ? 0x10000 : rr((SPU_LS_SIZE - foot) / 16) * 16;
@@ -264,10 +269,10 @@ int main(int argc, char** argv)
     ILS = (uint8_t*)_aligned_malloc(SPU_LS_SIZE, 64);
 
     kstat ks[] = {
-        { "4154_fft_col", r2nj_4154_fft_4d88, F4154(4D88), -1 },
-        { "4154_fft_row", r2nj_4154_fft_4430, F4154(4430), -1 },
-        { "4154_fft_row0", r2nj_4154_fft_4030, F4154(4030), -1 },
-        { "4154_fft_col0", r2nj_4154_fft_47b0, F4154(47B0), -1 },
+        { "4154_fft_col", d_4d88, F4154(4D88), -1 },
+        { "4154_fft_row", d_4430, F4154(4430), -1 },
+        { "4154_fft_row0", d_4030, F4154(4030), -1 },
+        { "4154_fft_col0", d_47b0, F4154(47B0), -1 },
         { "4154_phasor", r2nj_4154_phasor, F4154(81C0), R2NJ_K_4154_PHASOR },
         { "7db0_grad", r2nj_7db0_grad, F7DB0(9440), R2NJ_K_7DB0_GRAD },
         { "7db0_upblend", r2nj_7db0_upblend, F7DB0(AC48), R2NJ_K_7DB0_UPBLEND },
@@ -281,7 +286,9 @@ int main(int argc, char** argv)
             else if (i == 5) grad_case(k);
             else upblend_case(k);
         }
-        if (bench && i < 4) for (int c = 0; c < 5; c++) fft_case(k, i == 0 || i == 3, 1);
+        /* the game's call shape (0x9F70: $r4 = 32) must run native through the dispatch table */
+        if (i < 4) for (int c = 0; c < (bench ? 5 : 1); c++) fft_case(k, i == 0 || i == 3, 1);
+        if (i < 4 && !k->nb) { printf("  %s: game-shape call declined\n", k->name); bad++; }
         printf("%-14s cases=%u ok=%u declined=%u BAD=%u", k->name, k->cases, k->ok, k->declined, k->bad);
         if (k->nb) printf("  | bench: lifted %.0f cyc, native %.0f cyc, %.1fx", k->tl / k->nb, k->tn / k->nb, k->tl / k->tn);
         printf("\n");
