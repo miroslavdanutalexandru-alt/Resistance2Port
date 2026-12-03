@@ -376,6 +376,20 @@ static void register_testing_options()
                "sends its work to the GPU early (384, 0, 2048) and writes the fps of each to logs\\run.log as "
                "'[occ] kick A/B round' lines. Play 3-4 minutes in one place. Off: the normal setting (384).",
                "RSX_OCC_KICK_AB", { {"Off", ""}, {"On  (writes to the log)", "384,0,2048"} }, 0);
+    add_option(SEC_PC, "t_hk_zcull", "Fewer occlusion re-checks on the renderer thread",
+               "The renderer thread's 1 ms check for occlusion work to send early remembers when it can next be due "
+               "and skips the queue scan until then, instead of thousands of times a frame. Same picture. Off: check "
+               "every time, as before.",
+               "RSX_HK_ZCULL_FAST", on_off0, 0);
+    add_option(SEC_PC, "t_gx_diag", "Skip unused per-draw diagnostics",
+               "The graphics hook that runs on every draw skips its depth / shadow diagnostic code when no diagnostic "
+               "log is switched on. Same picture. Off: the old code runs on every draw.",
+               "RSX_GX_DIAG_FAST", on_off0, 0);
+    add_option(SEC_PC, "t_hk_tick", "Renderer housekeeping interval  (experimental)",
+               "How often the renderer thread does its full housekeeping (occlusion, labels, memory transfers). 128 "
+               "does it half as often to save CPU time; urgent work is still done at once. Not yet tested in game. "
+               "64: as before.",
+               "RSX_HK_TICK", { {"64  (as before)", ""}, {"128  (experimental)", "128"} }, 0);
     add_option(SEC_PC, "t_tex_expiry", "Cheaper texture check per draw",
                "Saves a little renderer-thread time on every draw by spotting render targets with a flag instead of a "
                "slow type check. Same picture. Off: the old check.",
@@ -429,6 +443,17 @@ static void register_testing_options()
                "For frame generation (DLSS-G) problems: per-second [fg-diag] lines in logs\\run.log, and Full also "
                "records every frame to logs\\fgdiag.txt (about 0.6 MB a minute; Pause adds a marker). Off: no log.",
                "R2_FG_DIAG", { {"Off", ""}, {"Per-second lines", "1"}, {"Full recording  (fgdiag.txt)", "3"} }, 0);
+    add_option(SEC_PC, "t_rsx_ab", "Renderer-thread A/B test",
+               "For a speed comparison only: every 20 s the renderer thread switches between the new trims, the old "
+               "code and (with 3 phases) the 128 housekeeping interval, and writes the fps of each to logs\\run.log "
+               "as '[rsxab] round' lines. Stand in one busy spot for 3-4 minutes. Overrides the three renderer rows "
+               "above while on. Off: no switching.",
+               "RSX_THREAD_AB", { {"Off", ""}, {"New vs old  (writes to the log)", "1"},
+                                  {"New vs old vs 128  (writes to the log)", "2"} }, 0);
+    add_option(SEC_PC, "t_rsx_prof", "Renderer profiler",
+               "Every 5 s writes the renderer's counters to logs\\run.log (draws, shader re-sends, occlusion "
+               "checks skipped, texture-cache costs). Costs a little speed. Off: no lines.",
+               "R2_RSX_PROF", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
     add_option(SEC_PC, "t_nj_stats", "Native code statistics",
                "Writes how often each native SPU replacement ran, declined or was checked ([native-jobs] lines in "
                "logs\\run.log). Off: no lines.",
