@@ -57,6 +57,7 @@
 #include "port_osd.h"
 #include "port_fastboot.h"
 #include "ps3emu/port_pc_extras2.h"
+#include "../ps3recomp/runtime/syscalls/ps3_waitstat.h"   /* R2_REFLEX_SLEEP_AUTO: the game thread's guest waits */
 #pragma comment(lib, "xinput.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "user32.lib")
@@ -92,6 +93,7 @@ extern volatile int g_pc_cvd_mode;                           /* 0 off, 1 protan,
 extern volatile int g_pc_hdr_active;                         /* the swapchain is HDR */
 extern volatile int g_pc_reflex_active;
 void r2pc_reflex_sleep(void);
+extern volatile int g_r2_frame_guest_wait_us;   /* VKR2PcExtras.cpp: R2_REFLEX_SLEEP_AUTO */
 /* cellPad.c: called on the first pad read of a game frame (Reflex INPUT_SAMPLE) */
 extern void (*volatile g_pad_input_hook)(void);
 /* rsx_d3d12_engine.c: Direct3D 12 renderer latency reduction (no-op on the other renderers) */
@@ -573,6 +575,20 @@ extern "C" void r2x_frame_tick(void)
         if ((unsigned)i < BENCH_CAP_MAX) { s_cap_buf[i] = (float)((t - s_last_frame) * 1000.0); InterlockedExchange(&s_cap_n, i + 1); }
     }
     s_last_frame = t;
+    {   /* R2_REFLEX_SLEEP_AUTO (VKR2PcExtras.cpp): this thread's guest waits (usleep polls, lwmutex, lwcond) last frame */
+        static unsigned long long s_prev_qpc;
+        static int s_have_prev;
+        ps3_waitstat* ws = ps3_waitstat_self();
+        if (ws) {
+            const unsigned long long q = ws->short_qpc + ws->long_qpc + ws->lwm_block_qpc + ws->lwc_wait_qpc;
+            const long long f = ps3_qpc_freq();
+            if (s_have_prev && f > 0) {
+                const unsigned long long us = (q - s_prev_qpc) * 1000000ull / (unsigned long long)f;
+                g_r2_frame_guest_wait_us = us > 1000000ull ? 1000000 : (int)us;
+            }
+            s_prev_qpc = q; s_have_prev = 1;
+        }
+    }
     r2pc_reflex_sleep();                         /* NVIDIA Reflex: no-op unless R2_REFLEX is on and the driver has it */
     if (rsx_d3d12_engine_latency_frame() && g_pad_input_hook != rsx_d3d12_engine_latency_input)
         g_pad_input_hook = rsx_d3d12_engine_latency_input;   /* Direct3D 12: Reflex / Anti-Lag 2 */

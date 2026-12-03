@@ -9163,7 +9163,7 @@ index 7f134af..2beab19 100644
  		std::string_view renderer_info() const { return m_renderer_info; }
  
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.cpp b/rpcs3/Emu/RSX/RSXZCULL.cpp
-index 8f61814..9441172 100644
+index 8f61814..3db63ca 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.cpp
 +++ b/rpcs3/Emu/RSX/RSXZCULL.cpp
 @@ -3,6 +3,30 @@
@@ -9527,7 +9527,7 @@ index 8f61814..9441172 100644
  					}
  					else
  					{
-@@ -738,28 +893,203 @@ namespace rsx
+@@ -738,28 +893,212 @@ namespace rsx
  
  			if (processed)
  			{
@@ -9625,12 +9625,17 @@ index 8f61814..9441172 100644
 +		// query is submitted at once instead of at the next RSX_OCC_KICK / RSX_ZCULL_CRIT_FLUSH_US / natural submit.
 +		// Only the submit moves earlier; the queries and report values are unchanged. Learned addresses expire after 2 s
 +		// without a wait. [occ] precise line every 5 s.
-+		struct r3_precise_cfg { bool on; u32 max_per_frame; u64 min_us; };
++		// R2PORT (perf): RSX_OCC_PRECISE_HOT (default 100; 0 = off, N = ms). A learned report the game waited on in the
++		// last N ms is the one it will most likely block on again this frame, but the cap above is spent on the first
++		// claims of the frame (5 s lines: ~90% of learned claims rate-limited, the waited-on ones among them). Such a
++		// "hot" report gets its own allowance of RSX_OCC_PRECISE_HOT_MAX (default 8) kicks per 16.7 ms and ignores
++		// RSX_OCC_PRECISE_MIN_US. Only when the command buffer is submitted changes; queries and values are the same.
++		struct r3_precise_cfg { bool on; u32 max_per_frame; u64 min_us; u64 hot_us; u32 hot_max; };
 +		static const r3_precise_cfg& r3_precise_config()
 +		{
 +			static const r3_precise_cfg c = []
 +			{
-+				r3_precise_cfg c{ true, 6, 250 };
++				r3_precise_cfg c{ true, 6, 250, 100'000, 8 };
 +				if (const char* e = std::getenv("RSX_OCC_PRECISE"); e && *e)
  				{
 -					std::move(m_pending_writes.begin() + processed, m_pending_writes.end(), m_pending_writes.begin());
@@ -9641,6 +9646,8 @@ index 8f61814..9441172 100644
  				}
 -				else
 +				if (const char* e = std::getenv("RSX_OCC_PRECISE_MIN_US"); e && *e) c.min_us = static_cast<u64>(std::max(0, std::atoi(e)));
++				if (const char* e = std::getenv("RSX_OCC_PRECISE_HOT"); e && *e) c.hot_us = static_cast<u64>(std::max(0, std::atoi(e))) * 1000;
++				if (const char* e = std::getenv("RSX_OCC_PRECISE_HOT_MAX"); e && *e) c.hot_max = static_cast<u32>(std::max(0, std::atoi(e)));
 +				return c;
 +			}();
 +			return c;
@@ -9675,8 +9682,9 @@ index 8f61814..9441172 100644
 +			const u64 now = get_system_time();
 +			if (now - e.learned_us > r3_precise_ttl_us) return;
 +			m_pk_stat[0]++;
-+			if (now - m_pk_win_us >= 16'667) { m_pk_win_us = now; m_pk_win_kicks = 0; }
-+			if (m_pk_win_kicks >= c.max_per_frame || now - m_pk_last_us < c.min_us)
++			if (now - m_pk_win_us >= 16'667) { m_pk_win_us = now; m_pk_win_kicks = 0; m_pk_win_hot = 0; }
++			const bool hot = c.hot_us && now - e.learned_us < c.hot_us && m_pk_win_hot < c.hot_max; // RSX_OCC_PRECISE_HOT
++			if (!hot && (m_pk_win_kicks >= c.max_per_frame || now - m_pk_last_us < c.min_us))
 +			{
 +				m_pk_stat[3]++;
 +				return;
@@ -9687,7 +9695,8 @@ index 8f61814..9441172 100644
 +			if (m_sync_tag != tag0)
 +			{
 +				m_pk_stat[1]++;
-+				m_pk_win_kicks++;
++				if (hot) { m_pk_win_hot++; m_pk_stat[6]++; }
++				else m_pk_win_kicks++;
 +				m_pk_last_us = now;
 +			}
 +			else
@@ -9705,10 +9714,10 @@ index 8f61814..9441172 100644
 +			for (const auto& e : m_pk) live += (e.sink && now - e.learned_us <= r3_precise_ttl_us);
 +			const double s = static_cast<double>(now - m_pk_report_us) / 1e6;
 +			std::fprintf(stderr, "[occ] precise 5 s: learned report addresses %u (new %llu); learned claims %llu: submitted at the "
-+				"claim %llu (%.1f/s), already submitted %llu, rate-limited %llu; waited on after a kick %llu (RSX_OCC_PRECISE=%u/frame, "
++				"claim %llu (%.1f/s; hot %llu), already submitted %llu, rate-limited %llu; waited on after a kick %llu (RSX_OCC_PRECISE=%u/frame, "
 +				"RSX_OCC_PRECISE_MIN_US=%llu; 0 = off)\n",
 +				live, static_cast<unsigned long long>(m_pk_stat[4]), static_cast<unsigned long long>(m_pk_stat[0]),
-+				static_cast<unsigned long long>(m_pk_stat[1]), s > 0 ? static_cast<double>(m_pk_stat[1]) / s : 0.0,
++				static_cast<unsigned long long>(m_pk_stat[1]), s > 0 ? static_cast<double>(m_pk_stat[1]) / s : 0.0, static_cast<unsigned long long>(m_pk_stat[6]),
 +				static_cast<unsigned long long>(m_pk_stat[2]), static_cast<unsigned long long>(m_pk_stat[3]),
 +				static_cast<unsigned long long>(m_pk_stat[5]), r3_precise_config().max_per_frame,
 +				static_cast<unsigned long long>(r3_precise_config().min_us));
@@ -9742,7 +9751,7 @@ index 8f61814..9441172 100644
  			if (m_pending_writes.empty())
  				return result_none;
  
-@@ -858,6 +1188,15 @@ namespace rsx
+@@ -858,6 +1197,15 @@ namespace rsx
  			query_search_result result{};
  			u32 stat_id = umax;
  
@@ -9759,7 +9768,7 @@ index 8f61814..9441172 100644
  			{
  				if (stat_id != umax) [[unlikely]]
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.h b/rpcs3/Emu/RSX/RSXZCULL.h
-index d262cec..e15f991 100644
+index d262cec..1b26b48 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.h
 +++ b/rpcs3/Emu/RSX/RSXZCULL.h
 @@ -9,8 +9,10 @@
@@ -9930,8 +9939,8 @@ index d262cec..e15f991 100644
 +			struct r3_pk_entry { u32 sink; u32 waits; u64 learned_us; u64 kicked_us; };
 +			r3_pk_entry m_pk[256] = {};
 +			u64 m_pk_last_us = 0, m_pk_win_us = 0, m_pk_report_us = 0, m_pk_learned_req = 0;
-+			u32 m_pk_win_kicks = 0, m_pk_tick = 0;
-+			u64 m_pk_stat[6] = {}; // hot claims, kicks (submitted), already submitted, rate-limited, learned, waited after a kick
++			u32 m_pk_win_kicks = 0, m_pk_tick = 0, m_pk_win_hot = 0;
++			u64 m_pk_stat[7] = {}; // hot claims, kicks (submitted), already submitted, rate-limited, learned, waited after a kick, of the kicks: hot (RSX_OCC_PRECISE_HOT)
 +			void r3_precise_learn(u32 sink);
 +			void r3_precise_kick(class ::rsx::thread* ptimer, u32 sink);
 +			void r3_precise_report(u64 now);
@@ -19034,10 +19043,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..4a2b009
+index 0000000..445a618
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,3481 @@
+@@ -0,0 +1,3482 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -19113,6 +19122,7 @@ index 0000000..4a2b009
 +#ifdef _WIN32
 +#pragma comment(linker, "/alternatename:r2pf_toast=r2fg_toast_default")
 +extern "C" int port_pds_fixed(void); // VKPresent.cpp: display sync's fixed-refresh pacing is on
++extern "C" int r2pc_reflex_skip(void); // VKR2PcExtras.cpp: R2_REFLEX_SLEEP_AUTO
 +#pragma comment(linker, "/alternatename:g_port_photo_hud=r2fg_int_default")
 +#endif
 +#ifdef _WIN32
@@ -22446,7 +22456,7 @@ index 0000000..4a2b009
 +		id = f.sim_id;
 +	}
 +	sl::FrameToken* tok = nullptr;
-+	if (fgcfg().reflex_sleep && g_sl.fn_token(tok, &id) == sl::Result::eOk && tok)
++	if (fgcfg().reflex_sleep && !r2pc_reflex_skip() && g_sl.fn_token(tok, &id) == sl::Result::eOk && tok) // R2_REFLEX_SLEEP_AUTO
 +	{
 +		const double t0 = r2fgdiag::on() ? r2fgdiag::now_ms() : 0.0;
 +		g_sl.fn_r_sleep(*tok);
@@ -27397,10 +27407,10 @@ index 0000000..268ccb4
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp b/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp
 new file mode 100644
-index 0000000..8fd88c3
+index 0000000..d0acf5b
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,564 @@
 +// R2PORT PC extras (not upstream RPCS3): HDR output, colour-blind filter, NVIDIA Reflex.
 +//
 +//  * HDR (R2_HDR=0 / auto / 1 HDR10 / scrgb, R2_HDR_PAPER nits, R2_HDR_PEAK nits, R2_HDR_SAT 0..2;
@@ -27633,8 +27643,33 @@ index 0000000..8fd88c3
 +	return g_pc_hdr_active || g_pc_cvd_mode;
 +}
 +
++// R2PORT (perf): R2_REFLEX_SLEEP_AUTO (default on; 0 = off, N >= 100 = threshold in us, 1 = 2000). Reflex times the
++// render stage from the first draw to present on the RSX thread. Here that stage streams alongside the game thread
++// (the RSX decodes the FIFO as the game writes it), so it looks as long as the game frame and Reflex sleeps the game
++// thread at the start of every frame (6-8 ms per frame in gameplay with frame generation). When the game thread
++// already waited on the renderer in its own frame (occlusion reports, frame label, job lists), it is in lockstep with
++// it and that sleep is pure extra frame time: skip the sleep, keep every Reflex marker. Smoothed over ~8 frames.
++extern "C" volatile int g_r2_frame_guest_wait_us = -1; // r2x_frame_tick: the game thread's guest waits last frame
++static bool s_reflex_skip = false;
++extern "C" int r2pc_reflex_skip(void) { return s_reflex_skip ? 1 : 0; }
++static void r2pc_reflex_skip_update()
++{
++	static const int thr = []
++	{
++		const char* e = std::getenv("R2_REFLEX_SLEEP_AUTO");
++		const int v = e && *e ? std::atoi(e) : 1;
++		return v <= 0 ? 0 : v < 100 ? 2000 : v;
++	}();
++	static double ema = 0.0; // game thread only
++	const int w = g_r2_frame_guest_wait_us;
++	if (!thr || w < 0) { s_reflex_skip = false; return; }
++	ema += (static_cast<double>(std::min(w, 100'000)) - ema) * 0.125;
++	s_reflex_skip = ema >= thr;
++}
++
 +extern "C" void r2pc_reflex_sleep(void)
 +{
++	r2pc_reflex_skip_update();
 +	if (r2fg_game_frame()) return; // R2PORT frame generation: Reflex sleep + markers through Streamline
 +	const int kind = s_lat_kind.load(std::memory_order_relaxed);
 +	if (kind == 2)
@@ -27651,7 +27686,7 @@ index 0000000..8fd88c3
 +	bool slept = false;
 +	{
 +		std::lock_guard lk(g_pc.mu);
-+		if (g_pc.swapchain && g_pc.timeline && g_pc.sleep)
++		if (g_pc.swapchain && g_pc.timeline && g_pc.sleep && !s_reflex_skip)
 +		{
 +			dev = g_pc.dev;
 +			v = ++g_pc.value;
