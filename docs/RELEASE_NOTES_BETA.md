@@ -12,6 +12,7 @@ This is a **beta**. The campaign has been played through the opening Iceland lev
 
 ### Fixes
 - **Frame-time report: shader preload, loading screens and menus no longer count as gameplay.** With `PORT_FRAMETIME=1` the report counted every present, so the shader-preload screen (400-700 ms per frame), loading screens and menus pulled the 1% low and the worst frame down (one R3 report: 1% low 2.5 fps, worst 998 ms, nearly all of it preload). These frames, and the first frame after them, are now left out of the numbers and listed on their own `excluded:` line; real hitches during play (including hangs of 1 s or more) are still shown. The report also says how long the first frame took. `PORT_FT_EXCLUDE=0` restores the old counting. *Not yet tested in game.*
+- **Frame-time report is written on every exit.** With `PORT_FRAMETIME=1` no report was written when the game switches program (back to the main menu) or the game ended itself; only closing the window wrote one. Now every way out writes it.
 
 ## 0.3.2-beta (2026-11-28)
 

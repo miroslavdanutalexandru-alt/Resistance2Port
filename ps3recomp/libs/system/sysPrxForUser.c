@@ -8,6 +8,18 @@
 
 #include "sysPrxForUser.h"
 #include "../video/rsx_featcov.h"   /* rsx_featcov_dump on the fast exit */
+#ifdef _WIN32
+/* port_frametime.h (the game project): writes logs\frametimes_*.txt; a no-op where it is not linked */
+#ifdef __cplusplus
+extern "C" {
+#endif
+void port_ft_exit(void);
+void port_ft_exit_spfu_none(void) {}
+#ifdef __cplusplus
+}
+#endif
+#pragma comment(linker, "/alternatename:port_ft_exit=port_ft_exit_spfu_none")
+#endif
 #include "../../runtime/memory/vm.h"
 #include <ps3emu/guest_call.h>
 #include "../../runtime/ppu/ppu_memory.h"   /* vm_base, vm_write32: translate + byte-swap */
@@ -242,6 +254,9 @@ void sys_process_exit(s32 exitcode)
         const char* ec = getenv("PS3_EXIT_CRT");
         if (!(ec && *ec && *ec != '0')) {
             rsx_featcov_dump("exit");
+#ifdef _WIN32
+            port_ft_exit();
+#endif
             fflush(NULL);
 #ifdef _WIN32
             ExitProcess((UINT)exitcode);

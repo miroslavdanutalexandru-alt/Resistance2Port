@@ -11,6 +11,7 @@
  */
 
 #include "../ps3recomp/libs/video/rsx_featcov.h"   /* rsx_featcov_dump at exit */
+extern "C" void port_ft_exit(void);   /* port_frametime.h: frametimes_*.txt (ExitProcess skips atexit) */
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -110,6 +111,7 @@ static void hle_game_process_exitspawn(ppu_context* ctx)
     } else {
         fprintf(stderr, "[exitspawn] no executable for \"%s\" -- exiting\n", path.c_str());
         rsx_featcov_dump("exit");   /* [featcov] ExitProcess skips atexit */
+        port_ft_exit();
         fflush(stderr); ExitProcess(0);
     }
     std::string datafile;
@@ -166,6 +168,7 @@ static void hle_game_process_exitspawn(ppu_context* ctx)
         fflush(stderr);
     }
     rsx_featcov_dump("exit");
+    port_ft_exit();   /* the frame-time report of this program, before the next one starts over */
     ExitProcess(0);
 #else
     exit(0);
