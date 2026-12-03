@@ -610,6 +610,66 @@ volatile long g_kbm_ml_dx = 0, g_kbm_ml_dy = 0;  /* mouse counts for the direct 
  * when the stick IS the mouse, so a controller and the look keys turn as on PS3. */
 volatile ULONGLONG g_ml_kbm_ms = 0;
 volatile int g_ml_rs_keys = 0;
+
+static ULONGLONG s_raw_rel_ms = 0;
+
+/// Turns an absolute raw packet into a pixel delta against the previous absolute packet. Absolute motion comes
+/// from remote-desktop and streaming mice (Sunshine / Moonlight, RDP) and from Xwayland's pointer under a
+/// compositor that does not hand out relative motion. It is used only while no relative packets arrive (a source
+/// that sends both must not count twice), and a jump of more than a quarter of the screen is a warp, not motion.
+static int kbm_abs_delta(const RAWMOUSE* m, ULONGLONG now, long* dx, long* dy)
+{
+    static ULONGLONG metrics_at = 0;
+    static int vx, vy, vw, vh, sw, sh;
+    static int have = 0;
+    static long px, py;
+    if (!metrics_at || now - metrics_at > 1000) {
+        vx = GetSystemMetrics(SM_XVIRTUALSCREEN); vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        vw = GetSystemMetrics(SM_CXVIRTUALSCREEN); vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        sw = GetSystemMetrics(SM_CXSCREEN); sh = GetSystemMetrics(SM_CYSCREEN);
+        metrics_at = now;
+    }
+    const int virt = (m->usFlags & MOUSE_VIRTUAL_DESKTOP) != 0;
+    const int w = virt ? vw : sw, h = virt ? vh : sh;
+    if (w <= 0 || h <= 0) return 0;
+    const long x = (virt ? vx : 0) + MulDiv(m->lLastX, w, 65536);
+    const long y = (virt ? vy : 0) + MulDiv(m->lLastY, h, 65536);
+    const int usable = have && now - s_raw_rel_ms > 250;
+    *dx = x - px; *dy = y - py;
+    px = x; py = y; have = 1;
+    return usable && labs(*dx) <= w / 4 && labs(*dy) <= h / 4;
+}
+
+/// Absolute packets become motion unless PORT_ABS_MOUSE=0, which restores dropping them: a pen tablet or a VM tool
+/// that starts moving the camera can be turned off without a rebuild.
+static int kbm_abs_mouse(void)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("PORT_ABS_MOUSE"); on = !(e && *e == '0'); }
+    return on;
+}
+
+/// Feeds one raw mouse packet from the window hosting the renderer (its WM_INPUT) to the keyboard & mouse pad
+/// and the direct mouse look.
+void kbm_raw_mouse(const RAWMOUSE* m)
+{
+    const ULONGLONG now = GetTickCount64();
+    long dx = 0, dy = 0;
+    if ((m->usFlags & MOUSE_MOVE_ABSOLUTE) && kbm_abs_mouse()) {
+        if (!kbm_abs_delta(m, now, &dx, &dy)) dx = dy = 0;
+    } else if (!(m->usFlags & MOUSE_MOVE_ABSOLUTE)) {
+        dx = m->lLastX; dy = m->lLastY;
+        if (dx || dy) s_raw_rel_ms = now;
+    }
+    if (dx || dy) {
+        InterlockedExchangeAdd(&g_kbm_mouse_dx, dx);
+        InterlockedExchangeAdd(&g_kbm_mouse_dy, dy);
+        InterlockedExchangeAdd(&g_kbm_ml_dx, dx);
+        InterlockedExchangeAdd(&g_kbm_ml_dy, dy);
+    }
+    if (m->usButtonFlags & RI_MOUSE_WHEEL)
+        InterlockedExchangeAdd(&g_kbm_wheel, (short)m->usButtonData);
+}
 static double s_ml_deg = 0.05;
 static int s_menu_mouse = 1; static long s_menu_step = 150;   /* v160 */
 

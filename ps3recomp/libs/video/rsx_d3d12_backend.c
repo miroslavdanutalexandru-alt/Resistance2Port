@@ -967,21 +967,11 @@ static LRESULT CALLBACK d3d12_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_INPUT: {
-        /* Raw mouse deltas for the keyboard+mouse pad (libs/input/cellPad.c). */
-        extern volatile long g_kbm_mouse_dx, g_kbm_mouse_dy, g_kbm_wheel, g_kbm_ml_dx, g_kbm_ml_dy;
+        extern void kbm_raw_mouse(const RAWMOUSE* m);
         RAWINPUT ri; UINT sz = sizeof ri;
         if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
-            ri.header.dwType == RIM_TYPEMOUSE) {
-            if (!(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
-                InterlockedExchangeAdd(&g_kbm_mouse_dx, ri.data.mouse.lLastX);
-                InterlockedExchangeAdd(&g_kbm_mouse_dy, ri.data.mouse.lLastY);
-                /* v149: the direct mouse look keeps its own count (stubs.cpp) */
-                InterlockedExchangeAdd(&g_kbm_ml_dx, ri.data.mouse.lLastX);
-                InterlockedExchangeAdd(&g_kbm_ml_dy, ri.data.mouse.lLastY);
-            }
-            if (ri.data.mouse.usButtonFlags & RI_MOUSE_WHEEL)
-                InterlockedExchangeAdd(&g_kbm_wheel, (short)ri.data.mouse.usButtonData);
-        }
+            ri.header.dwType == RIM_TYPEMOUSE)
+            kbm_raw_mouse(&ri.data.mouse);
         break; }
     case WM_SETCURSOR: {
         extern volatile int g_kbm_capture;
