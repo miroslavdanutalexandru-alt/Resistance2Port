@@ -368,6 +368,11 @@ static void register_testing_options()
                "at the game's pixel threshold. On: anything seen in the last 4 frames stays drawn (flares unchanged). "
                "Off: the game's own result every frame.",
                "R2_OCC_CULL_HOLD", on_off0, 0);
+    add_option(SEC_PC, "t_occ_glare_slot", "Leviathan light flashing fix  (#34)",
+               "Lights on moving things (like the giant Leviathan in Chicago) flashed on and off when a visibility "
+               "result came in late, because each frame the light was at a new spot. On: such a light keeps its result "
+               "from up to 2 frames ago. Off: the old behaviour (the flashing may come back).",
+               "R2_OCC_LATE_GLARE_SLOT", on_off0, 0);
     add_option(SEC_PC, "t_zcull_find", "Faster occlusion checks  (Chicxulub)",
                "Speeds up the renderer thread in busy scenes such as Chicxulub Hut A: it no longer searches the whole "
                "list of pending visibility tests when the answer is already known. Same picture. Off: the old search.",
@@ -459,6 +464,11 @@ static void register_testing_options()
                "Every 5 s writes the renderer's counters to logs\\run.log (draws, shader re-sends, occlusion "
                "checks skipped, texture-cache costs). Costs a little speed. Off: no lines.",
                "R2_RSX_PROF", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    add_option(SEC_PC, "t_phys_log", "Physics step log  (elevator bounce)",
+               "For the elevator / moving-platform bounce (#34): every 5 s a [phys] line in logs\\run.log shows how "
+               "many physics steps each frame ran and how often that number changed. Changes nothing in the game. "
+               "Off: no lines.",
+               "R2_PHYS_STEP_LOG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
     add_option(SEC_PC, "t_nj_stats", "Native code statistics",
                "Writes how often each native SPU replacement ran, declined or was checked ([native-jobs] lines in "
                "logs\\run.log). Off: no lines.",
