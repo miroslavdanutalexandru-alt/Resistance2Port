@@ -70,6 +70,7 @@
 extern "C" {
 extern volatile int g_port_ui_modal;                         /* cellPad.c */
 extern volatile int g_port_input_kbm;                        /* cellPad.c: port 0 is the keyboard */
+extern volatile int g_port_front_end;
 extern volatile unsigned long long g_pad_inj_until;          /* cellPad.c: injected presses on port 0 */
 extern volatile uint32_t g_pad_inj_btn, g_pad_inj_sticks, g_pad_inj_clear;
 void cellpad_reload_controls(void);                          /* cellPad.c */
@@ -331,6 +332,7 @@ static void file_open_cb(int slot, const char* path)
     std::string lv = p.substr(k + 8, e - (k + 8));
     std::lock_guard<std::mutex> g(s_lvl_mu);
     if (lv != s_level) { s_level = lv; s_level_gen++; LOG("level: %s", lv.c_str()); }
+    g_port_front_end = lv == "lobby";
 }
 static void file_close_cb(int slot)
 {
