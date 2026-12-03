@@ -445,12 +445,41 @@ extern "C" void r2_move_start_hook(ppu_context* ctx, double still)
     ctx->fpr[3] = (double)(float)(ctx->fpr[3] * k);
 }
 
+/* R2_PHYS_STEP_LOG=1 (opt-in diagnostic, GitHub R2 #34 elevator bounce): every 5 s, how many physics steps the
+ * frames ran (0 / topped up to 1 by R2_PHYS_STEP_FILL / 1 / 2 / 3+), how often the count changed from one frame to
+ * the next, and the game dt range. A platform moved by the physics steps while characters follow it once per frame
+ * lurches when the step count changes (on PS3 every 30 fps frame ran exactly two). */
+static void r2_phys_step_log(double dt0, double dt, double acc, double step)
+{
+    static unsigned long long t0 = 0;
+    static long long n[5], frames, changes;
+    static int last = -1;
+    static double dmin = 1e9, dmax = 0.0, dsum = 0.0;
+    if (!(step > 0.0)) return;
+    const int s0 = (int)((acc + dt0) / step), s = (int)((acc + dt) / step);
+    n[s == 0 ? 0 : (s0 == 0 && s == 1) ? 1 : s == 1 ? 2 : s == 2 ? 3 : 4]++;
+    if (last >= 0 && s != last) changes++;
+    last = s; frames++;
+    if (dt0 < dmin) dmin = dt0;
+    if (dt0 > dmax) dmax = dt0;
+    dsum += dt0;
+    const unsigned long long now = GetTickCount64();
+    if (!t0) t0 = now;
+    if (now - t0 < 5000) return;
+    fprintf(stderr, "[phys] 5 s: %lld frames, physics steps per frame: 0 %lld, filled to 1 %lld, 1 %lld, 2 %lld, 3+ %lld; "
+                    "step count changed %lld times; game dt %.2f / %.2f / %.2f ms (min/avg/max), step %.2f ms\n",
+            frames, n[0], n[1], n[2], n[3], n[4], changes, dmin * 1e3, frames ? dsum * 1e3 / (double)frames : 0.0,
+            dmax * 1e3, step * 1e3);
+    t0 = now; frames = changes = 0; memset(n, 0, sizeof n);
+    dmin = 1e9; dmax = dsum = 0.0;
+}
+
 /* R2_PHYS_STEP_FILL: on by default when the frame limit is above 30 fps or unlocked
  * (0 = off, 1 = also at 30 fps). Entry of the physics frame func_006F3C64
  * (tools/hooks/r2.json): f1 = physics dt. See r2_physstep.h. */
 extern "C" void r2_phys_dt_hook(ppu_context* ctx)
 {
-    static int on = -1;
+    static int on = -1, log = 0;
     static double debt = 0.0;
     if (on < 0) {
         const char* e = getenv("R2_PHYS_STEP_FILL");
@@ -458,10 +487,11 @@ extern "C" void r2_phys_dt_hook(ppu_context* ctx)
         if (e && *e == '0') on = 0;
         else if (e && *e == '1') on = 1;
         else on = (t == 0.0 || t > 30.0) ? 1 : 0;
+        log = env_flag("R2_PHYS_STEP_LOG") != 0;
         fprintf(stderr, "[patch] R2_PHYS_STEP_FILL: %s\n",
                 on ? "on (physics frames always run at least one step)" : "off");
     }
-    if (!on) return;
+    if (!on && !log) return;
     const double scale = (double)u2f(vm_read32(0x012F7308u + 0xA0u));
     double acc = -1.0;
     for (uint32_t g = 0x0134E100u; g <= 0x0134E108u; g += 4) {
@@ -471,5 +501,7 @@ extern "C" void r2_phys_dt_hook(ppu_context* ctx)
         if (a >= 0.0 && (acc < 0.0 || a < acc)) acc = a;
     }
     if (acc < 0.0) return;
-    ctx->fpr[1] = (double)(float)r2_phys_fill_dt(ctx->fpr[1], acc, R2_PHYS_STEP_S * scale, &debt);
+    const double dt0 = ctx->fpr[1];
+    if (on) ctx->fpr[1] = (double)(float)r2_phys_fill_dt(ctx->fpr[1], acc, R2_PHYS_STEP_S * scale, &debt);
+    if (log) r2_phys_step_log(dt0, ctx->fpr[1], acc, R2_PHYS_STEP_S * scale);
 }

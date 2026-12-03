@@ -715,9 +715,15 @@ int g_nw_rest = 0, g_nw_rest_bad = 0, g_nw_offs = 0;   /* off, waiting for good 
 uint32_t g_nw_rest_frame = 0, g_nw_good = 0, g_nw_rearm = 600, g_nw_rearm_cur = 600;   /* R2_OCC_NOWAIT_REARM frames */
 std::atomic<long long> g_nw_skips{0}, g_nw_budget_ok{0}, g_nw_periods{0}, g_nw_drains{0}, g_nw_drain_ns{0}, g_nw_drain_max_ns{0},
     g_nw_drain_to{0}, g_nw_forced{0};
-struct OccAlloc { uint32_t obj, stamp; uint64_t key; int8_t b; uint8_t glare; };
+struct OccAlloc { uint32_t obj, stamp, lr; uint64_t key; int8_t b; uint8_t glare; };
 constexpr uint32_t kOccAllocN = 0x4000;
 OccAlloc g_oa[2][kOccAllocN];   /* [obj+8 stamp parity][query index]; written by the game's allocating thread */
+/* R2_OCC_LATE_GLARE_SLOT: a flare point's last exact flag by query index (caller and set must match). A moving
+   flare source (the Chicago Leviathan's lights) tests a new point every frame, so its key never repeats. Main thread. */
+struct OccSlot { uint32_t frame, lr; int8_t b; uint8_t flag, used; };
+OccSlot g_os[kOccAllocN];
+int g_nw_gslot = 1;
+std::atomic<long long> g_nw_ans_gslot{0};
 struct OccPrev { uint64_t key; uint32_t frame; uint8_t flag; };
 constexpr uint32_t kOccPrevN = 1u << 14;
 OccPrev g_op[kOccPrevN];        /* open addressing; key 0 = empty. Main thread only */
@@ -816,14 +822,15 @@ void occ_report()
         if (g_nw_rest)
             fprintf(stderr, "[occ] nowait resting (off %d time(s)): %u of %u frames without a late set\n", g_nw_offs,
                     g_nw_good, g_nw_rearm_cur);
-        static long long lgp, lg0, lcp, lvi, lrc;
+        static long long lgp, lg0, lcp, lvi, lrc, lgs;
         const long long gp = g_nw_ans_gprev.load(), g0 = g_nw_ans_g0.load(), cp = g_nw_ans_cprev.load(), vi = g_nw_ans_vis.load(),
-                        rc = g_nw_rec.load();
-        fprintf(stderr, "[occ] nowait late answers 10 s: flare points last flag %lld, flare points 0 (no result yet) %lld, "
-                        "culling last flag %lld, visible %lld; exact flags recorded %lld (R2_OCC_NOWAIT_LATE=%s)\n",
-                gp - lgp, g0 - lg0, cp - lcp, vi - lvi, rc - lrc,
+                        rc = g_nw_rec.load(), gs = g_nw_ans_gslot.load();
+        fprintf(stderr, "[occ] nowait late answers 10 s: flare points last flag %lld, by slot %lld (R2_OCC_LATE_GLARE_SLOT=%d), "
+                        "flare points 0 (no result yet) %lld, culling last flag %lld, visible %lld; exact flags recorded %lld "
+                        "(R2_OCC_NOWAIT_LATE=%s)\n",
+                gp - lgp, gs - lgs, g_nw_gslot, g0 - lg0, cp - lcp, vi - lvi, rc - lrc,
                 g_nw_late == 0 ? "visible" : g_nw_late == 2 ? "prev" : "glare");
-        lgp = gp; lg0 = g0; lcp = cp; lvi = vi; lrc = rc;
+        lgp = gp; lg0 = g0; lcp = cp; lvi = vi; lrc = rc; lgs = gs;
     }
     occ_gw_report();
 }
@@ -1026,9 +1033,10 @@ int occ_nw_drain(long long* ns_out)   /* 0 passed, 1 timed out, -1 no RPCS3 rend
    and a key (the hashed point/sphere the query tests: the point arrays are refilled every frame, the position is what
    stays). Every exact evaluation (a ready set, or in within R2_OCC_NOWAIT_US) stores each flare point's flag
    (report count >= obj+0x14, as the lifted body) under its key. A late set is then answered:
-     glare  DEFAULT: flare points take their last exact flag (at most 8 guest frames old), else 0 (not visible: no
-            flare on a frame with no result -- the brightness never jumps up); culling queries visible as before
-            (an object never pops out).
+     glare  DEFAULT: flare points take their last exact flag (at most 8 guest frames old); a flare point without one
+            (a moving source tests a new point every frame) takes the last exact flag of the same query index, caller and
+            set (<= 2 frames old, R2_OCC_LATE_GLARE_SLOT=0 = off); else 0 (not visible: no flare on a frame with no
+            result -- the brightness never jumps up); culling queries visible as before (an object never pops out).
      prev   also culling queries take their last exact flag (<= 2 frames old), else visible.
      visible  the old all-visible answer. */
 
@@ -1075,6 +1083,7 @@ void occ_nw_record(uint32_t obj, int32_t b, uint32_t count, uint32_t list, uint3
         if (OccPrev* p = occ_prev_slot(a->key, true)) {
             p->frame = frame; p->flag = ld_be32(rc) >= thr ? 1 : 0;
             g_nw_rec.fetch_add(1, std::memory_order_relaxed);
+            if (a->glare) { OccSlot& s = g_os[idx]; s.frame = frame; s.lr = a->lr; s.b = (int8_t)b; s.flag = p->flag; s.used = 1; }
         }
     }
 }
@@ -1088,7 +1097,7 @@ int occ_nw_answer(uint32_t obj, int32_t b, uint32_t count, uint32_t list, uint32
     const uint32_t flags = ld_be32(obj + 0);
     for (uint32_t i = 0; i < count; i++)
         if (!span_ok(flags + ld_be16(list + 2 * i), 1)) return 0;
-    long long gp = 0, g0 = 0, cp = 0, vis = 0;
+    long long gp = 0, g0 = 0, cp = 0, vis = 0, gs = 0;
     for (uint32_t i = 0; i < count; i++) {
         const uint32_t idx = ld_be16(list + 2 * i);
         const OccAlloc* a = occ_alloc_rec(obj, b, idx);
@@ -1096,7 +1105,12 @@ int occ_nw_answer(uint32_t obj, int32_t b, uint32_t count, uint32_t list, uint32
         if (a && (a->glare || g_nw_late >= 2)) {
             const OccPrev* p = occ_prev_slot(a->key, false);
             const bool fresh = p && frame - p->frame <= (a->glare ? 8u : 2u);
-            if (a->glare) { v = fresh ? p->flag : 0; ++(fresh ? gp : g0); }
+            if (a->glare) {
+                if (fresh) { v = p->flag; gp++; }
+                else if (const OccSlot& s = g_os[idx];
+                         g_nw_gslot && s.used && s.lr == a->lr && s.b == (int8_t)b && frame - s.frame <= 2u) { v = s.flag; gs++; }
+                else { v = 0; g0++; }
+            }
             else if (fresh) { v = p->flag; cp++; }
             else vis++;
         } else vis++;
@@ -1104,6 +1118,7 @@ int occ_nw_answer(uint32_t obj, int32_t b, uint32_t count, uint32_t list, uint32
     }
     vm_write16(obj + 6, (uint16_t)(ld_be16(obj + 6) | (1u << b)));
     g_nw_ans_gprev.fetch_add(gp, std::memory_order_relaxed); g_nw_ans_g0.fetch_add(g0, std::memory_order_relaxed);
+    g_nw_ans_gslot.fetch_add(gs, std::memory_order_relaxed);
     g_nw_ans_cprev.fetch_add(cp, std::memory_order_relaxed); g_nw_ans_vis.fetch_add(vis, std::memory_order_relaxed);
     if (pend_out) *pend_out = vis;
     return 1;
@@ -1124,7 +1139,7 @@ extern "C" void r2_occ_alloc_note(ppu_context* ctx)
     uint64_t k = 0xCBF29CE484222325ull ^ ((uint64_t)lr << 8) ^ (uint64_t)b;
     for (int i = 0; i < 4; i++) { k ^= ld_be32(v + 4 * i); k *= 0x100000001B3ull; k ^= k >> 31; }
     OccAlloc& a = g_oa[stamp & 1][idx];
-    a.obj = obj; a.stamp = stamp; a.key = k ? k : 1; a.b = (int8_t)b;
+    a.obj = obj; a.stamp = stamp; a.lr = lr; a.key = k ? k : 1; a.b = (int8_t)b;
     a.glare = (lr == 0x0069953Cu || lr == 0x006CFA74u) ? 1 : 0;
 }
 
@@ -1182,6 +1197,7 @@ extern "C" int r2_occ_wait(ppu_context* ctx)
                         g_nw_slow_need, g_nw_slow_us / 1000, g_nw_rearm);
             if (const char* l = getenv("R2_OCC_NOWAIT_LATE"); l && *l)
                 g_nw_late = !_stricmp(l, "visible") || !strcmp(l, "0") ? 0 : !_stricmp(l, "prev") || !strcmp(l, "2") ? 2 : 1;
+            g_nw_gslot = env_int("R2_OCC_LATE_GLARE_SLOT", 1) != 0;
             if (g_nw_on && g_occ_log)
                 fprintf(stderr, "[occ] R2_OCC_NOWAIT_LATE=%s: a late set answers %s\n",
                         g_nw_late == 0 ? "visible" : g_nw_late == 2 ? "prev" : "glare",
