@@ -56,6 +56,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <cstdint>
 #include <atomic>
 #include "ppu_recomp.h"
@@ -715,7 +716,7 @@ int g_nw_rest = 0, g_nw_rest_bad = 0, g_nw_offs = 0;   /* off, waiting for good 
 uint32_t g_nw_rest_frame = 0, g_nw_good = 0, g_nw_rearm = 600, g_nw_rearm_cur = 600;   /* R2_OCC_NOWAIT_REARM frames */
 std::atomic<long long> g_nw_skips{0}, g_nw_budget_ok{0}, g_nw_periods{0}, g_nw_drains{0}, g_nw_drain_ns{0}, g_nw_drain_max_ns{0},
     g_nw_drain_to{0}, g_nw_forced{0};
-struct OccAlloc { uint32_t obj, stamp, lr; uint64_t key; int8_t b; uint8_t glare; };
+struct OccAlloc { uint32_t obj, stamp; uint64_t key; int8_t b; uint8_t glare; float x, y, z; uint32_t lr; };
 constexpr uint32_t kOccAllocN = 0x4000;
 OccAlloc g_oa[2][kOccAllocN];   /* [obj+8 stamp parity][query index]; written by the game's allocating thread */
 /* R2_OCC_LATE_GLARE_SLOT: a flare point's last exact flag by query index (caller and set must match). A moving
@@ -730,6 +731,14 @@ OccPrev g_op[kOccPrevN];        /* open addressing; key 0 = empty. Main thread o
 uint32_t g_op_used = 0;
 int g_nw_late = 1;              /* R2_OCC_NOWAIT_LATE: 0 visible, 1 glare, 2 prev */
 std::atomic<long long> g_nw_ans_gprev{0}, g_nw_ans_g0{0}, g_nw_ans_cprev{0}, g_nw_ans_vis{0}, g_nw_rec{0};
+/* R2_OCC_CULL_HOLD (see occ_hold_eval): frames a culling query stays visible after its last visible result */
+int occ_hold_frames()
+{
+    static const int n = [] { const char* e = getenv("R2_OCC_CULL_HOLD"); const int v = (e && *e) ? atoi(e) : 4;
+                              return v < 0 ? 0 : v > 30 ? 30 : v; }();
+    return n;
+}
+std::atomic<long long> g_hold_kept{0}, g_hold_evals{0};
 
 inline uint32_t ld_be32(uint32_t ea) { uint32_t v; memcpy(&v, vm_base + ea, 4); return _byteswap_ulong(v); }
 inline uint16_t ld_be16(uint32_t ea) { uint16_t v; memcpy(&v, vm_base + ea, 2); return _byteswap_ushort(v); }
@@ -831,6 +840,13 @@ void occ_report()
                 gp - lgp, gs - lgs, g_nw_gslot, g0 - lg0, cp - lcp, vi - lvi, rc - lrc,
                 g_nw_late == 0 ? "visible" : g_nw_late == 2 ? "prev" : "glare");
         lgp = gp; lg0 = g0; lcp = cp; lvi = vi; lrc = rc; lgs = gs;
+    }
+    if (occ_hold_frames()) {
+        static long long lhk, lhe;
+        const long long hk = g_hold_kept.load(), he = g_hold_evals.load();
+        fprintf(stderr, "[occ] cull hold 10 s: sets evaluated %lld, culling queries kept visible %lld (R2_OCC_CULL_HOLD=%d frames, 0 = off)\n",
+                he - lhe, hk - lhk, occ_hold_frames());
+        lhk = hk; lhe = he;
     }
     occ_gw_report();
 }
@@ -1123,13 +1139,94 @@ int occ_nw_answer(uint32_t obj, int32_t b, uint32_t count, uint32_t list, uint32
     if (pend_out) *pend_out = vis;
     return 1;
 }
+
+/* ---- R2_OCC_CULL_HOLD (default 4 frames; 0 = off: the lifted body's flags exactly) ---------------------------------
+   GitHub #28: the squad-mate disappeared for 2-3 frames while standing or walking in front of a wall. The game hides a
+   drawable when its culling sphere's pixel count is below the per-object threshold (obj+0x14). A body pressed against
+   cover is the edge case: the proxy is mostly inside the wall, and with a jittered / reduced-scale render (DLSS, FSR)
+   its count wobbles around the threshold, so one or two frames come out "hidden" between visible ones. The game hides
+   at once and shows again only on the next visible result: a flicker.
+   A ready set is evaluated here exactly as the lifted loop (loc_006484CC: flag = count >= threshold, then the set-read
+   bit), except that a culling query (callers 0x0064E524 / 0x0064E7B8, never the flare points that drive glare) that
+   was visible within the last R2_OCC_CULL_HOLD frames stays visible. Culling queries are matched by caller, set and
+   position (spheres within kHoldDist of a recently visible one: the companion moves, so the exact key changes every
+   frame). It only ever turns hidden into visible -- a really occluded object is drawn a few frames longer (the depth
+   test still hides it) and then culled as before. */
+struct HoldRec { float x, y, z; uint32_t frame, obj, lr; int8_t b; uint8_t used; };
+constexpr int kHoldCells = 4096, kHoldWays = 4;
+constexpr float kHoldCell = 4.0f, kHoldDist = 1.0f;
+HoldRec g_hold[kHoldCells][kHoldWays];   /* main thread only */
+
+inline uint32_t hold_cell(int cx, int cy, int cz)
+{
+    return ((uint32_t)cx * 73856093u ^ (uint32_t)cy * 19349663u ^ (uint32_t)cz * 83492791u) & (kHoldCells - 1);
+}
+inline bool hold_pos_ok(const OccAlloc* a)
+{
+    return a->x == a->x && a->y == a->y && a->z == a->z && fabsf(a->x) < 1e6f && fabsf(a->y) < 1e6f && fabsf(a->z) < 1e6f;
+}
+void hold_note_visible(const OccAlloc* a, uint32_t frame)
+{
+    HoldRec* row = g_hold[hold_cell((int)floorf(a->x / kHoldCell), (int)floorf(a->y / kHoldCell), (int)floorf(a->z / kHoldCell))];
+    HoldRec* slot = &row[0];
+    for (int i = 0; i < kHoldWays; i++) {
+        HoldRec& r = row[i];
+        if (r.used && r.obj == a->obj && r.lr == a->lr && r.b == a->b && fabsf(r.x - a->x) <= kHoldDist &&
+            fabsf(r.y - a->y) <= kHoldDist && fabsf(r.z - a->z) <= kHoldDist) { slot = &r; break; }
+        if (!r.used || frame - r.frame > frame - slot->frame) slot = &r;
+    }
+    *slot = HoldRec{ a->x, a->y, a->z, frame, a->obj, a->lr, a->b, 1 };
+}
+bool hold_recent_visible(const OccAlloc* a, uint32_t frame, uint32_t hold)
+{
+    const int x0 = (int)floorf((a->x - kHoldDist) / kHoldCell), x1 = (int)floorf((a->x + kHoldDist) / kHoldCell);
+    const int y0 = (int)floorf((a->y - kHoldDist) / kHoldCell), y1 = (int)floorf((a->y + kHoldDist) / kHoldCell);
+    const int z0 = (int)floorf((a->z - kHoldDist) / kHoldCell), z1 = (int)floorf((a->z + kHoldDist) / kHoldCell);
+    for (int cx = x0; cx <= x1; cx++)
+        for (int cy = y0; cy <= y1; cy++)
+            for (int cz = z0; cz <= z1; cz++)
+                for (const HoldRec& r : g_hold[hold_cell(cx, cy, cz)])
+                    if (r.used && frame - r.frame <= hold && frame != r.frame && r.obj == a->obj && r.lr == a->lr &&
+                        r.b == a->b && fabsf(r.x - a->x) <= kHoldDist && fabsf(r.y - a->y) <= kHoldDist &&
+                        fabsf(r.z - a->z) <= kHoldDist)
+                        return true;
+    return false;
+}
+
+/* the lifted result loop for a set whose last report is in, with the hold above. 0 = layout unexpected, nothing
+   written (the lifted body runs). */
+int occ_hold_eval(uint32_t obj, int32_t b, uint32_t count, uint32_t list, uint32_t rbase, uint32_t frame)
+{
+    const uint32_t hold = (uint32_t)occ_hold_frames();
+    if (!hold || b < 0 || b > 31 || !span_ok(obj, 0x18) || !span_ok(list, 2 * (uint64_t)count)) return 0;
+    const uint32_t flags = ld_be32(obj + 0), thr = ld_be32(obj + 0x14);
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t idx = ld_be16(list + 2 * i);
+        if (!span_ok(flags + idx, 1) || !span_ok(rbase + (idx << 4) + 8, 4)) return 0;
+    }
+    long long kept = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t idx = ld_be16(list + 2 * i);
+        uint8_t v = ld_be32(rbase + (idx << 4) + 8) >= thr ? 1 : 0;
+        const OccAlloc* a = occ_alloc_rec(obj, b, idx);
+        if (a && !a->glare && hold_pos_ok(a)) {
+            if (v) hold_note_visible(a, frame);
+            else if (hold_recent_visible(a, frame, hold)) { v = 1; kept++; }
+        }
+        vm_write8(flags + idx, v);
+    }
+    vm_write16(obj + 6, (uint16_t)(ld_be16(obj + 6) | (1u << b)));
+    g_hold_evals.fetch_add(1, std::memory_order_relaxed);
+    if (kept) g_hold_kept.fetch_add(kept, std::memory_order_relaxed);
+    return 1;
+}
 }  // namespace
 
 /* Hook at the entry of func_00648548 (allocate an occlusion query: r3 obj, r4 the vec4 point/sphere it tests, r5 set
    b; leaf, so ctx->lr is the caller's return address). Only notes the query; the lifted body runs unchanged. */
 extern "C" void r2_occ_alloc_note(ppu_context* ctx)
 {
-    if (!g_nw_on || !g_nw_late) return;
+    if (!(g_nw_on && g_nw_late) && !occ_hold_frames()) return;
     const uint32_t obj = (uint32_t)ctx->gpr[3], v = (uint32_t)ctx->gpr[4], lr = (uint32_t)ctx->lr;
     const int32_t b = (int32_t)ctx->gpr[5];
     if (b < 0 || b > 31 || !span_ok(obj, 0x20) || !span_ok(v, 16)) return;
@@ -1141,6 +1238,8 @@ extern "C" void r2_occ_alloc_note(ppu_context* ctx)
     OccAlloc& a = g_oa[stamp & 1][idx];
     a.obj = obj; a.stamp = stamp; a.lr = lr; a.key = k ? k : 1; a.b = (int8_t)b;
     a.glare = (lr == 0x0069953Cu || lr == 0x006CFA74u) ? 1 : 0;
+    const uint32_t px = ld_be32(v), py = ld_be32(v + 4), pz = ld_be32(v + 8);
+    memcpy(&a.x, &px, 4); memcpy(&a.y, &py, 4); memcpy(&a.z, &pz, 4);
 }
 
 extern "C" int r2_occ_wait(ppu_context* ctx)
@@ -1235,7 +1334,7 @@ extern "C" int r2_occ_wait(ppu_context* ctx)
             fprintf(stderr, "[occ] R2_OCC_SYNC_SITES: sets read from caller 0x%08X are never skipped\n", g_occ_sync_lr[i]);
         g_occ_next.store(GetTickCount64() + 10000);
     }
-    if (g_occ_us < 0 && !g_occ_skip && !g_occ_gw && !g_sp_on && !g_nw_on && !g_nw_pend && !g_nw_tail && !g_nw_rest) return 0;
+    if (g_occ_us < 0 && !g_occ_skip && !g_occ_gw && !g_sp_on && !g_nw_on && !g_nw_pend && !g_nw_tail && !g_nw_rest && !occ_hold_frames()) return 0;
     const bool lifted_only = g_occ_us < 0 && !g_occ_skip;   /* R2_OCC_BLOCKING=1: count + RSX_ZCULL_GUEST_WAIT, then the lifted body */
 
     /* same address arithmetic as the lifted entry; anything unexpected runs the lifted body */
@@ -1425,6 +1524,7 @@ extern "C" int r2_occ_wait(ppu_context* ctx)
                 if (g_nw_us > 0 && !occ_native_wait(ts, g_nw_us)) {
                     g_nw_budget_ok.fetch_add(1, std::memory_order_relaxed);
                     occ_nw_record(obj, b, count, list, rbase, frame);
+                    if (occ_hold_eval(obj, b, count, list, rbase, frame)) return 1;   /* R2_OCC_CULL_HOLD */
                     return 0;   /* in within the budget: the lifted body reads the exact results */
                 }
                 long long pend = 0;
@@ -1443,7 +1543,10 @@ extern "C" int r2_occ_wait(ppu_context* ctx)
         else {
             g_occ_waited.fetch_add(1, std::memory_order_relaxed);   /* late: the game's own wait blocks on the RSX */
             r2rsx_occ_guest_wait(rep);
+            /* R2_OCC_CULL_HOLD: wait here as the lifted body would (1 s), so the hold can see the results */
+            if (occ_hold_frames() && occ_native_wait(ts, 1000000)) return 1;   /* timed out: as the lifted timeout, nothing written */
         }
+        if (occ_hold_eval(obj, b, count, list, rbase, ld_be32(gs + 0x6C))) return 1;   /* R2_OCC_CULL_HOLD */
         return 0;
     }
     OccSet* st = occ_set(obj, b);

@@ -363,6 +363,11 @@ static void register_testing_options()
                "the upscaler kept switching between two pictures of the scene. On holds the first choice. Off: the old "
                "switching (the glitch may come back).",
                "RSX_AA_SCENE_PINGPONG", on_off0, 0);
+    add_option(SEC_PC, "t_occ_cull_hold", "Squad-mate blink fix  (#28)",
+               "A companion standing against a wall could vanish for 2-3 frames, because its visibility test sat right "
+               "at the game's pixel threshold. On: anything seen in the last 4 frames stays drawn (flares unchanged). "
+               "Off: the game's own result every frame.",
+               "R2_OCC_CULL_HOLD", on_off0, 0);
     add_option(SEC_PC, "t_zcull_find", "Faster occlusion checks  (Chicxulub)",
                "Speeds up the renderer thread in busy scenes such as Chicxulub Hut A: it no longer searches the whole "
                "list of pending visibility tests when the answer is already known. Same picture. Off: the old search.",
