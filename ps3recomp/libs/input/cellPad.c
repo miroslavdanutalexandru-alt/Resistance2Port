@@ -665,7 +665,7 @@ static void kbm_load(void)
         if (w) { fputs(s_kbm_default, w); fclose(w); }
         f = fopen("controls.txt", "r");
     }
-    char line[256];
+    char line[256], aim_keys[48] = "", alt_keys[48] = "";
     s_kbm_n = 0;
     while (f && fgets(line, sizeof line, f)) {
         /* the comment names the launcher row: an L2 key is "Crouch" or "Sprint" */
@@ -692,6 +692,11 @@ static void kbm_load(void)
         int vk = kbm_key(k); u16 btn = 0; int act = kbm_action(v, &btn);
         if (!vk || !act) { printf("[controls] ignored line: %s = %s\n", k, v); continue; }
         if (act == KA_INTERACT) g_port_kbm_interact_bound = 1;
+        if (act == KA_BTN && (btn == CELL_PAD_CTRL_L1 || btn == CELL_PAD_CTRL_R2)) {
+            char* dst = btn == CELL_PAD_CTRL_L1 ? aim_keys : alt_keys;
+            const size_t n = strlen(dst);
+            snprintf(dst + n, sizeof aim_keys - n, "%s%s", n ? "+" : "", k);
+        }
         if (s_kbm_n < (int)(sizeof s_kbm / sizeof s_kbm[0])) { s_kbm[s_kbm_n].vk = vk; s_kbm[s_kbm_n].act = act; s_kbm[s_kbm_n].btn = btn;
             s_kbm[s_kbm_n].role = (act == KA_BTN && btn == CELL_PAD_CTRL_L2) ? role : KBM_ROLE_NONE; s_kbm_n++; }
     }
@@ -699,8 +704,13 @@ static void kbm_load(void)
     g_ml_deg_per_count = s_ml_deg * s_kbm_sens;
     g_ml_invert_y = s_kbm_invert;
     pad_feat_init();
-    printf("[controls] %d bindings loaded from controls.txt (sens %.2f, deadzone %.2f, mouse look %s, %.3f deg/count)\n",
-           s_kbm_n, s_kbm_sens, s_kbm_dz, g_ml_mode ? "direct" : "stick", g_ml_deg_per_count);
+    { char full[260] = "controls.txt";   /* GitHub #28: which file was read, and what Aim / Alternate fire got */
+#if PAD_BACKEND_XINPUT
+      if (!GetFullPathNameA("controls.txt", sizeof full, full, NULL)) snprintf(full, sizeof full, "controls.txt");
+#endif
+      printf("[controls] %d bindings loaded from %s (sens %.2f, deadzone %.2f, mouse look %s, %.3f deg/count; L1 aim: %s, R2 alt fire: %s)\n",
+             s_kbm_n, full, s_kbm_sens, s_kbm_dz, g_ml_mode ? "direct" : "stick", g_ml_deg_per_count,
+             aim_keys[0] ? aim_keys : "none", alt_keys[0] ? alt_keys : "none"); }
 }
 
 static u8 kbm_mouse_axis(double v, kbm_stick_carry* carry)
