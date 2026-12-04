@@ -456,6 +456,12 @@ static void register_testing_options()
                "When a level starts, the game checks every 100 ms whether it may go on. It now notices within "
                "1 ms, which cuts up to about 0.1 s from the stall at level start. Off: the old 100 ms checks.",
                "PS3_USLEEP_POLL", on_off0, 0);
+    // vm_native.cpp memory_protect: no VirtualQuery precheck (RSX_MM_FAST_PROTECT)
+    add_option(SEC_PC, "t_mmfast", "Faster memory protection on the renderer  (performance)",
+               "The renderer no longer asks Windows for a memory area's current protection before changing it. That "
+               "question can take up to a millisecond for a large area, which slowed the renderer thread when render "
+               "targets and textures change. Off: the old check first.",
+               "RSX_MM_FAST_PROTECT", on_off0, 0);
     add_option(SEC_PC, "t_nj_check", "Native code self-check",
                "The native (PC) replacements of SPU code compare themselves against the original code now and then "
                "and turn themselves off if they ever differ. On is safe; More often catches a problem sooner and costs "
