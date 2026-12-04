@@ -73,8 +73,9 @@
  *   R2_NATIVE_JOBS_DUMP=<dir> with a mismatch: write its input (registers + LS)
  *                            once per kernel for njtest --replay.
  * The float kernels run in the SPU threads' MXCSR mode (RZ, FTZ|DAZ unless
- * SPU_NO_FTZ); a thread in another mode is switched for the call and back
- * (logged once). 
+ * SPU_NO_FTZ); a thread in another mode is switched for the whole gated call
+ * (native, self-check reference, confirm) and back; logged once with the host
+ * thread (its lifted SPU code is affected too: missing spu_thread_fp_init_ext).
  *   R2_NATIVE_JOBS_WATER=0   turns the water kernels (bits 2..4, 8..12) off; =1 adds
  *                            them even if the mask omits them (default: per
  *                            mask = on; [native] line: water-jobs).
@@ -131,6 +132,8 @@ int         r2nj_fft_decline_reason(int k, const u128* gpr);
 /* r2nj_kernel_run calls that found the thread's MXCSR outside the SPU mode
  * (and ran the kernel in it); g_r2nj_fp_seen = the first such MXCSR */
 extern volatile uint32_t g_r2nj_fp_fixups, g_r2nj_fp_seen;
+uint32_t    r2nj_fp_want(void);      /* SPU-mode MXCSR bits (of 0xE040) */
+extern int  g_r2nj_fp_guard;         /* r2nj_kernel_run switches the mode (default 1) */
 
 /* individual kernels (harness entry points) */
 int r2nj_dd413_xform4(uint8_t* ls, u128* gpr);

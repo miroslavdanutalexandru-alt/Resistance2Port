@@ -219,15 +219,46 @@ static int r2nj_run(int k, uint8_t* ls, u128* gpr)
     return r2nj_kernel_run(k, ls, gpr);
 }
 
-/* once: a hooked call found its thread outside the SPU float mode (see r2nj_kernel_run) */
-static void r2nj_fp_note(void)
+/* once: a hooked call found its thread outside the SPU float mode. That thread
+ * runs lifted SPU code in the wrong mode: with SPU_XF_RZ_TRUST the lifted ops
+ * skip their FLT_MAX output clamp too, so its translated code is affected as
+ * well, not only the native kernels. Names the thread so it can be fixed at
+ * its entry (spu_thread_fp_init_ext). */
+#ifdef _WIN32
+__declspec(dllimport) unsigned long __stdcall GetCurrentThreadId(void);
+__declspec(dllimport) void* __stdcall GetCurrentThread(void);
+__declspec(dllimport) long __stdcall GetThreadDescription(void*, wchar_t**);
+__declspec(dllimport) void* __stdcall LocalFree(void*);
+#endif
+static void r2nj_fp_note(const spu_context* ctx, int k, uint32_t csr)
 {
-    if (__builtin_expect(!g_r2nj_fp_fixups, 1) || s_fp_warned || __atomic_exchange_n(&s_fp_warned, 1, __ATOMIC_RELAXED))
-        return;
-    fprintf(stderr, "[native-jobs] a thread ran a native kernel with MXCSR 0x%04X, not the SPU float mode "
-                    "(round toward zero%s): kernels now switch to it for the call\n",
-            g_r2nj_fp_seen, getenv("SPU_NO_FTZ") ? "" : ", FTZ|DAZ");
+    if (s_fp_warned || __atomic_exchange_n(&s_fp_warned, 1, __ATOMIC_RELAXED)) return;
+    unsigned long tid = 0;
+    wchar_t* nm = 0;
+#ifdef _WIN32
+    tid = GetCurrentThreadId();
+    if (GetThreadDescription(GetCurrentThread(), &nm) < 0) nm = 0;
+#endif
+    fprintf(stderr, "[native-jobs] host thread %lu (\"%ls\") runs lifted SPU code (image %d, %s) with MXCSR 0x%04X, "
+                    "not the SPU float mode (round toward zero%s): its translated SPU code is affected too "
+                    "(overflow -> Inf/NaN). Hooked calls now switch to the SPU mode for the call (native, lifted "
+                    "reference and self-check); the thread's entry should call spu_thread_fp_init_ext\n",
+            tid, nm ? nm : L"", (int)ctx->image_id, r2nj_kernel_name(k), csr, getenv("SPU_NO_FTZ") ? "" : ", FTZ|DAZ");
+#ifdef _WIN32
+    if (nm) LocalFree(nm);
+#endif
 }
+/* enter / leave the SPU float mode for one hooked call; returns the MXCSR to restore, 0 = unchanged */
+static inline uint32_t r2nj_fp_enter(const spu_context* ctx, int k)
+{
+    const uint32_t c = _mm_getcsr(), want = r2nj_fp_want();
+    if (__builtin_expect((c & 0xE040u) == want, 1)) return 0;
+    if (!g_r2nj_fp_fixups++) g_r2nj_fp_seen = c;
+    r2nj_fp_note(ctx, k, c);
+    _mm_setcsr((c & ~0xE040u) | want);
+    return c | 0x10000u;
+}
+static inline void r2nj_fp_leave(uint32_t saved) { if (saved) _mm_setcsr(saved & 0xFFFFu); }
 
 static void r2nj_stats_tick(void)
 {
@@ -497,6 +528,7 @@ static int r2nj_prof_lifted(spu_context* ctx, int k, void (*lifted)(spu_context*
     return 1;
 }
 /* ---- the hook entry ------------------------------------------------------ */
+static int r2nj_gate_on(spu_context* ctx, int k, void (*lifted)(spu_context*));
 int r2nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*))
 {
     int en = g_r2nj_en;
@@ -509,9 +541,16 @@ int r2nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*))
     if (ctx->int_enable && (ctx->event_status & ctx->event_mask)) return 0;
     if (!((g_r2nj_mask >> k) & 1u) || ((g_r2nj_dead >> k) & 1u))
         return g_r2nj_prof ? r2nj_prof_lifted(ctx, k, lifted) : 0;
+    /* native, the lifted reference and its confirm all in the SPU float mode */
+    const uint32_t fps = r2nj_fp_enter(ctx, k);
+    const int rc = r2nj_gate_on(ctx, k, lifted);
+    r2nj_fp_leave(fps);
+    return rc;
+}
+static int r2nj_gate_on(spu_context* ctx, int k, void (*lifted)(spu_context*))
+{
     const uint32_t n = s_calls[k]++;
     r2nj_stats_tick();
-    r2nj_fp_note();
     if (n == 0)
         fprintf(stderr, "[native-jobs] %s (LS 0x%X) native ON (self-check: first %u calls, then 1/%u)\n",
                 r2nj_kernel_name(k), r2nj_kernel_entry(k), R2NJ_FIRST_CHECKS, g_r2nj_check);
@@ -538,6 +577,7 @@ int r2nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*))
  * reference on a copy of the range and compares it with the native result.
  * A mismatch keeps the reference result and disables the kernel. Returns the
  * number of iterations done (the hook advances $r6 / $r7), 0 = lifted. */
+static uint32_t r2nj_4154_compact_on(spu_context* ctx, uint32_t base, uint32_t end);
 uint32_t r2nj_4154_compact(spu_context* ctx, uint32_t base, uint32_t end)
 {
     const int k = R2NJ_K_4154_COMPACT;
@@ -546,6 +586,14 @@ uint32_t r2nj_4154_compact(spu_context* ctx, uint32_t base, uint32_t end)
     if (t_r2nj_guard) return 0;
     if (ctx->int_enable && (ctx->event_status & ctx->event_mask)) return 0;
     if (!((g_r2nj_mask >> k) & 1u) || ((g_r2nj_dead >> k) & 1u)) return 0;
+    const uint32_t fps = r2nj_fp_enter(ctx, k);
+    const uint32_t nk = r2nj_4154_compact_on(ctx, base, end);
+    r2nj_fp_leave(fps);
+    return nk;
+}
+static uint32_t r2nj_4154_compact_on(spu_context* ctx, uint32_t base, uint32_t end)
+{
+    const int k = R2NJ_K_4154_COMPACT;
     const uint32_t n = s_calls[k]++;
     r2nj_stats_tick();
     if (n == 0)

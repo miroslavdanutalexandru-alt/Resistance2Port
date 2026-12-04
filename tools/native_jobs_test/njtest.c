@@ -71,6 +71,18 @@ static u128 IG[128];
 /* the lifted reference always runs in the SPU threads' mode; NJ_MXCSR sets the
  * mode the native side starts in (r2nj_kernel_run must switch to the SPU mode) */
 static unsigned SPU_CSR, NAT_CSR;
+/* NJ_MXCSR: the mode the native side starts in; NJ_REF_MXCSR: the lifted
+ * reference's mode (default the SPU mode); NJ_NO_FP_GUARD=1: r2nj_kernel_run
+ * does not switch modes. All three in RN reproduce a game thread without
+ * spu_thread_fp_init before the fix. */
+static void fp_modes(void)
+{
+    SPU_CSR = NAT_CSR = _mm_getcsr();
+    if (getenv("NJ_REF_MXCSR")) SPU_CSR = (unsigned)strtoul(getenv("NJ_REF_MXCSR"), 0, 0);
+    if (getenv("NJ_NO_FP_GUARD") && atoi(getenv("NJ_NO_FP_GUARD"))) g_r2nj_fp_guard = 0;
+    if (getenv("NJ_MXCSR")) NAT_CSR = (unsigned)strtoul(getenv("NJ_MXCSR"), 0, 0);
+    _mm_setcsr(NAT_CSR);
+}
 static void run_lifted(void (*f)(spu_context*))
 {
     _mm_setcsr(SPU_CSR);
@@ -281,8 +293,7 @@ static int replay(const char* path)
     }
     fclose(f);
     _mm_setcsr((_mm_getcsr() & ~0xE040u) | 0xE040u);
-    SPU_CSR = NAT_CSR = _mm_getcsr();
-    if (getenv("NJ_MXCSR")) _mm_setcsr(NAT_CSR = (unsigned)strtoul(getenv("NJ_MXCSR"), 0, 0));
+    fp_modes();
     const int kid = (int)hdr[0];
     void (*lif)(spu_context*) = 0;
     switch (kid) {
@@ -315,8 +326,7 @@ int main(int argc, char** argv)
     for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--bench")) bench = 1;
     if (cases <= 0) cases = 300;
     _mm_setcsr((_mm_getcsr() & ~0x6000u & ~0x8040u) | 0x6000u | 0x8040u);   /* RZ + FTZ + DAZ like the SPU threads */
-    SPU_CSR = NAT_CSR = _mm_getcsr();
-    if (getenv("NJ_MXCSR")) _mm_setcsr(NAT_CSR = (unsigned)strtoul(getenv("NJ_MXCSR"), 0, 0));  /* e.g. 0x1F80: a thread without spu_thread_fp_init */
+    fp_modes();
     C = (spu_context*)_aligned_malloc(sizeof(spu_context), 64);
     memset(C, 0, sizeof *C);
     C->ls = C->ls_store;

@@ -775,14 +775,15 @@ static int nj_kernel_run(int k, uint8_t* ls, u128* gpr)
     }
 }
 /* The float kernels are exact only in the SPU threads' MXCSR mode
- * (spu_thread_fp_init: round toward zero, FTZ|DAZ unless SPU_NO_FTZ). Under
- * round-to-nearest an overflowing intermediate becomes +-Inf instead of
- * saturating to +-FLT_MAX (the generated FFT stages and upblend clamp only
- * their LS inputs, the lifted ops clamp every input), and Inf - Inf / Inf * 0
- * then give NaN: non-finite water heights. So a thread in any other mode runs
- * the kernel in the SPU mode and gets its MXCSR back afterwards. */
+ * (spu_thread_fp_init: round toward zero, FTZ|DAZ unless SPU_NO_FTZ). The
+ * generated FFT stages clamp only their LS inputs and rely on RZ to saturate
+ * an overflowing intermediate to +-FLT_MAX (the lifted ops clamp every input);
+ * under round-to-nearest it becomes +-Inf and then NaN. The gate (r2_native_
+ * jobs.c) already switches a thread in another mode for the whole hooked call;
+ * this covers the harnesses and any other caller. */
 volatile uint32_t g_r2nj_fp_fixups, g_r2nj_fp_seen;
-static uint32_t nj_fp_want(void)
+int g_r2nj_fp_guard = 1;   /* njtest NJ_NO_FP_GUARD=1: off, to reproduce the old behaviour */
+uint32_t r2nj_fp_want(void)
 {
     static volatile int w = -1;
     if (w < 0) w = getenv("SPU_NO_FTZ") ? 0x6000 : 0xE040;
@@ -790,8 +791,8 @@ static uint32_t nj_fp_want(void)
 }
 int r2nj_kernel_run(int k, uint8_t* ls, u128* gpr)
 {
-    if (k == R2NJ_K_EDGE_ZLIB || k == R2NJ_K_029D_MEMCPY) return nj_kernel_run(k, ls, gpr);   /* integer only */
-    const uint32_t c = _mm_getcsr(), want = nj_fp_want();
+    if (k == R2NJ_K_EDGE_ZLIB || k == R2NJ_K_029D_MEMCPY || !g_r2nj_fp_guard) return nj_kernel_run(k, ls, gpr);
+    const uint32_t c = _mm_getcsr(), want = r2nj_fp_want();
     if (__builtin_expect((c & 0xE040u) == want, 1)) return nj_kernel_run(k, ls, gpr);
     if (!g_r2nj_fp_fixups++) g_r2nj_fp_seen = c;
     _mm_setcsr((c & ~0xE040u) | want);
