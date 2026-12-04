@@ -50472,7 +50472,7 @@ index dfa8ff6..5127aca 100644
 +#include "VKRecordThread.h" // R3PORT: RSX_RECORD_THREAD, vkCmd* capture for the record thread
 diff --git a/rpcs3/Emu/RSX/VK/port_gpupass.h b/rpcs3/Emu/RSX/VK/port_gpupass.h
 new file mode 100644
-index 0000000..b4521ad
+index 0000000..46fa7a8
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/port_gpupass.h
 @@ -0,0 +1,258 @@
@@ -50488,7 +50488,7 @@ index 0000000..b4521ad
 +//                        [gpu-pass] 5 s: frames | passes/f, in-pass GPU ms/f | top passes by GPU time (format, size)
 +//                      The work between passes (copies, blits, compute decode/detile/resolve, DLSS/FSR, barriers) is
 +//                      the command-buffer busy time (RSX_GPU_TIME / RSX_GPU_TS "gpu-busy") minus the in-pass time.
-+//   RSX_VRAM_BUDGET_LOG=0 (default on) every 5 s, when VK_EXT_memory_budget is available, the VRAM use and the OS budget
++//   RSX_VRAM_BUDGET_LOG=1 (default off) every 5 s, when VK_EXT_memory_budget is available, the VRAM use and the OS budget
 +//                      of each device-local heap: [vram] heap0 used/budget MB. Use above the budget makes Windows page
 +//                      allocations to system memory (WDDM demotion), which slows the GPU by a large, variable factor.
 +//
@@ -50562,7 +50562,7 @@ index 0000000..b4521ad
 +
 +		static bool vram_enabled()
 +		{
-+			static const bool on = env_flag("RSX_VRAM_BUDGET_LOG", true);
++			static const bool on = env_flag("RSX_VRAM_BUDGET_LOG", false);
 +			return on;
 +		}
 +
@@ -52108,10 +52108,57 @@ index 81f65b3..ff20511 100644
  		{
  			return commands;
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp b/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp
-index 6d9d8cd..c7abc3d 100644
+index 6d9d8cd..50c200c 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp
 +++ b/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp
-@@ -87,6 +87,7 @@ namespace vk
+@@ -8,12 +8,36 @@
+ #include "Emu/IdManager.h"
+ #include "Emu/system_config.h"
+ 
++#include <cstdlib>
+ #include <memory>
+ 
+ namespace vk
+ {
+ 	data_heap g_upload_heap;
+ 
++	// PORT: RSX_REBAR_RINGS (default 0 = upstream placement). With a large BAR (Resizable BAR: the whole VRAM is
++	// host-visible, more than 256 MB) the heaps upstream keeps in system memory are placed in VRAM the CPU writes
++	// directly, so the GPU reads them from VRAM instead of across PCIe; the data and its use are unchanged.
++	//   1 = also the geometry and constant heaps (vertex attributes, indices, vertex/transform constants, instancing,
++	//       vertex layout): every draw reads them.
++	//   2 = also the texture upload heaps (the source of each buffer-to-image copy).
++	// Without a large BAR, or when a heap does not fit (90% of the BAR), it silently stays in system memory.
++	static bool port_rebar_ring_wanted(VkBufferUsageFlags usage, rsx::flags32_t flags, const vk::memory_type_info& bar, u64 bar_bytes)
++	{
++		static const int level = []
++		{
++			const char* e = std::getenv("RSX_REBAR_RINGS");
++			return (e && *e >= '0' && *e <= '9') ? std::atoi(e) : 0;
++		}();
++		if (level <= 0 || (flags & (heap_pool_low_latency | heap_pool_force_vram_shadow))) return false;
++		if (bar_bytes <= 256ull * 0x100000 || !bar) return false;
++		constexpr VkBufferUsageFlags geometry = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
++			VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
++			VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
++		if (usage & geometry) return true;
++		return level >= 2 && usage == VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
++	}
++
+ 	void data_heap::create(VkBufferUsageFlags usage, usz size, rsx::flags32_t flags, const char* name, usz guard, VkBool32 notify)
+ 	{
+ 		rsx::data_heap::init(size, name, guard);
+@@ -23,7 +47,8 @@ namespace vk
+ 		ensure(std::popcount(flags & (heap_pool_force_vram_shadow | heap_pool_low_latency)) <= 1,
+ 			"Invalid data heap flag combination detected");
+ 
+-		if ((flags & heap_pool_low_latency) && g_cfg.video.vk.use_rebar_upload_heap)
++		if (((flags & heap_pool_low_latency) && g_cfg.video.vk.use_rebar_upload_heap) ||
++			port_rebar_ring_wanted(usage, flags, memory_map.device_bar, memory_map.device_bar_total_bytes)) // PORT: RSX_REBAR_RINGS
+ 		{
+ 			// Prefer uploading to BAR if low latency is desired.
+ 			const int max_usage = memory_map.device_bar_total_bytes <= (256 * 0x100000) ? 75 : 90;
+@@ -87,6 +112,7 @@ namespace vk
  
  	void data_heap::destroy()
  	{
@@ -52119,7 +52166,7 @@ index 6d9d8cd..c7abc3d 100644
  		if (mapped)
  		{
  			unmap(true);
-@@ -111,6 +112,7 @@ namespace vk
+@@ -111,6 +137,7 @@ namespace vk
  
  		// Wait for DMA activity to end
  		g_fxo->get<rsx::dma_manager>().sync();
