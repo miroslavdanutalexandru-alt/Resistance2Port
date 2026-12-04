@@ -516,7 +516,7 @@ static void register_testing_options()
     add_option(SEC_PC, "t_streak_ab", "Grass streak test  (SRPA Station Igloo, test aid)",
                "For the tall dark streaks through the reeds at the start of the game: each choice turns one group of "
                "suspects off for the whole run. Play the reeds once per choice and note which one has no streaks. "
-               "Motion data = DLSS object motion; Caches = renderer upload shortcuts; Native code = PC versions of SPU "
+               "Motion data = DLSS object motion; Caches = renderer upload shortcuts and the vertex cache; Native code = PC versions of SPU "
                "code; SPU waits = the newer SPU sleep/wait changes; Precise maths = the vertex dot-product fix; All = "
                "everything at once. Off: normal.",
                "R2_STREAK_AB", { {"Off  (normal)", ""}, {"Motion data off", "objmv"}, {"Caches off", "caches"},

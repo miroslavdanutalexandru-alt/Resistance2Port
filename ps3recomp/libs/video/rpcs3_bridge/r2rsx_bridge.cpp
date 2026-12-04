@@ -439,6 +439,10 @@ namespace
 
 		// A/B switches that may change the image; defaults keep the yml.
 		if (const int b = penv_bool("R2_WCB"); b >= 0) g_cfg.video.write_color_buffers.set(b != 0);
+		// R2_VERTEX_CACHE=0: RPCS3's "Disable Vertex Cache". The weak vertex cache keys a frame's uploads by guest address
+		// and length only, so data rewritten in place within a frame is drawn from the first copy (stretched geometry
+		// in other games, RPCS3 #17644). Unset = yml.
+		if (const int b = penv_bool("R2_VERTEX_CACHE"); b >= 0) g_cfg.video.disable_vertex_cache.set(b == 0);
 		// R2PORT: "Handle RSX Memory Tiling" on by default (RPCS3 #19676 / #19785; R3 ships it on). Without it the
 		// ported detilers (VKTextureCache shader_read detile, nv3089 R2_BLIT_DETILE_SRC, render-target tile/detile on
 		// flush/load) never run and tiled main-memory surfaces are read raw (striped / purple textures). Forced here
