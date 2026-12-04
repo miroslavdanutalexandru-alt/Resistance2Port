@@ -793,13 +793,13 @@ int r2nj_fft_decline_reason(int k, const u128* gpr)
 }
 const char* r2nj_kernel_name(int k)
 {
-    static const char* const n[R2NJ_K_COUNT] = { "dd413_xform4", "edge_zlib", "7db0_grad", "7db0_upblend", "4154_phasor", "dd413_cull", "029d_memcpy", "-",
-                                                        "4154_fft_col", "4154_fft_row", "4154_fft_row0", "4154_fft_col0", "4154_compact" };
+    static const char* const n[R2NJ_K_COUNT] = { "dd413_xform4", "edge_zlib", "7db0_grad", "7db0_upblend", "4154_phasor", "dd413_cull", "029d_memcpy", "rawb_memset",
+                                                        "4154_fft_col", "4154_fft_row", "4154_fft_row0", "4154_fft_col0", "4154_compact", "delay_48f0" };
     return (unsigned)k < R2NJ_K_COUNT ? n[k] : "?";
 }
 uint32_t r2nj_kernel_entry(int k)
 {
-    static const uint32_t e[R2NJ_K_COUNT] = { 0x4030u, 0x8240u, 0x9440u, 0xAC48u, 0x81C0u, 0x42E0u, 0x1DF90u, 0, 0x4D88u, 0x4430u, 0x4030u, 0x47B0u, 0x9CBCu };
+    static const uint32_t e[R2NJ_K_COUNT] = { 0x4030u, 0x8240u, 0x9440u, 0xAC48u, 0x81C0u, 0x42E0u, 0x1DF90u, 0x13AE8u, 0x4D88u, 0x4430u, 0x4030u, 0x47B0u, 0x9CBCu, 0x48F0u };
     return (unsigned)k < R2NJ_K_COUNT ? e[k] : 0;
 }
 /* No caller reads a volatile register these routines leave behind
@@ -816,6 +816,9 @@ uint64_t r2nj_kernel_outregs(int k)
 {
     switch (k) {
     case R2NJ_K_DD413_CULL: return 1ull << 3;
+    /* rawprogB 0x13AE8 runs on to its return: every register it writes */
+    case R2NJ_K_RAWB_MEMSET: return (1ull << 2) | (1ull << 3) | (1ull << 6) | (0x1Full << 16);
+    case R2NJ_K_DELAY_48F0: return 1ull << 3;
 #if defined(__AVX2__) && defined(__FMA__)
     case R2NJ_K_4154_FFT_COL:  return R2NJ_FFT_4D88_OUTREGS;
     case R2NJ_K_4154_FFT_ROW:  return R2NJ_FFT_4430_OUTREGS;

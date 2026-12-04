@@ -24,7 +24,9 @@
  *                         $r3 = kept index count
  *   R2NJ_K_029D_MEMCPY    jobmod_029d48175a74_e1A6D8 (img 203, the 3 ms/run
  *                         job) 0x1DF90: its memcpy (byte-disjoint ranges)
- *   (bit 7 unused)
+ *   R2NJ_K_RAWB_MEMSET    rawprogB (raw SPU 1) 0x13AE8: the rest of its memset
+ *                         (16-byte fill + tail bytes + return; r2_native_fill.c).
+ *                         OFF by default: R2_NATIVE_JOBS_FILL=1 (or mask bit 7).
  *   R2NJ_K_4154_FFT_COL   jobmod_41541a94f5a5_e6848 0x4D88 / 0x4430 /
  *   R2NJ_K_4154_FFT_ROW   0x4030 / 0x47B0 (bits 8..11): the four radix stages
  *   R2NJ_K_4154_FFT_ROW0  of the ocean FFT (0x9F70: column + row pass, both
@@ -36,6 +38,11 @@
  *   R2NJ_K_4154_COMPACT   0x9A88 loop at 0x9CBC (bit 12): in-place even-word
  *                         compaction after the FFT (hooked inside 0x9A88 via
  *                         r2nj_4154_compact; does all but the last iteration).
+ *   R2NJ_K_DELAY_48F0     jobmod_543fe71499dc_e4440 / jobmod_b50019c33e72_e3728
+ *                         0x48F0 (bit 13): a busy delay between two DMA polls;
+ *                         native: same registers, thread yield + pause instead
+ *                         of spinning (r2_native_fill.c). OFF by default:
+ *                         R2_NATIVE_JOBS_DELAY=1 (or mask bit 13).
  *   Kernel bits 0..6 and 8..12 are on by default: byte-exact on the offline
  *   fuzz (tools/native_jobs_test: lifted vs native, whole LS + registers;
  *   dd413 0x4030 also on replayed real inputs; bit 6, the 029d memcpy at
@@ -61,6 +68,8 @@
  *   R2_NATIVE_JOBS_WATER=0   turns the water kernels (bits 2..4, 8..12) off; =1 adds
  *                            them even if the mask omits them (default: per
  *                            mask = on; [native] line: water-jobs).
+ *   R2_NATIVE_JOBS_FILL=1    adds kernel 7 (rawprogB memset) to the mask.
+ *   R2_NATIVE_JOBS_DELAY=1   adds kernel 13 (543fe/b50019 delay yield) to the mask.
  *   R2_NATIVE_JOBS_STATS=1   periodic per-kernel counters on stderr.
  *   R2_NATIVE_JOBS_WHY=1     with STATS: FFT-stage decline reasons on the
  *                            stats line (why: nofma / args / table).
@@ -92,12 +101,13 @@ enum {
     R2NJ_K_4154_PHASOR,
     R2NJ_K_DD413_CULL,       /* dd413 0x42E0 */
     R2NJ_K_029D_MEMCPY,      /* 029d48175a74 (img 203) 0x1DF90 memcpy */
-    R2NJ_K_RSVD7,            /* unused (kept free for another kernel) */
+    R2NJ_K_RAWB_MEMSET,      /* rawprogB 0x13AE8: memset body + tail (r2_native_fill.c; R2_NATIVE_JOBS_FILL=1) */
     R2NJ_K_4154_FFT_COL = 8, /* 4154 0x4D88: ocean FFT column stage */
     R2NJ_K_4154_FFT_ROW,     /* 4154 0x4430: ocean FFT row stage */
     R2NJ_K_4154_FFT_ROW0,    /* 4154 0x4030: row stage of the other 0x9F70 path */
     R2NJ_K_4154_FFT_COL0,    /* 4154 0x47B0: column stage of the other 0x9F70 path */
     R2NJ_K_4154_COMPACT,     /* 4154 0x9CBC: in-place even-word compaction loop in 0x9A88 */
+    R2NJ_K_DELAY_48F0,       /* 543fe / b50019 0x48F0: busy delay -> yield (r2_native_fill.c; R2_NATIVE_JOBS_DELAY=1) */
     R2NJ_K_COUNT
 };
 
@@ -116,6 +126,8 @@ int r2nj_7db0_upblend(uint8_t* ls, u128* gpr);
 int r2nj_4154_phasor(uint8_t* ls, u128* gpr);
 int r2nj_dd413_cull(uint8_t* ls, u128* gpr);
 int r2nj_029d_memcpy(uint8_t* ls, u128* gpr);
+int r2nj_rawb_memset(uint8_t* ls, u128* gpr);   /* r2_native_fill.c */
+int r2nj_delay_48f0(uint8_t* ls, u128* gpr);    /* r2_native_fill.c */
 int r2nj_4154_fft_4d88(uint8_t* ls, u128* gpr);
 int r2nj_4154_fft_4430(uint8_t* ls, u128* gpr);
 int r2nj_4154_fft_4030(uint8_t* ls, u128* gpr);

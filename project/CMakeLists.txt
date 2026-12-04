@@ -295,7 +295,9 @@ elseif(PORT_ENABLE_SPU)
         # tools\hooks\spu\r2_jobmod_{dd413431e518_e1970,7db0447de77b_eD748,41541a94f5a5_e6848}.json / r2_spuelf0.json;
         # default on with a sampled self-check. Same flags as the lifted code (bit-exactness).
         list(APPEND SPU_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/r2_native_jobs.c"
-                                "${CMAKE_CURRENT_SOURCE_DIR}/r2_native_jobs_kern.c")
+                                "${CMAKE_CURRENT_SOURCE_DIR}/r2_native_jobs_kern.c"
+                                # opt-in kernels 7 (rawprogB memset) / 13 (543fe/b50019 delay yield)
+                                "${CMAKE_CURRENT_SOURCE_DIR}/r2_native_fill.c")
     else()
         message(STATUS "Lifted SPU:      none found in ${SPU_DIR}")
     endif()
