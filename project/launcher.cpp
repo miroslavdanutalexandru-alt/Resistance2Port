@@ -512,6 +512,14 @@ static void register_testing_options()
                "a copy of their shader that also works out where they were last frame. That copy started the real "
                "position with leftovers from last frame's run; now it starts clean. Off: the old copy.",
                "R2_OBJMV_VS_RESET", on_off0, 0);
+    // VKVertexProgram.cpp (patch): R2_WATER_SPIKE_GUARD / R2_WATER_SPIKE_HMAX
+    add_option(SEC_PC, "t_water_spike", "Water streak fix  (SRPA Station Igloo)",
+               "The water near the big machine at the start of the game showed tall see-through streaks running up "
+               "off the top of the screen: a few water points got an impossible height and pulled their triangles up "
+               "with them. With this on, any water point that is not a real number or is more than the limit above "
+               "or below calm water is put back on calm water. Normal waves are much smaller and do not change. "
+               "Off: the old behaviour.",
+               "R2_WATER_SPIKE_GUARD", { {"On  (limit 6 m)", ""}, {"On, tighter  (limit 2 m)", "2"}, {"Off", "0"} }, 0);
     // main.cpp r2_visual_test_env
     add_option(SEC_PC, "t_streak_ab", "Grass streak test  (SRPA Station Igloo, test aid)",
                "For the tall dark streaks through the reeds at the start of the game: each choice turns one group of "
@@ -574,6 +582,11 @@ static void register_testing_options()
                "Stand still in a bright spot, press Ctrl+F8, quit, set Frame rate to the other value, same spot, "
                "Ctrl+F8 again. Off: nothing saved.",
                "R2_BLOOM_CAPTURE", { {"Off", ""}, {"On  (saves pictures on Ctrl+F8)", "1"} }, 0);
+    add_option(SEC_PC, "t_water_gpu", "Water GPU cost  (writes to the log)",
+               "Measures how long the graphics card spends drawing the water and writes a '[gpu-ts] water' line to "
+               "logs\\run.log every 5 s (milliseconds per frame and water draws per frame). Turns GPU timing on for "
+               "the run. Changes nothing in the game. Off: not measured.",
+               "R2_WATER_DIAG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
 }
 static void register_pc_options()
 {

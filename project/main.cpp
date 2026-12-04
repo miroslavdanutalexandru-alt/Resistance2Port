@@ -942,6 +942,7 @@ extern "C" void cellGame_init_from_paramsfo(const char* sfo_path);
 /* Launcher test rows that stand for several switches at once (they override settings.bat / other rows, so a test
  * really turns its suspects off). Every switch below is read lazily, after main() starts.
  *  R2_STREAK_AB=objmv|caches|jobs|spu|dot|all   Iceland grass/reed streaks: turn one group of suspects off.
+ *  R2_WATER_DIAG=1      GPU time of the water draws ([gpu-ts] water lines); turns RSX_GPU_TIME on for the run.
  *  R2_BLOOM_CAPTURE=1   per-pass capture (RSX_ENGINE_PASS_DUMP) into logs\bloomcap, one frame per Ctrl+F8
  *                       (r2_pcextra.cpp writes the trigger file), to compare the bloom chain at 30 and 60 fps. */
 static void r2_visual_test_env()
@@ -966,6 +967,11 @@ static void r2_visual_test_env()
         if (all || !_stricmp(ab, "dot"))
             _putenv_s("RSX_VP_PRECISE_DOT", "0");
         fprintf(stderr, "[streak-ab] R2_STREAK_AB=%s: suspects of the grass streaks turned off for this run\n", ab);
+    }
+    const char* wd = getenv("R2_WATER_DIAG");
+    if (wd && *wd && *wd != '0' && !getenv("RSX_GPU_TIME")) {
+        _putenv_s("RSX_GPU_TIME", "1");
+        fprintf(stderr, "[water-diag] R2_WATER_DIAG: [gpu-ts] water lines every 5 s (RSX_GPU_TIME turned on)\n");
     }
     const char* bc = getenv("R2_BLOOM_CAPTURE");
     if (bc && *bc && *bc != '0' && !getenv("RSX_ENGINE_PASS_DUMP")) {

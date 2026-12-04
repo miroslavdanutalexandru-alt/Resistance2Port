@@ -10140,7 +10140,7 @@ index 3cc0855..3b1be32 100644
  	void clear_dma_resources();
  
 diff --git a/rpcs3/Emu/RSX/VK/VKDraw.cpp b/rpcs3/Emu/RSX/VK/VKDraw.cpp
-index 2c736de..3d9bc72 100644
+index 2c736de..f5459e4 100644
 --- a/rpcs3/Emu/RSX/VK/VKDraw.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKDraw.cpp
 @@ -5,14 +5,128 @@
@@ -11118,20 +11118,24 @@ index 2c736de..3d9bc72 100644
  			const auto& subranges = draw_call.get_subranges();
  			for (const auto& range : subranges)
  			{
-@@ -1256,6 +1894,12 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1256,6 +1894,16 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			}
  		}
  	}
 +	};
 +	r2aa_objmv_pre_draw(upload_info.vertex_draw_count, upload_info); // R2PORT: RSX_DLSS_OBJMV_MODE=onepass binds the velocity variant
++	// R2PORT: R2_WATER_DIAG (port_gputime.h): GPU time of the water draws
++	const int r2_water_q = (m_vertex_prog && m_vertex_prog->r2_water && m_r2_gpu_timer.water.active()) ?
++		m_r2_gpu_timer.water.open(*m_current_command_buffer) : -1;
 +	r2_issue();
++	if (r2_water_q >= 0) m_r2_gpu_timer.water.close(*m_current_command_buffer, r2_water_q);
 +	r2aa_objmv_after_draw(+[](void* p) { (*static_cast<decltype(r2_issue)*>(p))(); }, &r2_issue, upload_info.vertex_draw_count,
 +		upload_info.index_info ? static_cast<s64>(std::get<0>(*upload_info.index_info)) : -1,
 +		upload_info.index_info ? static_cast<u32>(std::get<1>(*upload_info.index_info)) : 0u);
  
  	m_ctx->stats.draw_exec_time += m_profiler.duration();
  }
-@@ -1292,7 +1936,16 @@ bool VKGSRender::resolve_sampler_state(rsx::flags32_t& invalidated_programs)
+@@ -1292,7 +1940,16 @@ bool VKGSRender::resolve_sampler_state(rsx::flags32_t& invalidated_programs)
  		m_current_frame->flags &= ~frame_context_state::dirty;
  	}
  
@@ -11149,7 +11153,7 @@ index 2c736de..3d9bc72 100644
  	return true;
  }
  
-@@ -1300,27 +1953,85 @@ bool VKGSRender::end_draw()
+@@ -1300,27 +1957,85 @@ bool VKGSRender::end_draw()
  {
  	// Groups changed since the last executed draw. Loading an interpreter program adds both programs.
  	m_interpreter_state = m_ctx->draw_state.dirty;
@@ -11241,7 +11245,7 @@ index 2c736de..3d9bc72 100644
  			// We actually need to end the subpass as a minimum. Without this, early-Z optimiazations in following draws will clobber reads from previous draws and cause flickering.
  			// Since we're ending the subpass, might as well restore DCC/HiZ for extra performance
  			ds->change_layout(*m_current_command_buffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-@@ -1339,9 +2050,12 @@ bool VKGSRender::end_draw()
+@@ -1339,9 +2054,12 @@ bool VKGSRender::end_draw()
  		}
  	}
  
@@ -11254,7 +11258,7 @@ index 2c736de..3d9bc72 100644
  	for (int retry = 0; retry < 3; ++retry)
  	{
  		if (retry > 0 && m_samplers_dirty) [[ unlikely ]]
-@@ -1371,6 +2085,8 @@ bool VKGSRender::end_draw()
+@@ -1371,6 +2089,8 @@ bool VKGSRender::end_draw()
  	}
  
  	res()->texture_cache.release_uncached_temporary_subresources();
@@ -11263,7 +11267,7 @@ index 2c736de..3d9bc72 100644
  	m_ctx->stats.textures_upload_time += m_profiler.duration();
  
  	u32 sub_index = 0;               // RSX subdraw ID
-@@ -1392,6 +2108,7 @@ bool VKGSRender::end_draw()
+@@ -1392,6 +2112,7 @@ bool VKGSRender::end_draw()
  
  		if (draw_call.is_trivial_instanced_draw)
  		{
@@ -11271,7 +11275,7 @@ index 2c736de..3d9bc72 100644
  			// We already completed. End the draw.
  			draw_call.end();
  		}
-@@ -1400,11 +2117,17 @@ bool VKGSRender::end_draw()
+@@ -1400,11 +2121,17 @@ bool VKGSRender::end_draw()
  
  	if (m_current_command_buffer->flags & vk::command_buffer::cb_has_conditional_render)
  	{
@@ -14822,7 +14826,7 @@ index c9bed75..6f89de0 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..1575aa0 100644
+index 4afff84..2fd6c9f 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,12 @@
@@ -15012,7 +15016,14 @@ index 4afff84..1575aa0 100644
  
  	swapchain_unavailable = false;
  	should_reinitialize_swapchain = false;
-@@ -158,7 +301,10 @@ void VKGSRender::present(vk::frame_context_t *ctx)
+@@ -152,13 +295,17 @@ bool VKGSRender::reinitialize_swapchain()
+ void VKGSRender::present(vk::frame_context_t *ctx)
+ {
+ 	ensure(ctx->present_image != umax);
++	m_r2_gpu_timer.water.frame(); // R2PORT: R2_WATER_DIAG frame count
+ 
+ 	// Partial CS flush
+ 	ctx->swap_command_buffer->flush();
  
  	if (!swapchain_unavailable)
  	{
@@ -15024,7 +15035,7 @@ index 4afff84..1575aa0 100644
  		{
  		case VK_SUCCESS:
  			break;
-@@ -185,6 +331,7 @@ void VKGSRender::present(vk::frame_context_t *ctx)
+@@ -185,6 +332,7 @@ void VKGSRender::present(vk::frame_context_t *ctx)
  
  void VKGSRender::advance_queued_frames()
  {
@@ -15032,7 +15043,7 @@ index 4afff84..1575aa0 100644
  	// Check all other frames for completion and clear resources
  	check_present_status();
  
-@@ -209,6 +356,8 @@ void VKGSRender::advance_queued_frames()
+@@ -209,6 +357,8 @@ void VKGSRender::advance_queued_frames()
  		resources->vertex_cache->purge();
  	}
  	m_current_frame->tag_frame_end();
@@ -15041,7 +15052,7 @@ index 4afff84..1575aa0 100644
  
  	m_queued_frames.push_back(m_current_frame);
  	ensure(m_queued_frames.size() <= m_max_async_frames);
-@@ -228,10 +377,12 @@ void VKGSRender::queue_swap_request()
+@@ -228,10 +378,12 @@ void VKGSRender::queue_swap_request()
  	if (m_swapchain->is_headless())
  	{
  		m_swapchain->end_frame(*m_current_command_buffer, m_current_frame->present_image);
@@ -15054,7 +15065,7 @@ index 4afff84..1575aa0 100644
  		close_and_submit_command_buffer(nullptr,
  			m_current_frame->acquire_signal_semaphore,
  			m_current_frame->present_wait_semaphore,
-@@ -245,6 +396,7 @@ void VKGSRender::queue_swap_request()
+@@ -245,6 +397,7 @@ void VKGSRender::queue_swap_request()
  	m_current_command_buffer = m_primary_cb_list.next();
  	m_current_command_buffer->reset();
  	m_current_command_buffer->begin();
@@ -15062,7 +15073,7 @@ index 4afff84..1575aa0 100644
  
  	// Set up new pointers for the next frame
  	advance_queued_frames();
-@@ -255,11 +407,13 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
+@@ -255,11 +408,13 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
  	ensure(ctx->swap_command_buffer);
  
  	// Perform hard swap here
@@ -15076,7 +15087,7 @@ index 4afff84..1575aa0 100644
  
  	// Resource cleanup.
  	{
-@@ -315,6 +469,9 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
+@@ -315,6 +470,9 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
  vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surface_info* info, const rsx::avconf& avconfig)
  {
  	vk::viewable_image* image_to_flip = nullptr;
@@ -15086,7 +15097,7 @@ index 4afff84..1575aa0 100644
  
  	// @FIXME: This entire function needs to be rewritten to go through the texture cache's "upload_texture" routine.
  	// That method is not a 1:1 replacement due to handling of insets that is done differently here.
-@@ -329,11 +486,13 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -329,11 +487,13 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		const auto& section = overlap_info.back();
  		auto surface = vk::as_rtt(section.surface);
  		bool viable = false;
@@ -15100,7 +15111,7 @@ index 4afff84..1575aa0 100644
  
  			if (section.base_address == info->address)
  			{
-@@ -356,9 +515,29 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -356,9 +516,29 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  			if (viable)
  			{
  				image_to_flip = section.surface->get_surface(rsx::surface_access::transfer_read);
@@ -15131,7 +15142,7 @@ index 4afff84..1575aa0 100644
  					std::min(surface_width, info->width),
  					std::min(surface_height, info->height));
  			}
-@@ -370,6 +549,11 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -370,6 +550,11 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		// Hack - this should be the first location to check for output
  		// The render might have been done offscreen or in software and a blit used to display
  		image_to_flip = dynamic_cast<vk::viewable_image*>(surface->get_raw_texture());
@@ -15143,7 +15154,7 @@ index 4afff84..1575aa0 100644
  	}
  
  	// The correct output format is determined by the AV configuration set in CellVideoOutConfigure by the game.
-@@ -398,8 +582,10 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -398,8 +583,10 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  			flush_command_queue();
  		}
  
@@ -15154,7 +15165,7 @@ index 4afff84..1575aa0 100644
  	}
  	else if (image_to_flip->format() != expected_format)
  	{
-@@ -429,17 +615,31 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -429,17 +616,31 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		}
  	}
  
@@ -15186,7 +15197,7 @@ index 4afff84..1575aa0 100644
  	if (!info.emu_flip)
  	{
  		// Native UI flips are requested from the local task. Submit outstanding work first.
-@@ -456,6 +656,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -456,6 +657,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -15195,7 +15206,7 @@ index 4afff84..1575aa0 100644
  	if (m_vsync_mode != g_cfg.video.vsync)
  	{
  		swapchain_unavailable = true;
-@@ -484,9 +686,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -484,9 +687,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -15213,7 +15224,7 @@ index 4afff84..1575aa0 100644
  
  	if (m_current_frame == &m_aux_frame_context)
  	{
-@@ -605,14 +813,17 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -605,14 +814,17 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (info.emu_flip)
  	{
@@ -15231,7 +15242,7 @@ index 4afff84..1575aa0 100644
  	while (VkResult status = m_swapchain->acquire_next_swapchain_image(m_current_frame->acquire_signal_semaphore, timeout, &m_current_frame->present_image))
  	{
  		switch (status)
-@@ -655,6 +866,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -655,6 +867,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	// Confirm that the driver did not silently fail
  	ensure(m_current_frame->present_image != umax);
@@ -15239,7 +15250,7 @@ index 4afff84..1575aa0 100644
  
  	// Calculate output dimensions. Done after swapchain acquisition in case it was recreated.
  	areai aspect_ratio;
-@@ -847,9 +1059,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -847,9 +1060,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	{
  		const bool use_full_rgb_range_output = g_cfg.video.full_rgb_range_output.get();
  
@@ -15258,7 +15269,7 @@ index 4afff84..1575aa0 100644
  			if (image_to_flip2) calibration_src.push_back(image_to_flip2);
  
  			if (m_output_scaling == output_scaling_mode::fsr && !avconfig.stereo_enabled) // 3D will be implemented later
-@@ -890,11 +1109,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -890,11 +1110,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		else
  		{
  			// Do raw transfer here as there is no image object associated with textures owned by the driver (TODO)
@@ -15275,7 +15286,7 @@ index 4afff84..1575aa0 100644
  			rgn.dstOffsets[0] = { aspect_ratio.x1, aspect_ratio.y1, 0 };
  			rgn.dstOffsets[1] = { aspect_ratio.x2, aspect_ratio.y2, 1 };
  
-@@ -904,10 +1127,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -904,10 +1128,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				target_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
  			}
  
@@ -15289,7 +15300,7 @@ index 4afff84..1575aa0 100644
  	if (g_cfg.video.debug_overlay || has_overlay)
  	{
  		if (target_layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-@@ -997,6 +1222,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -997,6 +1223,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		direct_fbo->release();
  	}
  
@@ -23165,10 +23176,10 @@ index 0000000..4cf37ad
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..a205f09
+index 0000000..7384922
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,2773 @@
+@@ -0,0 +1,2797 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -23959,6 +23970,30 @@ index 0000000..a205f09
 +	if (n == 1 || n == 100 || n % 1000 == 0)
 +		gxlog("RSX_VP_PRECISE_DOT: %u vertex programs with %u DP4/DPH ops use the compensated dot (%u without DP4/DPH)", n, o,
 +			plain.load());
++}
++
++// R2PORT: R2_WATER_SPIKE_GUARD / R2_WATER_SPIKE_HMAX (see VKR2Gfx.h)
++float r2gx::water_spike_hmax()
++{
++	static const float h = []
++	{
++		const char* e = std::getenv("R2_WATER_SPIKE_GUARD");
++		if (e && *e && (e[0] == '0' || _stricmp(e, "off") == 0))
++		{
++			gxlog("water height guard: off (R2_WATER_SPIKE_GUARD=0)");
++			return 0.f;
++		}
++		float lim = 6.f;
++		if (e && *e && std::atof(e) > 0.f && std::atof(e) != 1.f) lim = static_cast<float>(std::atof(e)); // a number other than 1 = the limit
++		if (const char* m = std::getenv("R2_WATER_SPIKE_HMAX"); m && *m)
++		{
++			const float v = static_cast<float>(std::atof(m));
++			if (v > 0.f) lim = v;
++		}
++		gxlog("water height guard: on, limit %.2f (R2_WATER_SPIKE_GUARD / R2_WATER_SPIKE_HMAX)", lim);
++		return lim;
++	}();
++	return h;
 +}
 +
 +bool VKGSRender::r2gx_is_display(u32 addr) const
@@ -25944,10 +25979,10 @@ index 0000000..a205f09
 +#include "Emu/RSX/NV47/HW/context_accessors.undef.h"
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.h b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
 new file mode 100644
-index 0000000..33f7390
+index 0000000..0893b43
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,101 @@
 +// R2PORT: optional graphics-quality upgrades (VKR2Gfx.cpp). Everything here is inert unless its switch is set:
 +//   RSX_SHADOW_SCALE=2|4   shadow maps (square depth-only targets) rendered at 2x/4x the resolution
 +//   RSX_FX_FULLRES=1|2     half-resolution (1) and also quarter-resolution (2) effect targets at scene resolution
@@ -26023,6 +26058,15 @@ index 0000000..33f7390
 +	const char* vp_precise_dot_glsl();
 +	// log counters: one compiled vertex program (ops: DP4/DPH instructions using the helper)
 +	void vp_precise_dot_count(u32 ops);
++
++	// VKVertexProgram.cpp: R2_WATER_SPIKE_GUARD (default 1; 0 = off). The ocean/pond water vertex programs (Insomniac's
++	// water system: height = (v0.z * c[399].x + v0.w - c[399].y) * c[45].y) get a guard on the SPU-written height: a
++	// vertex whose height is not finite or further than R2_WATER_SPIKE_HMAX (default 6 world units = metres) from the
++	// water's rest level is put back on the rest level (R2_WATER_SPIKE_GUARD=<number other than 1> sets the limit too).
++	// Without it such vertices pull their triangles up off the top of
++	// the screen (the tall see-through slivers at SRPA Station Igloo). Returns 0 when off, else the height limit.
++	float water_spike_hmax();
++	// R2_WATER_DIAG=1 with RSX_GPU_TIME=1 (default off): GPU time of the water draws (port_gputime.h, r2_water_timer)
 +
 +	// VKTextureCache.cpp: texture packs. 'texpack_active' is a plain bool so the upload path costs one test
 +	// when neither RSX_TEXDUMP nor RSX_TEXPACK is set.
@@ -49862,7 +49906,7 @@ index 72342f9..2745a50 100644
  		vk::clear_status_interrupt(vk::heap_changed);
  	}
 diff --git a/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp b/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
-index f0d9ebc..28ff1e3 100644
+index f0d9ebc..83b6c1d 100644
 --- a/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
 @@ -6,6 +6,9 @@
@@ -49875,13 +49919,37 @@ index f0d9ebc..28ff1e3 100644
  
  std::string VKVertexDecompilerThread::getFloatTypeName(usz elementCount)
  {
-@@ -17,8 +20,19 @@ std::string VKVertexDecompilerThread::getIntTypeName(usz /*elementCount*/)
+@@ -17,8 +20,43 @@ std::string VKVertexDecompilerThread::getIntTypeName(usz /*elementCount*/)
  	return "ivec4";
  }
  
 +namespace
 +{
 +	thread_local u32 r2_vp_dot_ops = 0; // R2PORT: RSX_VP_PRECISE_DOT ops of the program being decompiled on this thread
++
++	// R2PORT: R2_WATER_SPIKE_GUARD (VKR2Gfx.h). Insomniac's water vertex program builds the height as
++	// MAD R.y, v0.zzzz, c[399].xxxx, v0.wwww, then subtracts c[399].y and scales by c[45].y.
++	bool r2_is_water_vp(const RSXVertexProgram& prog)
++	{
++		const auto bits = [](u32 v, u32 s, u32 n) { return (v >> s) & ((1u << n) - 1u); };
++		const auto swz = [&](u32 src, u32 comp) { return bits(src, 14, 2) == comp && bits(src, 12, 2) == comp && bits(src, 10, 2) == comp && bits(src, 8, 2) == comp; };
++		bool mad = false, c45 = false;
++		for (usz i = 0; i + 3 < prog.data.size(); i += 4)
++		{
++			const u32 d0 = prog.data[i], d1 = prog.data[i + 1], d2 = prog.data[i + 2], d3 = prog.data[i + 3];
++			(void)d0;
++			const u32 vop = bits(d1, 22, 5), csrc = bits(d1, 12, 10), isrc = bits(d1, 8, 4);
++			if (csrc == 45 && vop == RSX_VEC_OPCODE_MUL) c45 = true;
++			if (vop == RSX_VEC_OPCODE_MAD && csrc == 399 && isrc == 0)
++			{
++				const u32 s0 = bits(d2, 23, 9) | (bits(d1, 0, 8) << 9), s1 = bits(d2, 6, 17), s2 = bits(d3, 21, 11) | (bits(d2, 0, 6) << 11);
++				if (bits(s0, 0, 2) == 2 && swz(s0, 2) && !bits(s0, 16, 1) && bits(s1, 0, 2) == 3 && swz(s1, 0) && !bits(s1, 16, 1) &&
++					bits(s2, 0, 2) == 2 && swz(s2, 3) && !bits(s2, 16, 1))
++					mad = true;
++			}
++		}
++		return mad && c45;
++	}
 +}
 +
  std::string VKVertexDecompilerThread::getFunction(FUNCTION f)
@@ -49895,7 +49963,7 @@ index f0d9ebc..28ff1e3 100644
  	return glsl::getFunctionImpl(f);
  }
  
-@@ -342,6 +356,11 @@ void VKVertexDecompilerThread::insertOutputs(std::stringstream& OS, const std::v
+@@ -342,6 +380,11 @@ void VKVertexDecompilerThread::insertOutputs(std::stringstream& OS, const std::v
  	{
  		OS << "layout(location=" << vk::get_varying_register_location("depth_range") << ") out flat vec2 depth_range;\n";
  	}
@@ -49907,7 +49975,7 @@ index f0d9ebc..28ff1e3 100644
  }
  
  void VKVertexDecompilerThread::insertFSExport(std::stringstream& OS)
-@@ -370,6 +389,12 @@ void VKVertexDecompilerThread::insertMainStart(std::stringstream& OS)
+@@ -370,6 +413,12 @@ void VKVertexDecompilerThread::insertMainStart(std::stringstream& OS)
  	properties2.emulate_depth_range = !!(m_prog.ctrl & RSX_SHADER_CONTROL_EMULATE_DEPTH_RANGE);
  
  	glsl::insert_glsl_legacy_function(OS, properties2);
@@ -49920,7 +49988,33 @@ index f0d9ebc..28ff1e3 100644
  	glsl::insert_vertex_input_fetch(OS, glsl::glsl_rules_vulkan);
  
  	insertFSExport(OS);
-@@ -462,12 +487,24 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
+@@ -439,6 +488,25 @@ void VKVertexDecompilerThread::insertMainStart(std::stringstream& OS)
+ 	}
+ 
+ 	OS << "\nuint xform_constants_offset = get_draw_params().xform_constants_offset;\n\n";
++
++	// R2PORT: R2_WATER_SPIKE_GUARD (VKR2Gfx.h): a water height that is not finite or beyond the limit goes back to rest
++	if (r2_is_water_vp(rsx_vertex_program))
++	{
++		vk_prog->r2_water = true;
++		const ParamItem* v0 = nullptr;
++		for (const ParamType& PT : m_parr.params[PF_PARAM_IN])
++			for (const ParamItem& PI : PT.items)
++				if (PI.location == 0) v0 = &PI;
++		if (const float hmax = r2gx::water_spike_hmax(); hmax > 0.f && v0)
++		{
++			OS <<
++				"	{\n"
++				"		const vec4 r2_wc = _fetch_constant(399);\n"
++				"		const float r2_wh = (" << v0->name << ".z * r2_wc.x + " << v0->name << ".w - r2_wc.y) * _fetch_constant(45).y;\n"
++				"		if (!(abs(r2_wh) <= " << std::to_string(hmax) << ")) { " << v0->name << ".z = 0.; " << v0->name << ".w = r2_wc.y; }\n"
++				"	}\n\n";
++		}
++	}
+ }
+ 
+ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
+@@ -462,12 +530,24 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
  	// FS payload
  	OS << "write_fs_payload();\n\n";
  
@@ -49945,7 +50039,7 @@ index f0d9ebc..28ff1e3 100644
  				std::string condition = (!i.cond.empty()) ? "(" + i.cond + ") " : "";
  
  				if (condition.empty() || i.default_val.empty())
-@@ -498,9 +535,57 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
+@@ -498,9 +578,57 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
  		}
  	}
  
@@ -50004,7 +50098,7 @@ index f0d9ebc..28ff1e3 100644
  	{
  		OS << "	gl_Position = apply_zclip_xform(gl_Position, z_near, z_far);\n";
  	}
-@@ -562,3 +647,15 @@ void VKVertexProgram::SetInputs(std::vector<vk::glsl::program_input>& inputs)
+@@ -562,3 +690,15 @@ void VKVertexProgram::SetInputs(std::vector<vk::glsl::program_input>& inputs)
  		uniforms.push_back(it);
  	}
  }
@@ -50021,7 +50115,7 @@ index f0d9ebc..28ff1e3 100644
 +	return on;
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKVertexProgram.h b/rpcs3/Emu/RSX/VK/VKVertexProgram.h
-index d6ef36c..4ddc4db 100644
+index d6ef36c..48aea71 100644
 --- a/rpcs3/Emu/RSX/VK/VKVertexProgram.h
 +++ b/rpcs3/Emu/RSX/VK/VKVertexProgram.h
 @@ -6,6 +6,14 @@
@@ -50039,6 +50133,15 @@ index d6ef36c..4ddc4db 100644
  }
  
  struct VKVertexDecompilerThread : public VertexProgramDecompiler
+@@ -83,6 +91,8 @@ public:
+ 
+ 	u32 Flags() const { return m_ctrl; }
+ 
++	bool r2_water = false; // R2PORT: Insomniac water vertex program (R2_WATER_SPIKE_GUARD / R2_WATER_DIAG, VKR2Gfx.h)
++
+ private:
+ 	void Delete();
+ 
 diff --git a/rpcs3/Emu/RSX/VK/VulkanAPI.h b/rpcs3/Emu/RSX/VK/VulkanAPI.h
 index dfa8ff6..5127aca 100644
 --- a/rpcs3/Emu/RSX/VK/VulkanAPI.h
@@ -50184,10 +50287,10 @@ index 0000000..ef24ba2
 +}
 diff --git a/rpcs3/Emu/RSX/VK/port_gputime.h b/rpcs3/Emu/RSX/VK/port_gputime.h
 new file mode 100644
-index 0000000..9a13065
+index 0000000..b441c38
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/port_gputime.h
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,281 @@
 +#pragma once
 +
 +// R2PORT (perf 2026-11-15): RSX_GPU_TIME (default off, 1 = on; log-only diagnostics, like R3's RSX_GPU_TS). GPU execution time of every primary command buffer,
@@ -50208,6 +50311,124 @@ index 0000000..9a13065
 +
 +namespace vk
 +{
++	// R2PORT: R2_WATER_DIAG=1 (with RSX_GPU_TIME=1; default off). GPU time of the water draws (vertex programs flagged
++	// r2_water): a BOTTOM_OF_PIPE stamp before and after each water draw. Each primary command buffer gets a chunk of
++	// stamp pairs reset at its begin() (outside any render pass); results are read once its fence has retired. Every 5 s:
++	//   [gpu-ts] water 5 s: N frames | water draws X ms per frame (Y draws per frame), max Z ms per draw
++	// The stamps let earlier unfinished work drain into the first water draw, so the figure is an upper bound.
++	class r2_water_timer
++	{
++		static constexpr u32 chunks = 64, per_chunk = 64;
++		VkDevice m_dev = VK_NULL_HANDLE;
++		VkQueryPool m_pool = VK_NULL_HANDLE;
++		double m_ns_per_tick = 1.0;
++		u64 m_mask = ~0ull;
++		u32 m_next = 0;
++		int m_cur = -1;   // chunk of the command buffer being recorded
++		u32 m_used = 0;   // pairs written in it
++		bool m_busy[chunks] = {};
++		struct entry { u32 chunk, used; u64 eid; };
++		std::deque<entry> m_pending;
++		std::chrono::steady_clock::time_point m_win_t0{};
++		double m_sum_ns = 0.0, m_max_ns = 0.0;
++		u64 m_draws = 0, m_frames = 0;
++
++	public:
++		void init(VkDevice dev, double ns_per_tick, u64 mask)
++		{
++			if (m_pool) return;
++			VkQueryPoolCreateInfo ci{ VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
++			ci.queryType = VK_QUERY_TYPE_TIMESTAMP;
++			ci.queryCount = chunks * per_chunk * 2;
++			if (vkCreateQueryPool(dev, &ci, nullptr, &m_pool) != VK_SUCCESS) { m_pool = VK_NULL_HANDLE; return; }
++			m_dev = dev;
++			m_ns_per_tick = ns_per_tick;
++			m_mask = mask;
++		}
++
++		void destroy()
++		{
++			if (m_pool) vkDestroyQueryPool(m_dev, m_pool, nullptr);
++			m_pool = VK_NULL_HANDLE;
++			m_pending.clear();
++			m_cur = -1;
++			for (bool& b : m_busy) b = false;
++		}
++
++		bool active() const { return m_pool != VK_NULL_HANDLE; }
++
++		void begin(VkCommandBuffer cb)
++		{
++			m_cur = -1;
++			m_used = 0;
++			if (!m_pool || m_busy[m_next]) return;
++			m_cur = static_cast<int>(m_next);
++			m_next = (m_next + 1) % chunks;
++			vkCmdResetQueryPool(cb, m_pool, m_cur * per_chunk * 2, per_chunk * 2);
++		}
++
++		// around one water draw; returns the pair to close, or -1
++		int open(VkCommandBuffer cb)
++		{
++			if (m_cur < 0 || m_used >= per_chunk) return -1;
++			const int q = (m_cur * per_chunk + m_used) * 2;
++			m_used++;
++			vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_pool, q);
++			return q;
++		}
++
++		void close(VkCommandBuffer cb, int q)
++		{
++			if (q >= 0) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_pool, q + 1);
++		}
++
++		void submitted(u64 eid)
++		{
++			if (m_cur < 0) return;
++			if (m_used)
++			{
++				m_busy[m_cur] = true;
++				m_pending.push_back({ static_cast<u32>(m_cur), m_used, eid });
++			}
++			m_cur = -1;
++			m_used = 0;
++		}
++
++		void frame() { if (m_pool) m_frames++; }
++
++		void poll(u64 done)
++		{
++			while (!m_pending.empty() && m_pending.front().eid <= done)
++			{
++				const entry e = m_pending.front();
++				u64 ts[per_chunk * 2] = {};
++				const VkResult r = vkGetQueryPoolResults(m_dev, m_pool, e.chunk * per_chunk * 2, e.used * 2, sizeof(u64) * e.used * 2, ts,
++					sizeof(u64), VK_QUERY_RESULT_64_BIT);
++				if (r == VK_NOT_READY) break;
++				m_pending.pop_front();
++				m_busy[e.chunk] = false;
++				if (r != VK_SUCCESS) continue;
++				for (u32 i = 0; i < e.used; ++i)
++				{
++					const double ns = static_cast<double>(((ts[i * 2 + 1] & m_mask) - (ts[i * 2] & m_mask)) & m_mask) * m_ns_per_tick;
++					if (!(ns >= 0.0 && ns < 1e9)) continue;
++					m_draws++;
++					m_sum_ns += ns;
++					if (ns > m_max_ns) m_max_ns = ns;
++				}
++			}
++			const auto now = std::chrono::steady_clock::now();
++			if (m_win_t0 == std::chrono::steady_clock::time_point{}) { m_win_t0 = now; return; }
++			if (now - m_win_t0 < std::chrono::seconds(5)) return;
++			const double f = m_frames ? static_cast<double>(m_frames) : 1.0;
++			port_log_async(1, "[gpu-ts] water 5 s: %llu frames | water draws %.2f ms per frame (%.1f draws per frame), max %.2f ms per draw\n",
++				static_cast<unsigned long long>(m_frames), m_sum_ns / f * 1e-6, static_cast<double>(m_draws) / f, m_max_ns * 1e-6);
++			m_win_t0 = now;
++			m_sum_ns = m_max_ns = 0.0;
++			m_draws = m_frames = 0;
++		}
++	};
++
 +	class r2_gpu_timer
 +	{
 +		static constexpr u32 pairs = 256;
@@ -50228,6 +50449,13 @@ index 0000000..9a13065
 +
 +	public:
 +		port_gpu_span span; // r2aa_run (DLSS / FSR evaluate) GPU time, port_gpuspan.h ([gpu-ts] upscale 5 s line)
++		r2_water_timer water; // R2_WATER_DIAG: GPU time of the water draws ([gpu-ts] water 5 s line)
++
++		static bool water_diag()
++		{
++			static const bool on = [] { const char* e = std::getenv("R2_WATER_DIAG"); return e && *e && *e != '0'; }();
++			return on;
++		}
 +
 +		static bool enabled()
 +		{
@@ -50258,11 +50486,13 @@ index 0000000..9a13065
 +			if (vkCreateQueryPool(dev, &ci, nullptr, &m_pool) != VK_SUCCESS) { m_pool = VK_NULL_HANDLE; return; }
 +			m_dev = dev;
 +			span.init(dev, period, m_mask);
++			if (water_diag()) water.init(dev, period, m_mask);
 +		}
 +
 +		void destroy()
 +		{
 +			span.destroy();
++			water.destroy();
 +			if (m_pool) vkDestroyQueryPool(m_dev, m_pool, nullptr);
 +			m_pool = VK_NULL_HANDLE;
 +			m_pending.clear();
@@ -50274,6 +50504,7 @@ index 0000000..9a13065
 +		{
 +			m_cur = -1;
 +			if (m_pool) span.arm(cb);
++			if (m_pool) water.begin(cb);
 +			if (!m_pool || m_busy[m_next]) return; // ring full: this buffer goes untimed
 +			m_cur = static_cast<int>(m_next);
 +			m_next = (m_next + 1) % pairs;
@@ -50292,6 +50523,7 @@ index 0000000..9a13065
 +		void submitted(u64 eid)
 +		{
 +			span.submitted(eid);
++			water.submitted(eid);
 +			if (m_cur < 0) return;
 +			m_busy[m_cur] = true;
 +			m_pending.push_back({ static_cast<u32>(m_cur), eid });
@@ -50303,6 +50535,7 @@ index 0000000..9a13065
 +			if (!m_pool) return;
 +			const u64 done = vk::last_completed_event_id();
 +			span.poll(done);
++			if (water.active()) water.poll(done);
 +			if (m_pending.empty()) return;
 +			while (!m_pending.empty() && m_pending.front().eid <= done)
 +			{
