@@ -7177,7 +7177,7 @@ index 04dd611..71a4879 100644
 +
 +)"
 diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentTextureOps.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentTextureOps.glsl
-index 0cabcf4..21d0802 100644
+index 0cabcf4..b29739c 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentTextureOps.glsl
 +++ b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentTextureOps.glsl
 @@ -95,8 +95,39 @@ vec4 _decode_depth_texel(const in vec4 texel, const in uint flags, const in uint
@@ -7221,6 +7221,41 @@ index 0cabcf4..21d0802 100644
  #ifdef _ENABLE_SHADOW
  #ifdef _EMULATED_TEXSHADOW
  	#define SHADOW_COORD(index, coord3) _texcoord_xform_shadow(coord3, TEX_PARAM(index))
+@@ -111,6 +142,34 @@ vec4 _decode_depth_texel(const in vec4 texel, const in uint flags, const in uint
+ 	#define TEX2D_SHADOW(index, coord3) texture(TEX_NAME(index), vec3(COORD_SCALE2(index, coord3.xy), coord3.z))
+ 	#define TEX3D_SHADOW(index, coord4) texture(TEX_NAME(index), vec4(COORD_SCALE3(index, coord4.xyz), coord4.w))
+ 	#define TEX2D_SHADOWPROJ(index, coord4) texture(TEX_NAME(index), COORD_PROJ3_SHADOW(index, coord4))
++)"
++// R2PORT: a second literal (MSVC caps one string literal at about 16 KB)
++R"(
++#ifdef _R2_SHADOW_PCF
++// R2PORT (R2_SHADOW_PCF / RSX_SHADOW_PCF, VK/VKR2Gfx.h shadow_pcf_level): wider percentage-closer filtering of 2D shadow
++// maps. Each tap is a hardware-compared bilinear (2x2) lookup; 1 = 3x3 taps one texel apart (smooth 4x4 footprint),
++// 2 = 4x4 taps (5x5 footprint). Softer, steadier shadow edges; the compare itself (and its bias) is the game's.
++float _r2_pcf(sampler2DShadow s, vec3 c)
++{
++	vec2 ts = 1. / vec2(textureSize(s, 0));
++	float sum = 0.;
++#if _R2_SHADOW_PCF >= 2
++	for (int y = 0; y < 4; y++)
++		for (int x = 0; x < 4; x++)
++			sum += texture(s, vec3(c.xy + (vec2(x, y) - 1.5) * ts, c.z));
++	return sum * (1. / 16.);
++#else
++	for (int y = -1; y <= 1; y++)
++		for (int x = -1; x <= 1; x++)
++			sum += texture(s, vec3(c.xy + vec2(x, y) * ts, c.z));
++	return sum * (1. / 9.);
++#endif
++}
++	#undef TEX2D_SHADOW
++	#undef TEX2D_SHADOWPROJ
++	#define TEX2D_SHADOW(index, coord3) _r2_pcf(TEX_NAME(index), vec3(COORD_SCALE2(index, coord3.xy), coord3.z))
++	#define TEX2D_SHADOWPROJ(index, coord4) _r2_pcf(TEX_NAME(index), COORD_PROJ3_SHADOW(index, coord4))
++#endif
+ #endif
+ #endif
+ 
 diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
 index e4b8cec..617a3c9 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
@@ -11594,21 +11629,22 @@ index 2c736de..f5459e4 100644
  	return true;
  }
 diff --git a/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp b/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp
-index 439cd37..f33ec7d 100644
+index 439cd37..81ddd8a 100644
 --- a/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp
-@@ -5,6 +5,10 @@
+@@ -5,6 +5,11 @@
  #include "vkutils/device.h"
  #include "Emu/system_config.h"
  #include "../Program/GLSLCommon.h"
 +#include "VKR2Upscaler.h" // R2PORT: r2aa_a2c_program
 +#include "VKR2A2C.h" // R2PORT: RSX_AA_A2C=hashed, RSX_AA_A2C_MIPSCALE
++#include "VKR2Gfx.h" // R2PORT: shadow_pcf_level
 +#include <atomic>
 +#include <cstdio>
  
  std::string VKFragmentDecompilerThread::getFloatTypeName(usz elementCount)
  {
-@@ -449,6 +453,49 @@ void VKFragmentDecompilerThread::insertGlobalFunctions(std::stringstream &OS)
+@@ -449,6 +454,56 @@ void VKFragmentDecompilerThread::insertGlobalFunctions(std::stringstream &OS)
  		"#define texture_base_index _fs_texture_base_index\n"
  		"#define TEX_PARAM(index) texture_parameters_##index\n\n";
  
@@ -11655,10 +11691,17 @@ index 439cd37..f33ec7d 100644
 +		}
 +	}
 +
++	// R2PORT: soft shadows (VKR2Gfx.h shadow_pcf_level; RSXFragmentTextureOps.glsl _r2_pcf); hardware-compare path only
++	if (m_shader_props.require_tex_shadow_ops && !m_shader_props.emulate_shadow_compare)
++	{
++		if (const int pcf = r2gx::shadow_pcf_level())
++			OS << "#define _R2_SHADOW_PCF " << pcf << "\n\n";
++	}
++
  	glsl::insert_glsl_legacy_function(OS, m_shader_props);
  }
  
-@@ -557,9 +604,14 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -557,9 +612,14 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  		RSX_SHADER_CONTROL_EMULATE_DEPTH_COMPARE |
  		RSX_SHADER_CONTROL_ROP_OUTPUT_REMAP |
  		RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING |
@@ -11675,7 +11718,7 @@ index 439cd37..f33ec7d 100644
  	{
  		OS << "	const uint rop_control = fs_contexts[_fs_context_offset].rop_control;\n";
  
-@@ -573,6 +625,10 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -573,6 +633,10 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  
  	::glsl::insert_rop_init(OS, m_prog.mrt_buffers_count);
  
@@ -11686,7 +11729,7 @@ index 439cd37..f33ec7d 100644
  	OS << "\n" << "	fs_main();\n\n";
  
  	if (m_prog.ctrl & RSX_SHADER_CONTROL_DISABLE_EARLY_Z)
-@@ -594,6 +650,18 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -594,6 +658,18 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  			// https://www.khronos.org/registry/OpenGL/extensions/NV/NV_fragment_program.txt
  
  			// NOTE: Depth writes are unclamped. Targeted hardware tests disprove the theory that depth must be clamped.
@@ -11705,7 +11748,7 @@ index 439cd37..f33ec7d 100644
  			OS << "	gl_FragDepth = r1.z;\n";
  		}
  		else
-@@ -633,7 +701,15 @@ void VKFragmentProgram::Decompile(const RSXFragmentProgram& prog)
+@@ -633,7 +709,15 @@ void VKFragmentProgram::Decompile(const RSXFragmentProgram& prog)
  		decompiler.device_props.has_native_half_support = pdev->get_shader_types_support().allow_float16;
  	}
  
@@ -23475,10 +23518,10 @@ index 0000000..4cf37ad
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..2c50943
+index 0000000..f984cf3
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,2830 @@
+@@ -0,0 +1,2847 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -24315,6 +24358,23 @@ index 0000000..2c50943
 +			else if (_stricmp(e, "high") == 0 || std::strcmp(e, "2") == 0) v = 2;
 +		}
 +		if (v) gxlog("water reflections (SSR): %s (R2_WATER_SSR)", v == 1 ? "low" : "high");
++		return v;
++	}();
++	return lv;
++}
++
++int r2gx::shadow_pcf_level()
++{
++	static const int lv = []
++	{
++		const char* e = std::getenv("R2_SHADOW_PCF");
++		int v = 0;
++		if (e && *e)
++		{
++			if (_stricmp(e, "low") == 0 || std::strcmp(e, "1") == 0) v = 1;
++			else if (_stricmp(e, "high") == 0 || std::strcmp(e, "2") == 0) v = 2;
++		}
++		if (v) gxlog("soft shadows (PCF): %s (R2_SHADOW_PCF)", v == 1 ? "low 3x3" : "high 4x4");
 +		return v;
 +	}();
 +	return lv;
@@ -26311,10 +26371,10 @@ index 0000000..2c50943
 +#include "Emu/RSX/NV47/HW/context_accessors.undef.h"
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.h b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
 new file mode 100644
-index 0000000..591d971
+index 0000000..4b0659c
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,111 @@
 +// R2PORT: optional graphics-quality upgrades (VKR2Gfx.cpp). Everything here is inert unless its switch is set:
 +//   RSX_SHADOW_SCALE=2|4   shadow maps (square depth-only targets) rendered at 2x/4x the resolution
 +//   RSX_FX_FULLRES=1|2     half-resolution (1) and also quarter-resolution (2) effect targets at scene resolution
@@ -26403,6 +26463,9 @@ index 0000000..591d971
 +	// samples (unit 2) and the hit is taken from the scene colour copy (unit 3), blended into the game's reflection
 +	// sample so its Fresnel term still applies. Returns 0 = off, 1 = low (16 steps), 2 = high (32 steps).
 +	int water_ssr_level();
++	// VKFragmentProgram.cpp / RSXFragmentTextureOps.glsl: R2_SHADOW_PCF = off (default) | low | high. Wider
++	// percentage-closer filtering of hardware-compared 2D shadow-map lookups (3x3 or 4x4 bilinear compare taps).
++	int shadow_pcf_level();
 +	// one analysed refracting water program (ok: SSR injected; else why not); logs the first few when SSR is on
 +	void water_ssr_note(bool ok, const char* why, u32 ninstr);
 +	// R2_WATER_DIAG=1 with RSX_GPU_TIME=1 (default off): GPU time of the water draws (port_gputime.h, r2_water_timer)

@@ -250,6 +250,12 @@ static void register_options()
                "steps, reflections up to about 60 m. High: 32 steps, up to about 150 m. Costs GPU time only on "
                "screens with water. New and experimental.",
                "R2_WATER_SSR", { {"Off  (PS3 original)", ""}, {"Low", "low"}, {"High", "high"} }, 0, {}, "rpcs3");
+    // VKFragmentProgram.cpp / RSXFragmentTextureOps.glsl (patch): R2_SHADOW_PCF, see VKR2Gfx.h shadow_pcf_level
+    add_option(SEC_RENDER_QUALITY, "shadowpcf", "Soft shadows",
+               "Smooths the jagged, blocky edges of shadows by averaging more shadow-map samples per pixel (wider "
+               "PCF filtering). Works well together with Shadow resolution. Low: 9 samples. High: 16 samples, softer. "
+               "Costs a little GPU time on shadowed surfaces. New and experimental.",
+               "R2_SHADOW_PCF", { {"Off  (PS3 original)", ""}, {"Low", "low"}, {"High", "high"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "hudfix", "Ultrawide HUD",
                "With an ultrawide aspect ratio, keeps the HUD and menus in a centred 16:9 area instead of stretching "
                "them. Experimental.",
