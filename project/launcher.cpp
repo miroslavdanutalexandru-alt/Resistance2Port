@@ -494,6 +494,12 @@ static void register_testing_options()
                "reach it never shows and the crew stands still. On: it shows 50 s after the Titan died anyway. "
                "Off: wait for the swarmers, as before.",
                "R2_HOLAR_SWARMERS", on_off0, 0);
+    // stubs.cpp r2_note_kbm_layout
+    add_option(SEC_PC, "t_kbm_game_layout", "Keys follow the game's controller layout  (separate crouch)",
+               "Reads the button layout picked in the game's Options > Controls (presets, custom layout, "
+               "\"separate crouch\") so each key keeps doing its action: with separate crouch on, the Crouch keys "
+               "crouch instead of sprinting. Off: keys press the PS3 default layout's buttons, as before.",
+               "PORT_KBM_GAME_LAYOUT", on_off0, 0);
     add_option(SEC_PC, "t_nj_check", "Native code self-check",
                "The native (PC) replacements of SPU code compare themselves against the original code now and then "
                "and turn themselves off if they ever differ. On is safe; More often catches a problem sooner and costs "

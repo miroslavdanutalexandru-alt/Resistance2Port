@@ -1620,9 +1620,32 @@ static void aim_assist_apply(uint32_t hero, uint32_t slot)
         if (n++ < 8) fprintf(stderr, "[aimassist] was off in the profile, on again for controller %u%c", idx, 10);
     }
 }
+/* The keys follow the game's controller layout (kbm_layout.h) only once
+ * port_note_layout has seen the options block. Its caller, port_mouselook, is a
+ * Resistance 1 hook that this game never runs, so the layout was never read: with
+ * "separate crouch" (crouch on L3) the Crouch keys still pressed L2 = sprint.
+ * Here the hero's controller (the same lookup as aim_assist_apply) gives the
+ * options block when it is the keyboard's guest port. PORT_KBM_GAME_LAYOUT=0: old. */
+static void r2_note_kbm_layout(uint32_t slot)
+{
+    static int en = -1;
+    if (en < 0) { const char* e = getenv("PORT_KBM_GAME_LAYOUT"); en = (e && *e && atoi(e) == 0) ? 0 : 1; }
+    if (!en) return;
+    const uint32_t t = vm_read32(0x00DED008u - 0x7E98u); if (!t) return;
+    const uint32_t p = vm_read32(t - 0x8000u);            if (!p) return;
+    const uint32_t base = vm_read32(p);                   if (!base) return;
+    if (slot < base || slot >= base + 8u * 0x1AC4u) return;
+    const uint32_t idx = (slot - base) / 0x1AC4u, ctrl = base + idx * 0x1AC4u;
+    if (ctrl + vm_read32(ctrl + 0x1AA4) * 0x60u != slot) return;
+    if (idx != (uint32_t)cellpad_kbm_guest_port(NULL)) return;
+    const uint32_t opts = vm_read32(ctrl + 0x1AC0);
+    if (!opts || opts >= 0xF0000000u) return;
+    port_note_layout(opts);
+}
 extern "C" void r2_mouselook_pre(ppu_context* ctx, uint32_t hero, uint32_t slot, uint32_t sp)
 {
     aim_assist_apply(hero, slot);
+    if (hero) r2_note_kbm_layout(slot);
     s_r2ml_hero = 0;
     if (hero) g_r2_hero_ms = GetTickCount64();
     if (!g_ml_mode || !hero || !r2ml_is_pad0(slot)) return;
