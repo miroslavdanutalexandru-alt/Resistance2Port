@@ -776,6 +776,10 @@ namespace
 					dx(r2prof::tex_expire_ns) / 1000.0 / dr, dx(r2prof::tex_upl_ns) / 1000.0 / dr, dx(r2prof::tex_upl_n) / fr,
 					dx(r2prof::tex_upl_n) ? dx(r2prof::tex_upl_ns) / 1000.0 / dx(r2prof::tex_upl_n) : 0.0, dx(r2prof::tex_search_ns) / 1000.0 / dr,
 					dx(r2prof::tex_smp_ns) / 1000.0 / dr, dx(r2prof::tex_vs_ns) / 1000.0 / dr);
+				bp("[r2rsx-prof]   draw-deep /f: uploads returning a render target %.1f, of which re-writes in the same binding %.1f "
+					"(R2_TEX_RT_REUSE kept %.1f, checked %.1f, mismatches %.0f) | hash-protected section checks %.1f (%.1f KB hashed, R2_TEX_HASH_FAST)\n",
+					dx(r2prof::tex_upl_fb) / fr, dx(r2prof::rtr_elig) / fr, dx(r2prof::rtr_hits) / fr, dx(r2prof::rtr_chk) / fr, dx(r2prof::rtr_bad),
+					dx(r2prof::hash_syncs) / fr, dx(r2prof::hash_bytes) / 1024.0 / fr);
 			}
 
 			// Round-3: outside draws, self times (nested scopes subtracted), ms per frame

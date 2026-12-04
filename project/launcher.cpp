@@ -493,6 +493,20 @@ static void register_testing_options()
                "question can take up to a millisecond for a large area, which slowed the renderer thread when render "
                "targets and textures change. Off: the old check first.",
                "RSX_MM_FAST_PROTECT", on_off0, 0);
+    // VKDraw.cpp load_texture_env: keep a render-target texture unit whose registers and surface are unchanged (R2_TEX_RT_REUSE)
+    add_option(SEC_PC, "t_texrtreuse", "Reuse render-target textures between draws  (performance, test)",
+               "When the game sets a texture that is one of its own rendered images (shadows, glow, blur) to the same "
+               "values again, the renderer looked it up again from scratch every draw. It now keeps the previous answer "
+               "when nothing about that image changed. Self-checked: every 64th reuse is compared with the full lookup "
+               "and the reuse turns itself off on any difference. Validate: always does the full lookup and only "
+               "reports differences (for testing). Off: the full lookup every time, as before.",
+               "R2_TEX_RT_REUSE", { {"Off  (old behaviour)", ""}, {"On  (faster, self-checked)", "1"}, {"Validate (test)", "2"} }, 0);
+    // texture_cache.cpp buffered_section::fast_hash_internal: 4-lane hash (R2_TEX_HASH_FAST)
+    add_option(SEC_PC, "t_texhashfast", "Faster small-texture change check  (performance, test)",
+               "Small textures (under 4 KB) are checked for changes by reading them through a checksum on every use. "
+               "The checksum now runs four streams side by side, about twice as fast. Same detection of changes. "
+               "Off: the old one-stream checksum.",
+               "R2_TEX_HASH_FAST", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
     // RSXZCULL.cpp ZCULL_control::write: wake the guest's parked report poll (RSX_OCC_WAKE)
     add_option(SEC_PC, "t_occ_wake", "Wake the game when a visibility check is ready  (performance)",
                "When the game waits for a visibility (occlusion) result it sleeps in short naps and only looked again "
