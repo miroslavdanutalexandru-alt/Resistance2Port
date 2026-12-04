@@ -37,8 +37,8 @@ static const CatGroup g_cat[] = {
     { P_ADVANCED, "SAVES",                         "savedir savebackup" },
     { P_ADVANCED, "CPU THREADS",                   "pcores threadprio" },
     { P_ADVANCED, "UPDATES",                       "updates" },
-    { P_ADVANCED, "TESTING (NEW FIXES)",           "t_heli_pingpong t_occ_glare_slot t_reflex_auto t_occ_precise_hot t_occ_cull_hold t_zcull_find t_zcull_retire t_pushdesc t_hk_zcull t_gx_diag t_hk_tick t_tex_expiry t_ocean_native t_llpoll_park t_jobfill t_jobdelay t_usleep_hold t_evq_destroy t_lockline_sleep t_spurs_poll t_lwmutex t_levelpoll t_mmfast t_occ_wake t_occ_await_poll t_holar_swarm t_kbm_game_layout t_nj_check t_occ_kick_ab t_pipe_norm t_pipe_save t_pipe_dyn t_fxsmap t_texrtreuse t_texhashfast t_objmv_vs_reset t_water_spike t_streak_ab" },
-    { P_ADVANCED, "TESTING (DIAGNOSTIC LOGS)",     "t_frametime t_ft_exclude t_hitch_log t_gpu_time t_fg_diag t_rsx_ab t_rsx_prof t_phys_log t_nj_stats t_llpark_stats t_bloom_cap t_water_gpu" },
+    { P_ADVANCED, "TESTING (NEW FIXES)",           "t_heli_pingpong t_occ_glare_slot t_reflex_auto t_occ_precise_hot t_occ_cull_hold t_zcull_find t_zcull_retire t_pushdesc t_hk_zcull t_gx_diag t_hk_tick t_tex_expiry t_ocean_native t_llpoll_park t_jobfill t_jobdelay t_usleep_hold t_evq_destroy t_lockline_sleep t_spurs_poll t_lwmutex t_levelpoll t_mmfast t_occ_wake t_occ_await_poll t_holar_swarm t_kbm_game_layout t_nj_check t_occ_kick_ab t_pipe_norm t_pipe_save t_pipe_dyn t_fxsmap t_texrtreuse t_texhashfast t_rebar_rings t_objmv_vs_reset t_water_spike t_streak_ab" },
+    { P_ADVANCED, "TESTING (DIAGNOSTIC LOGS)",     "t_frametime t_ft_exclude t_hitch_log t_gpu_time t_gpu_pass t_vram_budget t_fg_diag t_rsx_ab t_rsx_prof t_phys_log t_nj_stats t_llpark_stats t_bloom_cap t_water_gpu" },
 };
 static const char* g_page_title[P_COUNT] = { "Display", "Graphics", "Upscaling & Frame Generation", "Performance",
                                              "Controls", "Audio", "Interface & Notifications", "Advanced",

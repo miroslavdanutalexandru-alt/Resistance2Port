@@ -513,6 +513,14 @@ static void register_testing_options()
                "The checksum now runs four streams side by side, about twice as fast. Same detection of changes. "
                "Off: the old one-stream checksum.",
                "R2_TEX_HASH_FAST", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+    // vkutils/data_heap.cpp: Resizable BAR placement of the per-draw heaps (RSX_REBAR_RINGS)
+    add_option(SEC_PC, "t_rebar_rings", "Resizable BAR for per-draw data  (performance, test)",
+               "With Resizable BAR on (the whole video memory visible to the processor), the vertex, index and constant "
+               "data of every draw is written straight into video memory, so the graphics card no longer reads it "
+               "across the PCIe bus each frame. 'Also texture uploads' does the same for new textures. Same picture. "
+               "Each buffer moves only while Windows reports room for it in video memory (with 768 MB or more to spare); "
+               "otherwise, and without Resizable BAR, it stays where it was. Off: only the small constant buffers use it (old).",
+               "RSX_REBAR_RINGS", { {"Off  (old)", ""}, {"On  (per-draw data)", "1"}, {"On  (also texture uploads)", "2"} }, 0);
     // RSXZCULL.cpp ZCULL_control::write: wake the guest's parked report poll (RSX_OCC_WAKE)
     add_option(SEC_PC, "t_occ_wake", "Wake the game when a visibility check is ready  (performance)",
                "When the game waits for a visibility (occlusion) result it sleeps in short naps and only looked again "
@@ -585,6 +593,16 @@ static void register_testing_options()
                "lines, to tell whether a slow frame waited on the graphics card. Only shows up with Hitch log On. "
                "Changes nothing in the game. Off: not measured.",
                "RSX_GPU_TIME", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    add_option(SEC_PC, "t_gpu_pass", "GPU time per render pass (writes to the log)",
+               "Measures how long the graphics card spends in each render pass and writes a [gpu-pass] line to "
+               "logs\\run.log every 5 seconds with the most expensive passes, to find what keeps the graphics card "
+               "busy. Changes nothing in the game. Off: not measured.",
+               "RSX_GPU_PASS_TS", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    add_option(SEC_PC, "t_vram_budget", "Video memory budget log",
+               "Writes a [vram] line to logs\\run.log every 5 seconds: video memory in use against the budget "
+               "Windows gives the game, flagged OVER BUDGET when Windows has to move video memory to system memory "
+               "(which slows the graphics card a lot). Changes nothing in the game. Off: nothing is logged.",
+               "RSX_VRAM_BUDGET_LOG", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "t_fg_diag", "Frame generation log",
                "For frame generation (DLSS-G) problems: per-second [fg-diag] lines in logs\\run.log, and Full also "
                "records every frame to logs\\fgdiag.txt (about 0.6 MB a minute; Pause adds a marker). Off: no log.",
