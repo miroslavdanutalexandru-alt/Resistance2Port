@@ -6187,7 +6187,7 @@ index d110194..c4551a9 100644
  				return;
  			}
 diff --git a/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp b/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
-index f98afcd..368cbf4 100644
+index f98afcd..e12f583 100644
 --- a/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
 +++ b/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
 @@ -6,8 +6,12 @@
@@ -6218,7 +6218,7 @@ index f98afcd..368cbf4 100644
  			properties.shadow_sampler_mask |= ref_mask;
  			swz_mask = ".xxxx";
  
-@@ -1329,12 +1335,405 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1329,12 +1335,408 @@ std::string FragmentProgramDecompiler::Decompile()
  		m_is_valid_ucode = m_is_valid_ucode && dependency_pass.run(graph);
  	}
  
@@ -6389,17 +6389,20 @@ index f98afcd..368cbf4 100644
 +			const SRC1 s1{ .HEX = i->bytecode[2] };
 +			return uncond(i) && !D(i).saturate && !s1.scale && !D(i).set_cond;
 +		};
-+		// a write to temp R<reg> (fp32) or one of its aliased halves H<2reg>, H<2reg+1>
-+		const auto writes_r = [&](const Instruction* i, u32 reg)
++		// a write to components <mask> of temp R<reg> (fp32), or to one of its aliased halves H<2reg>, H<2reg+1> (any mask)
++		const auto writes_r = [&](const Instruction* i, u32 reg, u32 mask = 0xF)
 +		{
 +			const OPDEST d = D(i);
 +			if (d.no_dest || i->opcode == RSX_FP_OPCODE_NOP) return false;
-+			return d.fp16 ? (d.dest_reg / 2 == reg) : (d.dest_reg == reg);
++			if (d.fp16) return d.dest_reg / 2 == reg;
++			const u32 m = (d.mask_x ? 1u : 0u) | (d.mask_y ? 2u : 0u) | (d.mask_z ? 4u : 0u) | (d.mask_w ? 8u : 0u);
++			return d.dest_reg == reg && (m & mask) != 0;
 +		};
++		// the last instruction before lin[from] that writes any of R<reg>.xyz
 +		const auto last_write = [&](int from, u32 reg) -> int
 +		{
 +			for (int j = from - 1; j >= 0; --j)
-+				if (writes_r(lin[j], reg)) return j;
++				if (writes_r(lin[j], reg, 0x7)) return j;
 +			return -1;
 +		};
 +		const auto is_temp32 = [](const SRC_Common& s) { return s.reg_type == RSX_FP_REGISTER_TYPE_TEMP && !s.fp16; };
@@ -6624,7 +6627,7 @@ index f98afcd..368cbf4 100644
  	// For GLSL scope wind/unwind. We store the min scope depth and loop count for each block and "unwind" to it.
  	// This should recover information lost when multiple nodes converge on a single merge node or even skip a merge node as is the case with "ELSE" nodes.
  	std::unordered_map<const BasicBlock*, std::pair<int, u32>> block_data;
-@@ -1438,12 +1837,15 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1438,12 +1840,15 @@ std::string FragmentProgramDecompiler::Decompile()
  
  			m_instruction = &inst;
  
@@ -6640,7 +6643,7 @@ index f98afcd..368cbf4 100644
  
  			auto SIP = [&]()
  			{
-@@ -1501,10 +1903,12 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1501,10 +1906,12 @@ std::string FragmentProgramDecompiler::Decompile()
  				if (handle_tex_srb(m_instruction->opcode)) break;
  				if (handle_sct_scb(m_instruction->opcode)) break;
  				rsx_log.error("Unknown/illegal instruction: 0x%x", m_instruction->opcode);
