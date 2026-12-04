@@ -440,6 +440,12 @@ static void register_testing_options()
                "When an SPU task misses its wake-up signal it looks again after 2 ms instead of 1 second, so a missed "
                "wake-up no longer freezes the game for a second. Off: the old 1 s.",
                "PS3RECOMP_SPU_SIGNAL_POLL_MS", { {"On  (new fix)", ""}, {"Off  (old behaviour)", "1000"} }, 0);
+    // ppu_sysprx.cpp lwm_try/lwm_acquire/lwm_release (ps3recomp #577 / #822)
+    add_option(SEC_PC, "t_lwmutex", "Faster game locks  (upstream, performance)",
+               "The small locks the game takes many times a frame no longer call into Windows when no other thread "
+               "holds them, and a freed lock goes to the thread that has waited longest. Off: the old Windows "
+               "semaphore for every lock.",
+               "PS3_LWMUTEX_ATOMIC", on_off0, 0);
     add_option(SEC_PC, "t_nj_check", "Native code self-check",
                "The native (PC) replacements of SPU code compare themselves against the original code now and then "
                "and turn themselves off if they ever differ. On is safe; More often catches a problem sooner and costs "
