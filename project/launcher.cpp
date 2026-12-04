@@ -476,6 +476,13 @@ static void register_testing_options()
                "question can take up to a millisecond for a large area, which slowed the renderer thread when render "
                "targets and textures change. Off: the old check first.",
                "RSX_MM_FAST_PROTECT", on_off0, 0);
+    // RSXFIFO.cpp run_FIFO + port_fifo_direct.h: settings-only command packets written straight into the renderer state (R2_FIFO_DIRECT)
+    add_option(SEC_PC, "t_fifo_direct", "Direct renderer command path  (performance, test)",
+               "Most of the game's graphics command packets only store a setting. On: such a packet is written "
+               "straight into the renderer's state in one step, and the renderer goes straight on to the next packet "
+               "when its main loop has nothing else to do. Every other command takes the normal path. Off: every "
+               "packet goes through the full command reader (old behaviour).",
+               "R2_FIFO_DIRECT", { {"Off  (old behaviour)", ""}, {"On  (test)", "1"} }, 0);
     // RSXZCULL.cpp ZCULL_control::write: wake the guest's parked report poll (RSX_OCC_WAKE)
     add_option(SEC_PC, "t_occ_wake", "Wake the game when a visibility check is ready  (performance)",
                "When the game waits for a visibility (occlusion) result it sleeps in short naps and only looked again "
