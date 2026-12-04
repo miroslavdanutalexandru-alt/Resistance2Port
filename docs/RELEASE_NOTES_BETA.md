@@ -37,6 +37,7 @@ Launcher > Advanced > *Testing (new fixes)* turns each fix below on or off witho
 
 ### New options
 - **Unlock all extras (cheat, off by default).** Launcher > Advanced > *Cheats (single player)* > *Unlock all extras*, also in F9 (`PORT_CHEAT_UNLOCK=1`). The RPCS3 patch *Unlock All Extras*: the main menu treats the campaign as completed, so Superhuman difficulty, arcade mode and the hybrid weapons are open (it shows the next time the main menu loads). The cheat writes nothing to your save, but **anything the game saves while it is on (for example progress on Superhuman) stays in that save for good**; use a separate save if you care. Not online or in a benchmark run. Trophies are off until the game is restarted. `tools\hooks\r2.json` changed, so the PowerPC code is regenerated once on update. *Not yet tested in game.*
+- **Launcher switch for cheaper texture binding** (*Advanced › Testing (new fixes)*, `RSX_VK_PUSH_DESC`). Since 0.3.0 the renderer hands each draw's textures straight to the graphics driver (Vulkan "push descriptors") instead of filling a descriptor set from a pool first; this was always on but had no Launcher row, and the README wrongly said it was off. Nothing changes by default. Set it Off (`RSX_VK_PUSH_DESC=0`) if you see wrong or flickering textures, and report it.
 
 ### Experimental (off by default in a release; on in the test build's launcher)
 
