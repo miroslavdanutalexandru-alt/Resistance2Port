@@ -52,6 +52,7 @@ Launcher > Advanced > *Testing (new fixes)* turns each fix below on or off witho
 ### Experimental (off by default in a release; on in the test build's launcher)
 
 - `SPU_LLPOLL_PARK=1`: rawSPU0 sleeps while its job queue is empty instead of re-reading it millions of times a second. It wakes as soon as the queue is written, or after 200 µs at the latest (`SPU_LLPOLL_PARK_US`). Should free most of one CPU core. `SPU_LLPOLL_PARK_STATS=1` shows how often it slept and woke.
+- `R2_NATIVE_JOBS_FILL=1` (*Native SPU memory fill*): the most-run SPU loop in the game, a raw SPU's 16-byte memory fill, runs as one native fill. `R2_NATIVE_JOBS_DELAY=1` (*SPU job wait: give the core back*): two SPU jobs' busy countdown between job-sync polls lets the CPU run other threads for about the same time instead of spinning. Both checked against the translated code offline and by the run-time self-check (they turn themselves off on a mismatch). Aimed at 4-core CPUs in Chicago / Chicxulub / Iceland; expect a small gain, if any. *Not yet tested in game.*
 - `PS3_USLEEP_WATCH_HOLD_US=2000`: the main thread's wait for SPU jobs stays asleep in one go (re-checking every 128 µs itself) instead of returning to the game after every 128 µs timeout.
 
 ### Technical details

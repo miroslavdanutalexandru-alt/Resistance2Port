@@ -443,6 +443,16 @@ static void register_testing_options()
                "One emulated SPU re-reads an empty job queue millions of times a second, using most of a CPU core. On: "
                "it sleeps until work arrives (at most 0.2 ms). Should free a core. Off: it spins as before.",
                "SPU_LLPOLL_PARK", { {"On  (new, experimental)", "1"}, {"Off  (old behaviour)", ""} }, 0);
+    add_option(SEC_PC, "t_jobfill", "Native SPU memory fill  (performance, experimental)",
+               "One emulated SPU spends a lot of time filling memory 16 bytes at a time. On: a PC routine does the "
+               "same fill in one go (it checks itself against the original code and turns itself off if they ever "
+               "differ). Off: the translated PS3 code runs as before.",
+               "R2_NATIVE_JOBS_FILL", { {"Off  (old behaviour)", ""}, {"On  (new, experimental)", "1"} }, 0);
+    add_option(SEC_PC, "t_jobdelay", "SPU job wait: give the core back  (performance, experimental)",
+               "Two SPU jobs wait by counting down in a tight loop, keeping a CPU core busy for nothing. On: that "
+               "wait lets the processor run other threads (such as the game thread) for about the same time. Off: "
+               "they spin as before.",
+               "R2_NATIVE_JOBS_DELAY", { {"Off  (old behaviour)", ""}, {"On  (new, experimental)", "1"} }, 0);
     add_option(SEC_PC, "t_usleep_hold", "Main thread waits for SPU jobs in one go  (experimental)",
                "The main thread's wait for SPU jobs stays asleep (re-checking every 0.128 ms itself) instead of going "
                "back to the game after every 0.128 ms. Less CPU churn. Off: the old short waits.",

@@ -27,6 +27,8 @@ extern SPU_THREAD_LOCAL uint32_t g_spu_grp_entry;
 
 #define R2NJ_DEFAULT_MASK 0x1F7Fu   /* kernels proven byte-exact offline (bits 0..6, 8..12; bit 6 = 029d memcpy, replay-gated on the real img-203 capture; 8..12 = 4154 FFT stages + compaction, tools/native_jobs_test) */
 #define R2NJ_4154_FFT_BITS ((1u << R2NJ_K_4154_FFT_COL) | (1u << R2NJ_K_4154_FFT_ROW) | (1u << R2NJ_K_4154_FFT_ROW0) | (1u << R2NJ_K_4154_FFT_COL0))
+#define R2NJ_FILL_BIT (1u << R2NJ_K_RAWB_MEMSET)   /* opt in (R2_NATIVE_JOBS_FILL=1) */
+#define R2NJ_DELAY_BIT (1u << R2NJ_K_DELAY_48F0)   /* opt in (R2_NATIVE_JOBS_DELAY=1) */
 #define R2NJ_FIRST_CHECKS 8u
 
 static volatile int g_r2nj_en = -1;          /* -1 = not read yet */
@@ -155,6 +157,8 @@ static void r2nj_init(void)
         if (w == 1) g_r2nj_mask |= wb;
         else if (w == 0) g_r2nj_mask &= ~wb;
     }
+    if (envb("R2_NATIVE_JOBS_FILL", 0)) g_r2nj_mask |= R2NJ_FILL_BIT;
+    if (envb("R2_NATIVE_JOBS_DELAY", 0)) g_r2nj_mask |= R2NJ_DELAY_BIT;
     g_r2nj_prof = envb("R2_NATIVE_JOBS_PROF", 0);
 #if !defined(__AVX2__)
     /* AVX2-only kernels (baseline build) */
@@ -193,6 +197,15 @@ uint32_t r2nj_effective_mask(void)
 int r2nj_kernel_active(int k)
 {
     return (unsigned)k < R2NJ_K_COUNT && ((r2nj_effective_mask() >> k) & 1u);
+}
+
+/* r2nj_kernel_run (r2_native_jobs_kern.c, also linked by the offline harnesses)
+ * plus the kernels of r2_native_fill.c */
+static int r2nj_run(int k, uint8_t* ls, u128* gpr)
+{
+    if (k == R2NJ_K_RAWB_MEMSET) return r2nj_rawb_memset(ls, gpr);
+    if (k == R2NJ_K_DELAY_48F0) return r2nj_delay_48f0(ls, gpr);
+    return r2nj_kernel_run(k, ls, gpr);
 }
 
 static void r2nj_stats_tick(void)
@@ -295,7 +308,7 @@ static int r2nj_confirm(spu_context* ctx, int k, void (*lifted)(spu_context*), i
     /* native repeat in place on pre_ls (no longer needed); registers on l1_gpr so
      * pre_gpr keeps the input snapshot for the DISABLED log line */
     memcpy(t_buf.l1_gpr, t_buf.pre_gpr, 128 * sizeof(u128));
-    const int nrc2 = r2nj_kernel_run(k, t_buf.pre_ls, t_buf.l1_gpr);
+    const int nrc2 = r2nj_run(k, t_buf.pre_ls, t_buf.l1_gpr);
     const int nat_same = nrc2 == nrc1 && r2nj_first_ls_diff(t_buf.pre_ls, t_buf.nat_ls) < 0 &&
                          r2nj_reg_diff(k, t_buf.l1_gpr, t_buf.nat_gpr) < 0;
     return lif_same && nat_same;
@@ -311,7 +324,7 @@ static int r2nj_check(spu_context* ctx, int k, void (*lifted)(spu_context*))
     memcpy(t_buf.nat_ls, t_buf.pre_ls, R2NJ_LS_SIZE);
     memcpy(t_buf.nat_gpr, t_buf.pre_gpr, 128 * sizeof(u128));
     const uint64_t t0 = __rdtsc();
-    const int nrc = r2nj_kernel_run(k, t_buf.nat_ls, t_buf.nat_gpr);
+    const int nrc = r2nj_run(k, t_buf.nat_ls, t_buf.nat_gpr);
     const uint64_t t1 = __rdtsc();
     r2nj_run_lifted(ctx, lifted);
     const uint64_t t2 = __rdtsc();
@@ -396,12 +409,12 @@ int r2nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*))
     if (g_r2nj_check && (n < R2NJ_FIRST_CHECKS || n % g_r2nj_check == 0))
         if (r2nj_check(ctx, k, lifted)) { if (g_r2nj_prof) r2nj_prof_report(); return 1; }
     if (!g_r2nj_prof) {
-        const int rc = r2nj_kernel_run(k, ctx->ls, ctx->gpr);
+        const int rc = r2nj_run(k, ctx->ls, ctx->gpr);
         if (rc) s_native[k]++; else r2nj_declined(k, ctx->gpr);
         return rc;
     }
     const uint64_t t0 = __rdtsc();
-    const int rc = r2nj_kernel_run(k, ctx->ls, ctx->gpr);
+    const int rc = r2nj_run(k, ctx->ls, ctx->gpr);
     if (!rc) { r2nj_declined(k, ctx->gpr); return r2nj_prof_lifted(ctx, k, lifted); }
     s_native[k]++;
     r2nj_prof_add(k, 1, t0, __rdtsc());
