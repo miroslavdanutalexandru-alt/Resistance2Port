@@ -358,6 +358,20 @@ static int default_speaker_channels()
 static void register_testing_options()
 {
     const std::vector<Choice> on_off0 = { {"On  (new fix)", ""}, {"Off  (old behaviour)", "0"} };
+    // ProgramStateCache.h / VKPipelineCompiler.cpp R2_PIPE_KEY_NORM (one pipeline per draw state that renders the same)
+    add_option(SEC_PC, "t_pipe_norm", "Fewer shader freezes  (pipeline sharing)",
+               "Short freezes the first time a scene, enemy or effect shows up. Many of the graphics pipelines built "
+               "during play differ from an existing one only in settings the GPU ignores for that draw (for example "
+               "blend factors with blending off, stencil values with the stencil test off). On: those draws share the "
+               "existing pipeline instead of building another. Off: the old behaviour.",
+               "R2_PIPE_KEY_NORM", on_off0, 0);
+    // VKPipelineCompiler.cpp R2_PIPE_CACHE_AUTOSAVE (driver pipeline cache saved during play)
+    add_option(SEC_PC, "t_pipe_save", "Keep shaders built during play",
+               "The driver's shader cache was only saved after the start-up preload, never at exit, so shaders built "
+               "while playing were built again from scratch at the next start. On: the cache is also saved in the "
+               "background during play, after a batch of new shaders and when no shader was built for 20 s (at most "
+               "every 5 minutes). Off: the old behaviour.",
+               "R2_PIPE_CACHE_AUTOSAVE", on_off0, 0);
     add_option(SEC_PC, "t_heli_pingpong", "Helicopter VHS-glitch fix",
                "With DLSS / FSR / XeSS on, the helicopter ride flickered with horizontal 'VHS' bands and jumps, because "
                "the upscaler kept switching between two pictures of the scene. On holds the first choice. Off: the old "
