@@ -513,6 +513,11 @@ static void register_testing_options()
                "Every frame over 25 ms writes a [hitch] line to logs\\run.log with where the time went, plus 5-second "
                "summaries (also the occlusion and SPU-wait lines). Off: no hitch lines.",
                "PORT_HITCH_LOG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    add_option(SEC_PC, "t_gpu_time", "GPU timing (writes to the log)",
+               "Measures how long the graphics card works on each frame and adds it as \"gpu-busy\" to the Hitch log "
+               "lines, to tell whether a slow frame waited on the graphics card. Only shows up with Hitch log On. "
+               "Changes nothing in the game. Off: not measured.",
+               "RSX_GPU_TIME", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
     add_option(SEC_PC, "t_fg_diag", "Frame generation log",
                "For frame generation (DLSS-G) problems: per-second [fg-diag] lines in logs\\run.log, and Full also "
                "records every frame to logs\\fgdiag.txt (about 0.6 MB a minute; Pause adds a marker). Off: no log.",
