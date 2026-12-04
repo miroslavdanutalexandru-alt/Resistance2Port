@@ -23176,10 +23176,10 @@ index 0000000..4cf37ad
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..7384922
+index 0000000..552592c
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,2797 @@
+@@ -0,0 +1,2804 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -23978,16 +23978,23 @@ index 0000000..7384922
 +	static const float h = []
 +	{
 +		const char* e = std::getenv("R2_WATER_SPIKE_GUARD");
-+		if (e && *e && (e[0] == '0' || _stricmp(e, "off") == 0))
++		float ev = -1.f; // -1 = not a number
++		if (e && *e)
++		{
++			char* end = nullptr;
++			const float v = std::strtof(e, &end);
++			if (end != e) ev = v;
++		}
++		if (e && *e && (_stricmp(e, "off") == 0 || ev == 0.f))
 +		{
 +			gxlog("water height guard: off (R2_WATER_SPIKE_GUARD=0)");
 +			return 0.f;
 +		}
 +		float lim = 6.f;
-+		if (e && *e && std::atof(e) > 0.f && std::atof(e) != 1.f) lim = static_cast<float>(std::atof(e)); // a number other than 1 = the limit
++		if (ev > 0.f && ev != 1.f) lim = ev; // a number other than 1 = the limit
 +		if (const char* m = std::getenv("R2_WATER_SPIKE_HMAX"); m && *m)
 +		{
-+			const float v = static_cast<float>(std::atof(m));
++			const float v = std::strtof(m, nullptr);
 +			if (v > 0.f) lim = v;
 +		}
 +		gxlog("water height guard: on, limit %.2f (R2_WATER_SPIKE_GUARD / R2_WATER_SPIKE_HMAX)", lim);
@@ -49906,7 +49913,7 @@ index 72342f9..2745a50 100644
  		vk::clear_status_interrupt(vk::heap_changed);
  	}
 diff --git a/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp b/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
-index f0d9ebc..83b6c1d 100644
+index f0d9ebc..ed8f564 100644
 --- a/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
 @@ -6,6 +6,9 @@
@@ -49988,7 +49995,7 @@ index f0d9ebc..83b6c1d 100644
  	glsl::insert_vertex_input_fetch(OS, glsl::glsl_rules_vulkan);
  
  	insertFSExport(OS);
-@@ -439,6 +488,25 @@ void VKVertexDecompilerThread::insertMainStart(std::stringstream& OS)
+@@ -439,6 +488,36 @@ void VKVertexDecompilerThread::insertMainStart(std::stringstream& OS)
  	}
  
  	OS << "\nuint xform_constants_offset = get_draw_params().xform_constants_offset;\n\n";
@@ -50001,20 +50008,31 @@ index f0d9ebc..83b6c1d 100644
 +		for (const ParamType& PT : m_parr.params[PF_PARAM_IN])
 +			for (const ParamItem& PI : PT.items)
 +				if (PI.location == 0) v0 = &PI;
-+		if (const float hmax = r2gx::water_spike_hmax(); hmax > 0.f && v0)
++		// Without indexed constants the decompiler packs the used constants (VertexProgramDecompiler::Decompile), so the
++		// ids injected here must be translated to their packed slots too.
++		const auto const_slot = [this](u16 id) -> int
 +		{
++			if (properties.has_indexed_constants) return id;
++			const auto it = m_constant_ids.find(id);
++			return it == m_constant_ids.end() ? -1 : static_cast<int>(std::distance(m_constant_ids.begin(), it));
++		};
++		const int c399 = const_slot(399), c45 = const_slot(45);
++		if (const float hmax = r2gx::water_spike_hmax(); hmax > 0.f && v0 && c399 >= 0 && c45 >= 0)
++		{
++			// Bit tests: a plain !(x <= h) NaN check can be folded away by drivers
 +			OS <<
 +				"	{\n"
-+				"		const vec4 r2_wc = _fetch_constant(399);\n"
-+				"		const float r2_wh = (" << v0->name << ".z * r2_wc.x + " << v0->name << ".w - r2_wc.y) * _fetch_constant(45).y;\n"
-+				"		if (!(abs(r2_wh) <= " << std::to_string(hmax) << ")) { " << v0->name << ".z = 0.; " << v0->name << ".w = r2_wc.y; }\n"
++				"		const vec4 r2_wc = _fetch_constant(" << c399 << ");\n"
++				"		const float r2_wh = (" << v0->name << ".z * r2_wc.x + " << v0->name << ".w - r2_wc.y) * _fetch_constant(" << c45 << ").y;\n"
++				"		const uvec3 r2_wb = floatBitsToUint(vec3(" << v0->name << ".z, " << v0->name << ".w, r2_wh)) & 0x7f800000u;\n"
++				"		if (any(equal(r2_wb, uvec3(0x7f800000u))) || abs(r2_wh) > " << std::to_string(hmax) << ") { " << v0->name << ".z = 0.; " << v0->name << ".w = r2_wc.y; }\n"
 +				"	}\n\n";
 +		}
 +	}
  }
  
  void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
-@@ -462,12 +530,24 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
+@@ -462,12 +541,24 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
  	// FS payload
  	OS << "write_fs_payload();\n\n";
  
@@ -50039,7 +50057,7 @@ index f0d9ebc..83b6c1d 100644
  				std::string condition = (!i.cond.empty()) ? "(" + i.cond + ") " : "";
  
  				if (condition.empty() || i.default_val.empty())
-@@ -498,9 +578,57 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
+@@ -498,9 +589,57 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
  		}
  	}
  
@@ -50098,7 +50116,7 @@ index f0d9ebc..83b6c1d 100644
  	{
  		OS << "	gl_Position = apply_zclip_xform(gl_Position, z_near, z_far);\n";
  	}
-@@ -562,3 +690,15 @@ void VKVertexProgram::SetInputs(std::vector<vk::glsl::program_input>& inputs)
+@@ -562,3 +701,15 @@ void VKVertexProgram::SetInputs(std::vector<vk::glsl::program_input>& inputs)
  		uniforms.push_back(it);
  	}
  }
