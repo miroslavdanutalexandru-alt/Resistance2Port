@@ -637,6 +637,9 @@ static void live_outerdz(const std::string& v) { cellpad_set_pad_opt("PAD_OUTER_
 static void live_antidz(const std::string& v) { cellpad_set_pad_opt("PAD_ANTI_DEADZONE", v.c_str()); }
 static void live_trigdz(const std::string& v) { cellpad_set_pad_opt("PAD_TRIGGER_DEADZONE", v.c_str()); }
 static void live_turnboost(const std::string& v) { cellpad_set_pad_opt("PAD_TURN_BOOST", v.c_str()); }
+static void live_modernaim(const std::string& v) { cellpad_set_pad_opt("PORT_PAD_MODERN_AIM", v.c_str()); }
+static void live_moderncurve(const std::string& v) { cellpad_set_pad_opt("PORT_PAD_MODERN_CURVE", v.c_str()); }
+static void live_moderndz(const std::string& v) { cellpad_set_pad_opt("PORT_PAD_MODERN_DZ", v.c_str()); }
 static void live_crouch(const std::string& v) { cellpad_set_pad_opt("PAD_CROUCH_MODE", v.c_str()); }
 static void live_sprint(const std::string& v) { cellpad_set_pad_opt("PAD_SPRINT_MODE", v.c_str()); }
 extern "C" void r2_aim_assist_set(const char* v);   /* stubs.cpp */
@@ -779,6 +782,13 @@ static void opts_init(void)
             { {L"Off", ""}, {L"10%", "10"}, {L"20%", "20"}, {L"30%", "30"} }, "", live_trigdz);
     opt_add(L"Turn boost", L"Extra turning speed (degrees per second) while the right stick is held at the edge. Not while aiming.",
             "turnboost", "PAD_TURN_BOOST", 0, { {L"Off", ""}, {L"90", "90"}, {L"180", "180"}, {L"270", "270"} }, "", live_turnboost);
+    opt_add(L"Modern aiming", L"Round (radial) right stick aiming, like Halo MCC: the view turns in the direction you push, "
+            L"diagonals as fast as straight. Off: as now.", "modernaim", "PORT_PAD_MODERN_AIM", 0,
+            { {L"Off", ""}, {L"On", "1"} }, "", live_modernaim);
+    opt_add(L"Modern aiming curve", L"Turn speed vs stick travel with Modern aiming. Linear: as the game; higher: finer near the centre.",
+            "moderncurve", "PORT_PAD_MODERN_CURVE", 0, { {L"Linear", ""}, {L"1.5", "1.5"}, {L"2", "2"}, {L"3", "3"} }, "", live_moderncurve);
+    opt_add(L"Modern aiming deadzone", L"Round dead zone of the right stick with Modern aiming. Smaller responds sooner.",
+            "moderndz", "PORT_PAD_MODERN_DZ", 0, { {L"24%", ""}, {L"5%", "5"}, {L"10%", "10"}, {L"15%", "15"} }, "", live_moderndz);
     opt_add(L"Crouch button (L2)", L"As the game, Toggle (press on / press off) or Hold (crouch while held). L2 also sprints "
             L"while running, so Toggle / Hold change that too. Experimental.",
             "crouchmode", "PAD_CROUCH_MODE", 0, { {L"As the game", ""}, {L"Toggle", "toggle"}, {L"Hold", "hold"} }, "", live_crouch);
