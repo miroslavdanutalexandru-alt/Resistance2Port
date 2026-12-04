@@ -242,6 +242,14 @@ static void register_options()
     add_option(SEC_RENDER_QUALITY, "aoquality", "Ambient occlusion quality",
                "Quality of the CACAO ambient occlusion: Low (3 samples), Medium (5 samples, sharper edges and detail) or High (12 samples, normal-aware edges). Costs GPU time; only used with Ambient occlusion: CACAO.",
                "R2_AO_QUALITY", { {"Medium", ""}, {"Low", "low"}, {"High", "high"} }, 0, {}, "rpcs3");
+    // FragmentProgramDecompiler.cpp (patch): R2_WATER_SSR, see VKR2Gfx.h water_ssr_level
+    add_option(SEC_RENDER_QUALITY, "waterssr", "Water reflections (SSR)",
+               "Adds real reflections of the scene (rocks, buildings, machines, characters) to the ocean and ponds, "
+               "worked out from what is on screen (screen-space reflections). Where the reflected thing is off screen "
+               "the game's own sky reflection shows, as before. The game's own water shine (Fresnel) is kept. Low: 16 "
+               "steps, reflections up to about 60 m. High: 32 steps, up to about 150 m. Costs GPU time only on "
+               "screens with water. New and experimental.",
+               "R2_WATER_SSR", { {"Off  (PS3 original)", ""}, {"Low", "low"}, {"High", "high"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "hudfix", "Ultrawide HUD",
                "With an ultrawide aspect ratio, keeps the HUD and menus in a centred 16:9 area instead of stretching "
                "them. Experimental.",
@@ -505,7 +513,13 @@ static void register_testing_options()
                "and turn themselves off if they ever differ. On is safe; More often catches a problem sooner and costs "
                "a little speed. Off: no checks.",
                "R2_NATIVE_JOBS_CHECK", { {"On  (1 call in 4096)", ""}, {"More often  (1 in 256)", "256"},
-                                         {"Off", "0"} }, 0);
+                                         {"Every call  (slow; test only)", "1"}, {"Off", "0"} }, 0);
+    // r2_native_jobs.c: R2_NATIVE_JOBS_WATER=0 runs the translated PS3 code for all water / ocean SPU jobs
+    add_option(SEC_PC, "t_water_jobs", "Native water code  (A/B test)",
+               "The water simulation (wave heights, water normals, ocean waves) runs as native PC code. Off: all of it "
+               "runs the translated PS3 code again (slower, but exactly the original maths). Use Off to test whether "
+               "a water glitch comes from the native code.",
+               "R2_NATIVE_JOBS_WATER", { {"On", ""}, {"Off  (original code)", "0"} }, 0);
     // VKR2Upscaler.cpp om1_make_vs (patch): restore the output registers between the two vertex-program runs
     add_option(SEC_PC, "t_objmv_vs_reset", "Moving-object motion fix  (DLSS, grass streaks)",
                "With DLSS / FSR, moving and bending objects (reeds the player walks through, characters) are drawn with "
