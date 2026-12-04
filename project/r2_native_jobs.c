@@ -46,6 +46,10 @@ static volatile uint32_t s_calls[R2NJ_K_COUNT], s_native[R2NJ_K_COUNT], s_declin
                          s_races[R2NJ_K_COUNT];
 static volatile uint32_t s_why[R2NJ_K_COUNT][4];   /* r2nj_fft_decline_reason buckets */
 static volatile uint32_t s_total;
+static int      g_r2nj_check_all = 0;         /* R2_NATIVE_JOBS_CHECK_ALL: check every call, never disable, log diffs */
+static const char* g_r2nj_dump_dir = 0;       /* R2_NATIVE_JOBS_DUMP=<dir>: input of the first mismatch per kernel */
+static volatile uint32_t s_fp_warned;
+#define R2NJ_DIFF_LOGS 8u                     /* CHECK_ALL: detailed lines per kernel (mismatches, races) */
 
 /* ---- profiler (R2_NATIVE_JOBS_PROF) -------------------------------------- */
 static int g_r2nj_prof = 0;
@@ -143,6 +147,9 @@ static void r2nj_init(void)
     g_r2nj_mask = envu("R2_NATIVE_JOBS_MASK", R2NJ_DEFAULT_MASK);
     g_r2nj_check = envu("R2_NATIVE_JOBS_CHECK", 4096);
     if (envb("R2_NATIVE_JOBS_VERIFY", 0)) g_r2nj_check = 1;
+    g_r2nj_check_all = envb("R2_NATIVE_JOBS_CHECK_ALL", 0);
+    if (g_r2nj_check_all) g_r2nj_check = 1;
+    { const char* d = getenv("R2_NATIVE_JOBS_DUMP"); if (d && *d) g_r2nj_dump_dir = d; }
     g_r2nj_stats = envb("R2_NATIVE_JOBS_STATS", 0);
     g_r2nj_why = g_r2nj_stats && envb("R2_NATIVE_JOBS_WHY", 0);
     {   /* the zlib kernel's original switch: 0 = off, other = on even if the mask omits it */
@@ -170,6 +177,10 @@ static void r2nj_init(void)
 #endif
     g_r2nj_mask &= (1u << R2NJ_K_COUNT) - 1u;   /* unknown bits never enable anything */
     if (on && g_r2nj_prof) r2nj_prof_init();
+    if (on && g_r2nj_check_all)
+        fprintf(stderr, "[native-jobs] CHECK_ALL: every call self-checked (lifted result kept), kernels never "
+                        "disabled, first %u mismatches/races per kernel logged with offsets%s%s\n",
+                R2NJ_DIFF_LOGS, g_r2nj_dump_dir ? "; inputs dumped to " : "", g_r2nj_dump_dir ? g_r2nj_dump_dir : "");
     __atomic_store_n(&g_r2nj_en, (on && (g_r2nj_mask || g_r2nj_prof)) ? 1 : 0, __ATOMIC_RELEASE);
 }
 
@@ -208,11 +219,53 @@ static int r2nj_run(int k, uint8_t* ls, u128* gpr)
     return r2nj_kernel_run(k, ls, gpr);
 }
 
+/* once: a hooked call found its thread outside the SPU float mode. That thread
+ * runs lifted SPU code in the wrong mode: with SPU_XF_RZ_TRUST the lifted ops
+ * skip their FLT_MAX output clamp too, so its translated code is affected as
+ * well, not only the native kernels. Names the thread so it can be fixed at
+ * its entry (spu_thread_fp_init_ext). */
+#ifdef _WIN32
+__declspec(dllimport) unsigned long __stdcall GetCurrentThreadId(void);
+__declspec(dllimport) void* __stdcall GetCurrentThread(void);
+__declspec(dllimport) long __stdcall GetThreadDescription(void*, wchar_t**);
+__declspec(dllimport) void* __stdcall LocalFree(void*);
+#endif
+static void r2nj_fp_note(const spu_context* ctx, int k, uint32_t csr)
+{
+    if (s_fp_warned || __atomic_exchange_n(&s_fp_warned, 1, __ATOMIC_RELAXED)) return;
+    unsigned long tid = 0;
+    wchar_t* nm = 0;
+#ifdef _WIN32
+    tid = GetCurrentThreadId();
+    if (GetThreadDescription(GetCurrentThread(), &nm) < 0) nm = 0;
+#endif
+    fprintf(stderr, "[native-jobs] host thread %lu (\"%ls\") runs lifted SPU code (image %d, %s) with MXCSR 0x%04X, "
+                    "not the SPU float mode (round toward zero%s): its translated SPU code is affected too "
+                    "(overflow -> Inf/NaN). Hooked calls now switch to the SPU mode for the call (native, lifted "
+                    "reference and self-check); the thread's entry should call spu_thread_fp_init_ext\n",
+            tid, nm ? nm : L"", (int)ctx->image_id, r2nj_kernel_name(k), csr, getenv("SPU_NO_FTZ") ? "" : ", FTZ|DAZ");
+#ifdef _WIN32
+    if (nm) LocalFree(nm);
+#endif
+}
+/* enter / leave the SPU float mode for one hooked call; returns the MXCSR to restore, 0 = unchanged */
+static inline uint32_t r2nj_fp_enter(const spu_context* ctx, int k)
+{
+    const uint32_t c = _mm_getcsr(), want = r2nj_fp_want();
+    if (__builtin_expect((c & 0xE040u) == want, 1)) return 0;
+    if (!g_r2nj_fp_fixups++) g_r2nj_fp_seen = c;
+    r2nj_fp_note(ctx, k, c);
+    _mm_setcsr((c & ~0xE040u) | want);
+    return c | 0x10000u;
+}
+static inline void r2nj_fp_leave(uint32_t saved) { if (saved) _mm_setcsr(saved & 0xFFFFu); }
+
 static void r2nj_stats_tick(void)
 {
     if (!g_r2nj_stats) return;
     const uint32_t t = ++s_total;
     if (t % 20000u) return;
+    if (g_r2nj_fp_fixups) fprintf(stderr, "[native-jobs] MXCSR fixups=%u (first 0x%04X)\n", g_r2nj_fp_fixups, g_r2nj_fp_seen);
     for (int k = 0; k < R2NJ_K_COUNT; k++)
         if (s_calls[k]) {
             char why[80] = "";
@@ -267,6 +320,78 @@ static int r2nj_reg_diff(int k, const u128* a, const u128* b)
     return -1;
 }
 
+static uint32_t r2nj_be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static float r2nj_f(uint32_t w) { float f; memcpy(&f, &w, 4); return f; }
+
+/* CHECK_ALL / first mismatch: which LS words and registers differ, as offsets
+ * from the input base ($r3, or the compaction base), with the native, lifted
+ * (reference) and input words as hex and float. nat_gpr == 0: LS only. */
+static void r2nj_log_diff(int k, uint32_t call, const char* what, uint32_t base, const uint8_t* nat, const uint8_t* lif,
+                          const uint8_t* in, uint32_t lo, uint32_t hi, const u128* nat_gpr, const u128* lif_gpr,
+                          const u128* in_gpr)
+{
+    uint32_t nw = 0, nonfin = 0;
+    for (uint32_t a = lo & ~3u; a < hi; a += 4)
+        if (memcmp(nat + a, lif + a, 4)) {
+            nw++;
+            if (((r2nj_be32(nat + a) >> 23) & 0xFF) == 0xFF) nonfin++;
+        }
+    char regs[96] = "";
+    int nr = 0;
+    if (nat_gpr) {
+        const uint64_t outm = r2nj_kernel_outregs(k);
+        for (int r = 0, o = 0; r < 128 && o < (int)sizeof regs - 8; r++) {
+            const int must = r < 2 || r >= 80 || (r < 64 && ((outm >> r) & 1));
+            if (must && memcmp(&nat_gpr[r], &lif_gpr[r], sizeof(u128)))
+                o += snprintf(regs + o, sizeof regs - o, " r%d", r), nr++;
+        }
+    }
+    fprintf(stderr, "[native-jobs] %s %s call %u: MXCSR 0x%04X, input r3=%08X r4=%08X r5=%08X r6=%08X; "
+                    "%u LS words differ (%u native non-finite), %d regs differ%s\n",
+            r2nj_kernel_name(k), what, call, _mm_getcsr(), in_gpr ? in_gpr[3]._u32[0] : base,
+            in_gpr ? in_gpr[4]._u32[0] : 0, in_gpr ? in_gpr[5]._u32[0] : 0, in_gpr ? in_gpr[6]._u32[0] : 0,
+            nw, nonfin, nr, regs);
+    uint32_t shown = 0;
+    for (uint32_t a = lo & ~3u; a < hi && shown < 8; a += 4)
+        if (memcmp(nat + a, lif + a, 4)) {
+            const uint32_t n = r2nj_be32(nat + a), l = r2nj_be32(lif + a), i = r2nj_be32(in + a);
+            fprintf(stderr, "[native-jobs]   LS 0x%05X (base%+d, quad %d word %u): native %08X (%g) lifted %08X (%g) "
+                            "input %08X (%g)\n", a, (int)(a - base), (int)((int)(a & ~15u) - (int)(base & ~15u)) / 16,
+                    (a >> 2) & 3, n, r2nj_f(n), l, r2nj_f(l), i, r2nj_f(i));
+            shown++;
+        }
+    for (int r = 0, s = 0; nat_gpr && r < 128 && s < 4; r++) {
+        const uint64_t outm = r2nj_kernel_outregs(k);
+        const int must = r < 2 || r >= 80 || (r < 64 && ((outm >> r) & 1));
+        if (must && memcmp(&nat_gpr[r], &lif_gpr[r], sizeof(u128))) {
+            fprintf(stderr, "[native-jobs]   r%d: native %08X %08X %08X %08X lifted %08X %08X %08X %08X\n", r,
+                    nat_gpr[r]._u32[0], nat_gpr[r]._u32[1], nat_gpr[r]._u32[2], nat_gpr[r]._u32[3],
+                    lif_gpr[r]._u32[0], lif_gpr[r]._u32[1], lif_gpr[r]._u32[2], lif_gpr[r]._u32[3]);
+            s++;
+        }
+    }
+}
+
+/* R2_NATIVE_JOBS_DUMP=<dir>: the input of a kernel's first confirmed mismatch,
+ * for tools/native_jobs_test (njtest --replay <file>). Layout: "R2NJDMP1",
+ * u32 kernel, call, MXCSR, 0; 128 registers (host u128); the 256 KB LS. */
+static void r2nj_dump(int k, uint32_t call, const u128* gpr, const uint8_t* ls)
+{
+    static volatile uint32_t dumped;
+    if (!g_r2nj_dump_dir || (__atomic_fetch_or(&dumped, 1u << k, __ATOMIC_RELAXED) >> k) & 1u) return;
+    char path[512];
+    snprintf(path, sizeof path, "%s/r2nj_%s_%u.bin", g_r2nj_dump_dir, r2nj_kernel_name(k), call);
+    FILE* f = fopen(path, "wb");
+    if (!f) return;
+    const uint32_t hdr[4] = { (uint32_t)k, call, _mm_getcsr(), 0 };
+    fwrite("R2NJDMP1", 1, 8, f);
+    fwrite(hdr, 4, 4, f);
+    fwrite(gpr, sizeof(u128), 128, f);
+    fwrite(ls, 1, R2NJ_LS_SIZE, f);
+    fclose(f);
+    fprintf(stderr, "[native-jobs]   input dumped -> %s\n", path);
+}
+
 /* the lifted routine as its brsl call site runs it (host frame + drain to
  * the link register), with the gate off */
 static void r2nj_run_lifted(spu_context* ctx, void (*lifted)(spu_context*))
@@ -305,11 +430,12 @@ static int r2nj_confirm(spu_context* ctx, int k, void (*lifted)(spu_context*), i
     r2nj_run_lifted(cl, lifted);
     memcpy(t_buf.rep_gpr, cl->gpr, 128 * sizeof(u128));
     const int lif_same = r2nj_first_ls_diff(t_buf.rep_ls, ctx->ls) < 0 && r2nj_reg_diff(k, t_buf.rep_gpr, ctx->gpr) < 0;
-    /* native repeat in place on pre_ls (no longer needed); registers on l1_gpr so
-     * pre_gpr keeps the input snapshot for the DISABLED log line */
+    /* native repeat on rep_ls (the lifted repeat is compared already); pre_ls and
+     * pre_gpr keep the input snapshot for the mismatch log / dump */
+    memcpy(t_buf.rep_ls, t_buf.pre_ls, R2NJ_LS_SIZE);
     memcpy(t_buf.l1_gpr, t_buf.pre_gpr, 128 * sizeof(u128));
-    const int nrc2 = r2nj_run(k, t_buf.pre_ls, t_buf.l1_gpr);
-    const int nat_same = nrc2 == nrc1 && r2nj_first_ls_diff(t_buf.pre_ls, t_buf.nat_ls) < 0 &&
+    const int nrc2 = r2nj_run(k, t_buf.rep_ls, t_buf.l1_gpr);
+    const int nat_same = nrc2 == nrc1 && r2nj_first_ls_diff(t_buf.rep_ls, t_buf.nat_ls) < 0 &&
                          r2nj_reg_diff(k, t_buf.l1_gpr, t_buf.nat_gpr) < 0;
     return lif_same && nat_same;
 }
@@ -348,21 +474,34 @@ static int r2nj_check(spu_context* ctx, int k, void (*lifted)(spu_context*))
         else if ((rd = r2nj_reg_diff(k, t_buf.nat_gpr, ctx->gpr)) >= 0) bad = 1;
     }
     if (bad && !r2nj_confirm(ctx, k, lifted, nrc)) {
-        if (!s_races[k]++)
+        const uint32_t nr = s_races[k]++;
+        if (!nr)
             fprintf(stderr, "[native-jobs] %s self-check differed on call %u but did not repeat (input changed "
                             "during the check: race, not a kernel bug); kernel stays on\n",
                     r2nj_kernel_name(k), s_calls[k]);
+        if (g_r2nj_check_all && nr < R2NJ_DIFF_LOGS)
+            r2nj_log_diff(k, s_calls[k], "race", t_buf.pre_gpr[3]._u32[0], t_buf.nat_ls, ctx->ls, t_buf.pre_ls, 0,
+                          R2NJ_LS_SIZE, t_buf.nat_gpr, ctx->gpr, t_buf.pre_gpr);
         return 1;
     }
     if (bad) {
         s_vbad[k]++;
-        g_r2nj_dead |= 1u << k;
-        if (!s_logged[k]++)
+        if (!g_r2nj_check_all) g_r2nj_dead |= 1u << k;
+        const uint32_t nl = s_logged[k]++;
+        if (!nl)
             fprintf(stderr, "[native-jobs] %s %s on call %u (first LS diff 0x%05X native=%02X lifted=%02X, reg r%d; "
-                            "input r3=%08X r4=%08X r5=%08X; repeated): kernel DISABLED, lifted code from now on\n",
+                            "input r3=%08X r4=%08X r5=%08X; repeated): %s\n",
                     r2nj_kernel_name(k), bad == 2 ? "declined but wrote" : "MISMATCH", s_calls[k],
                     lsd < 0 ? 0 : lsd, lsd < 0 ? 0 : t_buf.nat_ls[lsd], lsd < 0 ? 0 : ctx->ls[lsd], rd,
-                    t_buf.pre_gpr[3]._u32[0], t_buf.pre_gpr[4]._u32[0], t_buf.pre_gpr[5]._u32[0]);
+                    t_buf.pre_gpr[3]._u32[0], t_buf.pre_gpr[4]._u32[0], t_buf.pre_gpr[5]._u32[0],
+                    g_r2nj_check_all ? "CHECK_ALL keeps checking (lifted result kept)"
+                                     : "kernel DISABLED, lifted code from now on");
+        if (!nl || (g_r2nj_check_all && nl < R2NJ_DIFF_LOGS)) {
+            r2nj_log_diff(k, s_calls[k], bad == 2 ? "declined-but-wrote" : "mismatch", t_buf.pre_gpr[3]._u32[0],
+                          t_buf.nat_ls, bad == 2 ? t_buf.pre_ls : ctx->ls, t_buf.pre_ls, 0, R2NJ_LS_SIZE,
+                          t_buf.nat_gpr, bad == 2 ? t_buf.pre_gpr : ctx->gpr, t_buf.pre_gpr);
+            r2nj_dump(k, s_calls[k], t_buf.pre_gpr, t_buf.pre_ls);
+        }
     } else if (nrc) {
         s_vok[k]++;
     }
@@ -389,6 +528,7 @@ static int r2nj_prof_lifted(spu_context* ctx, int k, void (*lifted)(spu_context*
     return 1;
 }
 /* ---- the hook entry ------------------------------------------------------ */
+static int r2nj_gate_on(spu_context* ctx, int k, void (*lifted)(spu_context*));
 int r2nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*))
 {
     int en = g_r2nj_en;
@@ -401,6 +541,14 @@ int r2nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*))
     if (ctx->int_enable && (ctx->event_status & ctx->event_mask)) return 0;
     if (!((g_r2nj_mask >> k) & 1u) || ((g_r2nj_dead >> k) & 1u))
         return g_r2nj_prof ? r2nj_prof_lifted(ctx, k, lifted) : 0;
+    /* native, the lifted reference and its confirm all in the SPU float mode */
+    const uint32_t fps = r2nj_fp_enter(ctx, k);
+    const int rc = r2nj_gate_on(ctx, k, lifted);
+    r2nj_fp_leave(fps);
+    return rc;
+}
+static int r2nj_gate_on(spu_context* ctx, int k, void (*lifted)(spu_context*))
+{
     const uint32_t n = s_calls[k]++;
     r2nj_stats_tick();
     if (n == 0)
@@ -429,6 +577,7 @@ int r2nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*))
  * reference on a copy of the range and compares it with the native result.
  * A mismatch keeps the reference result and disables the kernel. Returns the
  * number of iterations done (the hook advances $r6 / $r7), 0 = lifted. */
+static uint32_t r2nj_4154_compact_on(spu_context* ctx, uint32_t base, uint32_t end);
 uint32_t r2nj_4154_compact(spu_context* ctx, uint32_t base, uint32_t end)
 {
     const int k = R2NJ_K_4154_COMPACT;
@@ -437,6 +586,14 @@ uint32_t r2nj_4154_compact(spu_context* ctx, uint32_t base, uint32_t end)
     if (t_r2nj_guard) return 0;
     if (ctx->int_enable && (ctx->event_status & ctx->event_mask)) return 0;
     if (!((g_r2nj_mask >> k) & 1u) || ((g_r2nj_dead >> k) & 1u)) return 0;
+    const uint32_t fps = r2nj_fp_enter(ctx, k);
+    const uint32_t nk = r2nj_4154_compact_on(ctx, base, end);
+    r2nj_fp_leave(fps);
+    return nk;
+}
+static uint32_t r2nj_4154_compact_on(spu_context* ctx, uint32_t base, uint32_t end)
+{
+    const int k = R2NJ_K_4154_COMPACT;
     const uint32_t n = s_calls[k]++;
     r2nj_stats_tick();
     if (n == 0)
@@ -445,6 +602,7 @@ uint32_t r2nj_4154_compact(spu_context* ctx, uint32_t base, uint32_t end)
     if (g_r2nj_check && (n < R2NJ_FIRST_CHECKS || n % g_r2nj_check == 0) && r2nj_buf_ok() &&
         end > base && end <= R2NJ_LS_SIZE) {
         const uint32_t len = end - base;
+        memcpy(t_buf.rep_ls + base, ctx->ls + base, len);   /* input, for the mismatch log */
         memcpy(t_buf.pre_ls + base, ctx->ls + base, len);
         memcpy(t_buf.nat_ls + base, ctx->ls + base, len);
         const uint32_t nk = r2nj_4154_compact_ls(t_buf.nat_ls, base, end);
@@ -453,10 +611,15 @@ uint32_t r2nj_4154_compact(spu_context* ctx, uint32_t base, uint32_t end)
         memcpy(ctx->ls + base, t_buf.pre_ls + base, len);
         if (memcmp(t_buf.pre_ls + base, t_buf.nat_ls + base, len)) {
             s_vbad[k]++;
-            g_r2nj_dead |= 1u << k;
-            if (!s_logged[k]++)
-                fprintf(stderr, "[native-jobs] %s MISMATCH on call %u (base 0x%05X end 0x%05X): kernel DISABLED, "
-                                "lifted code from now on\n", r2nj_kernel_name(k), n, base, end);
+            if (!g_r2nj_check_all) g_r2nj_dead |= 1u << k;
+            const uint32_t nl = s_logged[k]++;
+            if (!nl)
+                fprintf(stderr, "[native-jobs] %s MISMATCH on call %u (base 0x%05X end 0x%05X): %s\n",
+                        r2nj_kernel_name(k), n, base, end,
+                        g_r2nj_check_all ? "CHECK_ALL keeps checking (reference result kept)"
+                                         : "kernel DISABLED, lifted code from now on");
+            if (!nl || (g_r2nj_check_all && nl < R2NJ_DIFF_LOGS))
+                r2nj_log_diff(k, n, "mismatch", base, t_buf.nat_ls, t_buf.pre_ls, t_buf.rep_ls, base, end, 0, 0, 0);
         } else {
             s_vok[k]++;
         }

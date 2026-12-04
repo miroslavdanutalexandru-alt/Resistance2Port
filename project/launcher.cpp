@@ -551,6 +551,13 @@ static void register_testing_options()
                "a little speed. Off: no checks.",
                "R2_NATIVE_JOBS_CHECK", { {"On  (1 call in 4096)", ""}, {"More often  (1 in 256)", "256"},
                                          {"Off", "0"} }, 0);
+    // r2_native_jobs.c: R2_NATIVE_JOBS_CHECK_ALL (self-check every call, log the first mismatches)
+    add_option(SEC_PC, "t_nj_check_all", "Native code: check every call  (water streak test, slow)",
+               "For the water streaks at SRPA Station Igloo: every call of a native SPU replacement (also the ocean "
+               "water ones) is compared with the original code. The original result is always kept, nothing is turned "
+               "off, and the first differences are written to logs\\run.log. Costs speed in water levels. "
+               "Off: the normal occasional self-check.",
+               "R2_NATIVE_JOBS_CHECK_ALL", { {"Off", ""}, {"On  (slow, logs differences)", "1"} }, 0);
     // VKR2Upscaler.cpp om1_make_vs (patch): restore the output registers between the two vertex-program runs
     add_option(SEC_PC, "t_objmv_vs_reset", "Moving-object motion fix  (DLSS, grass streaks)",
                "With DLSS / FSR, moving and bending objects (reeds the player walks through, characters) are drawn with "

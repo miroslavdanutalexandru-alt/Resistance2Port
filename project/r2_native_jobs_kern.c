@@ -6,6 +6,7 @@
 #include "native_edge_zlib.h"
 #include <immintrin.h>
 #include <string.h>
+#include <stdlib.h>
 
 #define NJ_QM 0x3FFF0u
 
@@ -756,7 +757,7 @@ int r2nj_029d_memcpy(uint8_t* ls, u128* gpr)
 }
 
 /* ---- table --------------------------------------------------------------- */
-int r2nj_kernel_run(int k, uint8_t* ls, u128* gpr)
+static int nj_kernel_run(int k, uint8_t* ls, u128* gpr)
 {
     switch (k) {
     case R2NJ_K_DD413_XFORM4: return r2nj_dd413_xform4(ls, gpr);
@@ -772,6 +773,32 @@ int r2nj_kernel_run(int k, uint8_t* ls, u128* gpr)
     case R2NJ_K_4154_FFT_COL0: return r2nj_4154_fft_47b0(ls, gpr);
     default:                  return 0;
     }
+}
+/* The float kernels are exact only in the SPU threads' MXCSR mode
+ * (spu_thread_fp_init: round toward zero, FTZ|DAZ unless SPU_NO_FTZ). The
+ * generated FFT stages clamp only their LS inputs and rely on RZ to saturate
+ * an overflowing intermediate to +-FLT_MAX (the lifted ops clamp every input);
+ * under round-to-nearest it becomes +-Inf and then NaN. The gate (r2_native_
+ * jobs.c) already switches a thread in another mode for the whole hooked call;
+ * this covers the harnesses and any other caller. */
+volatile uint32_t g_r2nj_fp_fixups, g_r2nj_fp_seen;
+int g_r2nj_fp_guard = 1;   /* njtest NJ_NO_FP_GUARD=1: off, to reproduce the old behaviour */
+uint32_t r2nj_fp_want(void)
+{
+    static volatile int w = -1;
+    if (w < 0) w = getenv("SPU_NO_FTZ") ? 0x6000 : 0xE040;
+    return (uint32_t)w;
+}
+int r2nj_kernel_run(int k, uint8_t* ls, u128* gpr)
+{
+    if (k == R2NJ_K_EDGE_ZLIB || k == R2NJ_K_029D_MEMCPY || !g_r2nj_fp_guard) return nj_kernel_run(k, ls, gpr);
+    const uint32_t c = _mm_getcsr(), want = r2nj_fp_want();
+    if (__builtin_expect((c & 0xE040u) == want, 1)) return nj_kernel_run(k, ls, gpr);
+    if (!g_r2nj_fp_fixups++) g_r2nj_fp_seen = c;
+    _mm_setcsr((c & ~0xE040u) | want);
+    const int rc = nj_kernel_run(k, ls, gpr);
+    _mm_setcsr(c);
+    return rc;
 }
 /* Why an FFT stage declined (R2_NATIVE_JOBS_WHY): mirrors the generated
  * kernels' argument checks; anything else is a non-whole-word shufb table.
