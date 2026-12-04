@@ -1750,6 +1750,20 @@ extern "C" void r2x_ui_tick(void* hwnd_, int focused, int other_prompt)
       if (d1 && !was1 && ok) cheat_key(0, "F1");
       if (d2 && !was2 && ok) cheat_key(1, "F2");
       was1 = d1; was2 = d2; }
+    /* R2_BLOOM_CAPTURE (main.cpp r2_visual_test_env): Ctrl+F8 names the next pass-dump window via its trigger file */
+    { static const char* trig = getenv("R2_BLOOM_CAPTURE") ? getenv("RSX_ENGINE_PASS_DUMP_TRIGGER") : NULL;
+      static int was = 0, n = 0;
+      const int d = trig && focused && (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 && (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
+      if (d && !was) {
+          const char* fps = getenv("R2_FPS");
+          char name[64], t[128];
+          snprintf(name, sizeof name, "fps%s_%d", fps && *fps ? fps : "default", ++n);
+          if (FILE* f = fopen(trig, "wb")) { fputs(name, f); fclose(f); }
+          snprintf(t, sizeof t, "Capturing render passes into logs\\bloomcap\\%s", name);
+          r2pf_hint("Bloom capture", t, 2500);
+          LOG("bloom capture: %s", name);
+      }
+      was = d; }
     if (s_open) menu_tick(focused);
     else if (s_release) {                        /* hold the game's input until the closing key is let go */
         if (!(read_input(focused) & (IN_YES | IN_NO | IN_F10))) { s_release = 0; g_port_ui_modal = 0; }

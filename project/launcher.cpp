@@ -506,6 +506,22 @@ static void register_testing_options()
                "a little speed. Off: no checks.",
                "R2_NATIVE_JOBS_CHECK", { {"On  (1 call in 4096)", ""}, {"More often  (1 in 256)", "256"},
                                          {"Off", "0"} }, 0);
+    // VKR2Upscaler.cpp om1_make_vs (patch): restore the output registers between the two vertex-program runs
+    add_option(SEC_PC, "t_objmv_vs_reset", "Moving-object motion fix  (DLSS, grass streaks)",
+               "With DLSS / FSR, moving and bending objects (reeds the player walks through, characters) are drawn with "
+               "a copy of their shader that also works out where they were last frame. That copy started the real "
+               "position with leftovers from last frame's run; now it starts clean. Off: the old copy.",
+               "R2_OBJMV_VS_RESET", on_off0, 0);
+    // main.cpp r2_visual_test_env
+    add_option(SEC_PC, "t_streak_ab", "Grass streak test  (SRPA Station Igloo, test aid)",
+               "For the tall dark streaks through the reeds at the start of the game: each choice turns one group of "
+               "suspects off for the whole run. Play the reeds once per choice and note which one has no streaks. "
+               "Motion data = DLSS object motion; Caches = renderer upload shortcuts; Native code = PC versions of SPU "
+               "code; SPU waits = the newer SPU sleep/wait changes; Precise maths = the vertex dot-product fix; All = "
+               "everything at once. Off: normal.",
+               "R2_STREAK_AB", { {"Off  (normal)", ""}, {"Motion data off", "objmv"}, {"Caches off", "caches"},
+                                 {"Native code off", "jobs"}, {"SPU waits as before", "spu"},
+                                 {"Precise maths off", "dot"}, {"All of them off", "all"} }, 0);
     // diagnostics: logs only, all off by default
     add_option(SEC_PC, "t_ft_exclude", "Frame-time report: leave loading out",
                "With the frame-time report on, the shader preload screen, loading screens and menus are left out of "
@@ -552,6 +568,12 @@ static void register_testing_options()
                "With 'Idle SPU sleeps' on: a [spu-llpark] line every 10 s in logs\\run.log (how often it slept and "
                "woke). Off: no lines.",
                "SPU_LLPOLL_PARK_STATS", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    add_option(SEC_PC, "t_bloom_cap", "Bloom capture  (Ctrl+F8, 30 vs 60 fps)",
+               "For the glow that looks brighter at 60 fps: Ctrl+F8 in the game saves every render pass of one frame "
+               "as pictures into logs\\bloomcap\\fps<rate>_<n> (large files; the game stutters for a second or two). "
+               "Stand still in a bright spot, press Ctrl+F8, quit, set Frame rate to the other value, same spot, "
+               "Ctrl+F8 again. Off: nothing saved.",
+               "R2_BLOOM_CAPTURE", { {"Off", ""}, {"On  (saves pictures on Ctrl+F8)", "1"} }, 0);
 }
 static void register_pc_options()
 {

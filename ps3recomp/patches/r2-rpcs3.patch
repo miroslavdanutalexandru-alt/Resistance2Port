@@ -28970,10 +28970,10 @@ index 0000000..db54a19
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..ae593b1
+index 0000000..5909b76
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12621 @@
+@@ -0,0 +1,12647 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -37348,6 +37348,31 @@ index 0000000..ae593b1
 +			return true;
 +		};
 +		if (s.find("gl_Position = dst_reg0;") == std::string::npos || s.find("push_constant") != std::string::npos) return false;
++		// R2_OBJMV_VS_RESET (default on, 0 = off): the output registers (dst_regN) are globals, so the second (current)
++		// vs_main run started with whatever the previous-constants run left in them. Any output the game's program
++		// writes only on some paths (or only some components of) then kept the previous frame's value instead of its
++		// initial one. Their initial values are restored between the two runs.
++		static const bool vs_reset = [] { const char* e = std::getenv("R2_OBJMV_VS_RESET"); return !(e && e[0] == '0'); }();
++		std::string r2om_save, r2om_restore;
++		if (vs_reset)
++		{
++			const usz d0 = s.find("\nvec4 dst_reg");
++			const usz d1 = d0 == std::string::npos ? d0 : s.find(";\n", d0 + 1);
++			if (d1 != std::string::npos)
++			{
++				const std::string decl_line = s.substr(d0 + 1, d1 - d0 - 1);
++				for (usz p = decl_line.find("dst_reg"); p != std::string::npos; p = decl_line.find("dst_reg", p + 7))
++				{
++					usz q = p + 7;
++					while (q < decl_line.size() && decl_line[q] >= '0' && decl_line[q] <= '9') q++;
++					if (q == p + 7 || (p > 0 && (std::isalnum(static_cast<unsigned char>(decl_line[p - 1])) || decl_line[p - 1] == '_'))) continue;
++					const std::string name = decl_line.substr(p, q - p);
++					if (r2om_save.find(" r2om_i_" + name + " ") != std::string::npos) continue;
++					r2om_save += "\tvec4 r2om_i_" + name + " = " + name + ";\n";
++					r2om_restore += "\t" + name + " = r2om_i_" + name + ";\n";
++				}
++			}
++		}
 +		const std::string decl =
 +			"layout(std430, set=2, binding=0) readonly restrict buffer R2ObjMV { uvec4 r2om[]; };\n"
 +			"layout(set=2, binding=2) uniform usamplerBuffer r2om_pstream;\n"
@@ -37361,7 +37386,8 @@ index 0000000..ae593b1
 +				"#define _fetch_constant(x) (r2om_prev ? uintBitsToFloat(r2om[(x) + xform_constants_offset]) : vc[(x) + xform_constants_offset])") &&
 +			rep("uint xform_constants_offset = get_draw_params().xform_constants_offset;",
 +				"uint xform_constants_offset = r2om_prev ? r2om_base : get_draw_params().xform_constants_offset;") &&
-+			rep("\tvs_main();\n", "\tr2om_prev = true;\n\tvs_main();\n\tvec4 r2om_pp = dst_reg0;\n\tr2om_prev = false;\n\tvs_main();\n") &&
++			rep("\tvs_main();\n", r2om_save + "\tr2om_prev = true;\n\tvs_main();\n\tvec4 r2om_pp = dst_reg0;\n" + r2om_restore +
++				"\tr2om_prev = false;\n\tvs_main();\n") &&
 +			rep("\tgl_Position = gl_Position * scale_offset_mat;\n",
 +				"\tgl_Position = gl_Position * scale_offset_mat;\n\tr2om_cur = gl_Position;\n\tr2om_old = r2om_pp * scale_offset_mat;\n");
 +		// RSX_DLSS_OBJMV_DEFORM: the previous evaluation reads the persistent stream from the deform history. Without
