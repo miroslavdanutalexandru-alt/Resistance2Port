@@ -68,8 +68,12 @@ static u128 NG[128];
 static uint8_t* ILS;          /* input copy */
 static u128 IG[128];
 
+/* the lifted reference always runs in the SPU threads' mode; NJ_MXCSR sets the
+ * mode the native side starts in (r2nj_kernel_run must switch to the SPU mode) */
+static unsigned SPU_CSR, NAT_CSR;
 static void run_lifted(void (*f)(spu_context*))
 {
+    _mm_setcsr(SPU_CSR);
     C->host_depth = 1; C->int_enable = 0; g_spu_grp_entry = 0; g_spu_trampoline_fn = 0;
     f(C);
     for (int guard = 0; g_spu_trampoline_fn && g_spu_trampoline_fn != spu_indirect_branch; guard++) {
@@ -77,12 +81,16 @@ static void run_lifted(void (*f)(spu_context*))
         if (guard > 1000000) { fprintf(stderr, "lifted runaway\n"); exit(3); }
     }
     g_spu_trampoline_fn = 0;
+    _mm_setcsr(NAT_CSR);
 }
 /* the FFT stages through the dispatch table the gate uses (r2nj_kernel_run) */
 static int d_4d88(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_4154_FFT_COL, l, g); }
 static int d_4430(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_4154_FFT_ROW, l, g); }
 static int d_4030(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_4154_FFT_ROW0, l, g); }
 static int d_47b0(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_4154_FFT_COL0, l, g); }
+static int d_phasor(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_4154_PHASOR, l, g); }
+static int d_grad(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_7DB0_GRAD, l, g); }
+static int d_upblend(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_7DB0_UPBLEND, l, g); }
 static void snapshot(void) { memcpy(ILS, C->ls, SPU_LS_SIZE); memcpy(IG, C->gpr, sizeof IG); }
 
 typedef struct { const char* name; int (*nat)(uint8_t*, u128*); void (*lif)(spu_context*); int kid; unsigned cases, ok, declined, bad; double tl, tn; unsigned nb; } kstat;
@@ -255,13 +263,60 @@ static int compact_tests(int cases)
     return bad;
 }
 
+/* --replay <file>: a game input dumped by R2_NATIVE_JOBS_DUMP (r2_native_jobs.c
+ * r2nj_dump), run native and lifted (both in the SPU mode unless NJ_MXCSR) */
+static int replay(const char* path)
+{
+    FILE* f = fopen(path, "rb");
+    if (!f) { printf("cannot open %s\n", path); return 2; }
+    char magic[8]; uint32_t hdr[4];
+    C = (spu_context*)_aligned_malloc(sizeof(spu_context), 64);
+    memset(C, 0, sizeof *C);
+    C->ls = C->ls_store;
+    NLS = (uint8_t*)_aligned_malloc(SPU_LS_SIZE, 64);
+    ILS = (uint8_t*)_aligned_malloc(SPU_LS_SIZE, 64);
+    if (fread(magic, 1, 8, f) != 8 || memcmp(magic, "R2NJDMP1", 8) || fread(hdr, 4, 4, f) != 4 ||
+        fread(C->gpr, sizeof(u128), 128, f) != 128 || fread(C->ls, 1, SPU_LS_SIZE, f) != SPU_LS_SIZE) {
+        printf("%s: not an R2NJDMP1 dump\n", path); fclose(f); return 2;
+    }
+    fclose(f);
+    _mm_setcsr((_mm_getcsr() & ~0xE040u) | 0xE040u);
+    SPU_CSR = NAT_CSR = _mm_getcsr();
+    if (getenv("NJ_MXCSR")) _mm_setcsr(NAT_CSR = (unsigned)strtoul(getenv("NJ_MXCSR"), 0, 0));
+    const int kid = (int)hdr[0];
+    void (*lif)(spu_context*) = 0;
+    switch (kid) {
+    case R2NJ_K_4154_PHASOR:   lif = F4154(81C0); break;
+    case R2NJ_K_4154_FFT_COL:  lif = F4154(4D88); break;
+    case R2NJ_K_4154_FFT_ROW:  lif = F4154(4430); break;
+    case R2NJ_K_4154_FFT_ROW0: lif = F4154(4030); break;
+    case R2NJ_K_4154_FFT_COL0: lif = F4154(47B0); break;
+    case R2NJ_K_7DB0_GRAD:     lif = F7DB0(9440); break;
+    case R2NJ_K_7DB0_UPBLEND:  lif = F7DB0(AC48); break;
+    default: printf("kernel %d: no lifted reference in this harness\n", kid); return 2;
+    }
+    printf("replay %s: kernel %s call %u (game MXCSR 0x%04X) r3=%08X r4=%08X r5=%08X r6=%08X\n", path,
+           r2nj_kernel_name(kid), hdr[1], hdr[2], C->gpr[3]._u32[0], C->gpr[4]._u32[0], C->gpr[5]._u32[0], C->gpr[6]._u32[0]);
+    kstat k = { r2nj_kernel_name(kid), 0, lif, kid >= R2NJ_K_4154_FFT_COL ? -1 : kid };
+    snapshot();
+    memcpy(NLS, ILS, SPU_LS_SIZE); memcpy(NG, IG, sizeof NG);
+    const int nrc = r2nj_kernel_run(kid, NLS, NG);
+    run_lifted(lif);
+    const int ok = compare(&k, nrc);
+    printf("%s\n", !nrc ? "native declined" : ok ? "BIT-EXACT" : "MISMATCH");
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char** argv)
 {
+    if (argc > 2 && !strcmp(argv[1], "--replay")) return replay(argv[2]);
     int cases = argc > 1 ? atoi(argv[1]) : 300;
     int bench = 0;
     for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--bench")) bench = 1;
     if (cases <= 0) cases = 300;
     _mm_setcsr((_mm_getcsr() & ~0x6000u & ~0x8040u) | 0x6000u | 0x8040u);   /* RZ + FTZ + DAZ like the SPU threads */
+    SPU_CSR = NAT_CSR = _mm_getcsr();
+    if (getenv("NJ_MXCSR")) _mm_setcsr(NAT_CSR = (unsigned)strtoul(getenv("NJ_MXCSR"), 0, 0));  /* e.g. 0x1F80: a thread without spu_thread_fp_init */
     C = (spu_context*)_aligned_malloc(sizeof(spu_context), 64);
     memset(C, 0, sizeof *C);
     C->ls = C->ls_store;
@@ -273,9 +328,9 @@ int main(int argc, char** argv)
         { "4154_fft_row", d_4430, F4154(4430), -1 },
         { "4154_fft_row0", d_4030, F4154(4030), -1 },
         { "4154_fft_col0", d_47b0, F4154(47B0), -1 },
-        { "4154_phasor", r2nj_4154_phasor, F4154(81C0), R2NJ_K_4154_PHASOR },
-        { "7db0_grad", r2nj_7db0_grad, F7DB0(9440), R2NJ_K_7DB0_GRAD },
-        { "7db0_upblend", r2nj_7db0_upblend, F7DB0(AC48), R2NJ_K_7DB0_UPBLEND },
+        { "4154_phasor", d_phasor, F4154(81C0), R2NJ_K_4154_PHASOR },
+        { "7db0_grad", d_grad, F7DB0(9440), R2NJ_K_7DB0_GRAD },
+        { "7db0_upblend", d_upblend, F7DB0(AC48), R2NJ_K_7DB0_UPBLEND },
     };
     int bad = 0;
     for (int i = 0; i < 7; i++) {

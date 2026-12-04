@@ -71,6 +71,8 @@ def stmts(body):
             continue
         if s in ('/* nop */;', '/* branch hint (ignored) */;'):
             continue
+        if s.endswith('/* R2_NATIVE_JOBS hook */'):
+            continue
         out.append(s)
     return out
 

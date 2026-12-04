@@ -6,6 +6,7 @@
 #include "native_edge_zlib.h"
 #include <immintrin.h>
 #include <string.h>
+#include <stdlib.h>
 
 #define NJ_QM 0x3FFF0u
 
@@ -756,7 +757,7 @@ int r2nj_029d_memcpy(uint8_t* ls, u128* gpr)
 }
 
 /* ---- table --------------------------------------------------------------- */
-int r2nj_kernel_run(int k, uint8_t* ls, u128* gpr)
+static int nj_kernel_run(int k, uint8_t* ls, u128* gpr)
 {
     switch (k) {
     case R2NJ_K_DD413_XFORM4: return r2nj_dd413_xform4(ls, gpr);
@@ -772,6 +773,31 @@ int r2nj_kernel_run(int k, uint8_t* ls, u128* gpr)
     case R2NJ_K_4154_FFT_COL0: return r2nj_4154_fft_47b0(ls, gpr);
     default:                  return 0;
     }
+}
+/* The float kernels are exact only in the SPU threads' MXCSR mode
+ * (spu_thread_fp_init: round toward zero, FTZ|DAZ unless SPU_NO_FTZ). Under
+ * round-to-nearest an overflowing intermediate becomes +-Inf instead of
+ * saturating to +-FLT_MAX (the generated FFT stages and upblend clamp only
+ * their LS inputs, the lifted ops clamp every input), and Inf - Inf / Inf * 0
+ * then give NaN: non-finite water heights. So a thread in any other mode runs
+ * the kernel in the SPU mode and gets its MXCSR back afterwards. */
+volatile uint32_t g_r2nj_fp_fixups, g_r2nj_fp_seen;
+static uint32_t nj_fp_want(void)
+{
+    static volatile int w = -1;
+    if (w < 0) w = getenv("SPU_NO_FTZ") ? 0x6000 : 0xE040;
+    return (uint32_t)w;
+}
+int r2nj_kernel_run(int k, uint8_t* ls, u128* gpr)
+{
+    if (k == R2NJ_K_EDGE_ZLIB || k == R2NJ_K_029D_MEMCPY) return nj_kernel_run(k, ls, gpr);   /* integer only */
+    const uint32_t c = _mm_getcsr(), want = nj_fp_want();
+    if (__builtin_expect((c & 0xE040u) == want, 1)) return nj_kernel_run(k, ls, gpr);
+    if (!g_r2nj_fp_fixups++) g_r2nj_fp_seen = c;
+    _mm_setcsr((c & ~0xE040u) | want);
+    const int rc = nj_kernel_run(k, ls, gpr);
+    _mm_setcsr(c);
+    return rc;
 }
 /* Why an FFT stage declined (R2_NATIVE_JOBS_WHY): mirrors the generated
  * kernels' argument checks; anything else is a non-whole-word shufb table.
