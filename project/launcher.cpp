@@ -512,7 +512,8 @@ static void register_testing_options()
                "With Resizable BAR on (the whole video memory visible to the processor), the vertex, index and constant "
                "data of every draw is written straight into video memory, so the graphics card no longer reads it "
                "across the PCIe bus each frame. 'Also texture uploads' does the same for new textures. Same picture. "
-               "Without Resizable BAR it changes nothing. Off: only the small constant buffers use it (old).",
+               "Each buffer moves only while Windows reports room for it in video memory (with 768 MB or more to spare); "
+               "otherwise, and without Resizable BAR, it stays where it was. Off: only the small constant buffers use it (old).",
                "RSX_REBAR_RINGS", { {"Off  (old)", ""}, {"On  (per-draw data)", "1"}, {"On  (also texture uploads)", "2"} }, 0);
     // RSXZCULL.cpp ZCULL_control::write: wake the guest's parked report poll (RSX_OCC_WAKE)
     add_option(SEC_PC, "t_occ_wake", "Wake the game when a visibility check is ready  (performance)",

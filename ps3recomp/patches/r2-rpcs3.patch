@@ -52108,13 +52108,14 @@ index 81f65b3..ff20511 100644
  		{
  			return commands;
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp b/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp
-index 6d9d8cd..50c200c 100644
+index 6d9d8cd..4664eee 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp
 +++ b/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp
-@@ -8,12 +8,36 @@
+@@ -8,12 +8,61 @@
  #include "Emu/IdManager.h"
  #include "Emu/system_config.h"
  
++#include <algorithm>
 +#include <cstdlib>
  #include <memory>
  
@@ -52128,7 +52129,9 @@ index 6d9d8cd..50c200c 100644
 +	//   1 = also the geometry and constant heaps (vertex attributes, indices, vertex/transform constants, instancing,
 +	//       vertex layout): every draw reads them.
 +	//   2 = also the texture upload heaps (the source of each buffer-to-image copy).
-+	// Without a large BAR, or when a heap does not fit (90% of the BAR), it silently stays in system memory.
++	// A heap is only moved when VK_EXT_memory_budget shows room for it in the BAR's VRAM heap, counting everything the
++	// process holds there (render targets, textures, other buffers), with a safety margin (port_rebar_fits). Without a
++	// large BAR, without the budget extension, or when it does not fit, the heap silently stays in system memory.
 +	static bool port_rebar_ring_wanted(VkBufferUsageFlags usage, rsx::flags32_t flags, const vk::memory_type_info& bar, u64 bar_bytes)
 +	{
 +		static const int level = []
@@ -52145,20 +52148,43 @@ index 6d9d8cd..50c200c 100644
 +		return level >= 2 && usage == VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 +	}
 +
++	// PORT: RSX_REBAR_RINGS. upstream's can_allocate_heap() only counts this process's allocations of the BAR memory
++	// type, and the allocation ignores memory pressure, so it cannot keep the heap within VRAM. Here the real headroom
++	// of every heap the BAR types live in (heapBudget - heapUsage) must hold the size plus max(768 MB, 1/8 of budget).
++	static bool port_rebar_fits(const vk::memory_type_info& bar, usz size)
++	{
++		if (!bar || !g_render_device->get_memory_budget_support()) return false;
++		const VkPhysicalDevice pdev = g_render_device->gpu();
++		VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT };
++		VkPhysicalDeviceMemoryProperties2 props{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2 };
++		props.pNext = &budget;
++		vkGetPhysicalDeviceMemoryProperties2(pdev, &props);
++		for (const u32 type : bar)
++		{
++			if (type >= props.memoryProperties.memoryTypeCount) return false;
++			const u32 heap = props.memoryProperties.memoryTypes[type].heapIndex;
++			const u64 cap = budget.heapBudget[heap], used = budget.heapUsage[heap];
++			const u64 margin = std::max<u64>(768ull * 0x100000, cap / 8);
++			if (!cap || used >= cap || cap - used < static_cast<u64>(size) + margin) return false;
++		}
++		return true;
++	}
++
  	void data_heap::create(VkBufferUsageFlags usage, usz size, rsx::flags32_t flags, const char* name, usz guard, VkBool32 notify)
  	{
  		rsx::data_heap::init(size, name, guard);
-@@ -23,7 +47,8 @@ namespace vk
+@@ -23,7 +72,9 @@ namespace vk
  		ensure(std::popcount(flags & (heap_pool_force_vram_shadow | heap_pool_low_latency)) <= 1,
  			"Invalid data heap flag combination detected");
  
 -		if ((flags & heap_pool_low_latency) && g_cfg.video.vk.use_rebar_upload_heap)
 +		if (((flags & heap_pool_low_latency) && g_cfg.video.vk.use_rebar_upload_heap) ||
-+			port_rebar_ring_wanted(usage, flags, memory_map.device_bar, memory_map.device_bar_total_bytes)) // PORT: RSX_REBAR_RINGS
++			(port_rebar_ring_wanted(usage, flags, memory_map.device_bar, memory_map.device_bar_total_bytes) &&
++				port_rebar_fits(memory_map.device_bar, size))) // PORT: RSX_REBAR_RINGS
  		{
  			// Prefer uploading to BAR if low latency is desired.
  			const int max_usage = memory_map.device_bar_total_bytes <= (256 * 0x100000) ? 75 : 90;
-@@ -87,6 +112,7 @@ namespace vk
+@@ -87,6 +138,7 @@ namespace vk
  
  	void data_heap::destroy()
  	{
@@ -52166,7 +52192,7 @@ index 6d9d8cd..50c200c 100644
  		if (mapped)
  		{
  			unmap(true);
-@@ -111,6 +137,7 @@ namespace vk
+@@ -111,6 +163,7 @@ namespace vk
  
  		// Wait for DMA activity to end
  		g_fxo->get<rsx::dma_manager>().sync();
@@ -52174,6 +52200,17 @@ index 6d9d8cd..50c200c 100644
  
  		if (mapped)
  		{
+@@ -125,6 +178,10 @@ namespace vk
+ 		{
+ 			const int max_usage = memory_map.device_bar_total_bytes <= (256 * 0x100000) ? 75 : 90;
+ 			m_prefer_writethrough = can_allocate_heap(memory_map.device_bar, aligned_new_size, max_usage);
++			if (m_prefer_writethrough && !(m_flags & heap_pool_low_latency)) // PORT: RSX_REBAR_RINGS heap: re-check VRAM headroom
++			{
++				m_prefer_writethrough = port_rebar_fits(memory_map.device_bar, aligned_new_size);
++			}
+ 
+ 			if (!m_prefer_writethrough)
+ 			{
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/descriptors.cpp b/rpcs3/Emu/RSX/VK/vkutils/descriptors.cpp
 index b6891d8..f54b28c 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/descriptors.cpp
