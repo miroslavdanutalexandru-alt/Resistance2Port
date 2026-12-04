@@ -15111,7 +15111,7 @@ index c9bed75..2a9aa6b 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..1575aa0 100644
+index 4afff84..e294f9a 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,12 @@
@@ -15343,15 +15343,16 @@ index 4afff84..1575aa0 100644
  		close_and_submit_command_buffer(nullptr,
  			m_current_frame->acquire_signal_semaphore,
  			m_current_frame->present_wait_semaphore,
-@@ -245,6 +396,7 @@ void VKGSRender::queue_swap_request()
+@@ -245,6 +396,8 @@ void VKGSRender::queue_swap_request()
  	m_current_command_buffer = m_primary_cb_list.next();
  	m_current_command_buffer->reset();
  	m_current_command_buffer->begin();
 +	m_r2_gpu_timer.begin(*m_current_command_buffer); // R2PORT: RSX_GPU_TIME
++	vk::g_port_gpu_pass.frame(); // PORT: RSX_GPU_PASS_TS / RSX_VRAM_BUDGET_LOG 5 s lines
  
  	// Set up new pointers for the next frame
  	advance_queued_frames();
-@@ -255,11 +407,13 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
+@@ -255,11 +408,13 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
  	ensure(ctx->swap_command_buffer);
  
  	// Perform hard swap here
@@ -15365,7 +15366,7 @@ index 4afff84..1575aa0 100644
  
  	// Resource cleanup.
  	{
-@@ -315,6 +469,9 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
+@@ -315,6 +470,9 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
  vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surface_info* info, const rsx::avconf& avconfig)
  {
  	vk::viewable_image* image_to_flip = nullptr;
@@ -15375,7 +15376,7 @@ index 4afff84..1575aa0 100644
  
  	// @FIXME: This entire function needs to be rewritten to go through the texture cache's "upload_texture" routine.
  	// That method is not a 1:1 replacement due to handling of insets that is done differently here.
-@@ -329,11 +486,13 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -329,11 +487,13 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		const auto& section = overlap_info.back();
  		auto surface = vk::as_rtt(section.surface);
  		bool viable = false;
@@ -15389,7 +15390,7 @@ index 4afff84..1575aa0 100644
  
  			if (section.base_address == info->address)
  			{
-@@ -356,9 +515,29 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -356,9 +516,29 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  			if (viable)
  			{
  				image_to_flip = section.surface->get_surface(rsx::surface_access::transfer_read);
@@ -15420,7 +15421,7 @@ index 4afff84..1575aa0 100644
  					std::min(surface_width, info->width),
  					std::min(surface_height, info->height));
  			}
-@@ -370,6 +549,11 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -370,6 +550,11 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		// Hack - this should be the first location to check for output
  		// The render might have been done offscreen or in software and a blit used to display
  		image_to_flip = dynamic_cast<vk::viewable_image*>(surface->get_raw_texture());
@@ -15432,7 +15433,7 @@ index 4afff84..1575aa0 100644
  	}
  
  	// The correct output format is determined by the AV configuration set in CellVideoOutConfigure by the game.
-@@ -398,8 +582,10 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -398,8 +583,10 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  			flush_command_queue();
  		}
  
@@ -15443,7 +15444,7 @@ index 4afff84..1575aa0 100644
  	}
  	else if (image_to_flip->format() != expected_format)
  	{
-@@ -429,17 +615,31 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -429,17 +616,31 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		}
  	}
  
@@ -15475,7 +15476,7 @@ index 4afff84..1575aa0 100644
  	if (!info.emu_flip)
  	{
  		// Native UI flips are requested from the local task. Submit outstanding work first.
-@@ -456,6 +656,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -456,6 +657,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -15484,7 +15485,7 @@ index 4afff84..1575aa0 100644
  	if (m_vsync_mode != g_cfg.video.vsync)
  	{
  		swapchain_unavailable = true;
-@@ -484,9 +686,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -484,9 +687,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -15502,7 +15503,7 @@ index 4afff84..1575aa0 100644
  
  	if (m_current_frame == &m_aux_frame_context)
  	{
-@@ -605,14 +813,17 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -605,14 +814,17 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (info.emu_flip)
  	{
@@ -15520,7 +15521,7 @@ index 4afff84..1575aa0 100644
  	while (VkResult status = m_swapchain->acquire_next_swapchain_image(m_current_frame->acquire_signal_semaphore, timeout, &m_current_frame->present_image))
  	{
  		switch (status)
-@@ -655,6 +866,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -655,6 +867,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	// Confirm that the driver did not silently fail
  	ensure(m_current_frame->present_image != umax);
@@ -15528,7 +15529,7 @@ index 4afff84..1575aa0 100644
  
  	// Calculate output dimensions. Done after swapchain acquisition in case it was recreated.
  	areai aspect_ratio;
-@@ -847,9 +1059,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -847,9 +1060,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	{
  		const bool use_full_rgb_range_output = g_cfg.video.full_rgb_range_output.get();
  
@@ -15547,7 +15548,7 @@ index 4afff84..1575aa0 100644
  			if (image_to_flip2) calibration_src.push_back(image_to_flip2);
  
  			if (m_output_scaling == output_scaling_mode::fsr && !avconfig.stereo_enabled) // 3D will be implemented later
-@@ -890,11 +1109,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -890,11 +1110,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		else
  		{
  			// Do raw transfer here as there is no image object associated with textures owned by the driver (TODO)
@@ -15564,7 +15565,7 @@ index 4afff84..1575aa0 100644
  			rgn.dstOffsets[0] = { aspect_ratio.x1, aspect_ratio.y1, 0 };
  			rgn.dstOffsets[1] = { aspect_ratio.x2, aspect_ratio.y2, 1 };
  
-@@ -904,10 +1127,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -904,10 +1128,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				target_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
  			}
  
@@ -15578,7 +15579,7 @@ index 4afff84..1575aa0 100644
  	if (g_cfg.video.debug_overlay || has_overlay)
  	{
  		if (target_layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-@@ -997,6 +1222,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -997,6 +1223,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		direct_fbo->release();
  	}
  
@@ -44983,19 +44984,20 @@ index 0000000..5103477
 +
 +#endif // R2REC_NO_REDIRECT
 diff --git a/rpcs3/Emu/RSX/VK/VKRenderPass.cpp b/rpcs3/Emu/RSX/VK/VKRenderPass.cpp
-index 1513d74..4b9bc33 100644
+index 1513d74..66bb65f 100644
 --- a/rpcs3/Emu/RSX/VK/VKRenderPass.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKRenderPass.cpp
-@@ -5,6 +5,8 @@
+@@ -5,6 +5,9 @@
  #include "vkutils/image.h"
  
  #include "Emu/RSX/Common/unordered_map.hpp"
 +#include "VKR2Fossilize.h" // R2PORT
 +#include "../../../../../../include/ps3emu/port_hitch.h" // R2PORT: [spike] render-pass count
++#include "port_gpupass.h" // PORT: RSX_GPU_PASS_TS
  
  namespace vk
  {
-@@ -403,6 +405,7 @@ namespace vk
+@@ -403,6 +406,7 @@ namespace vk
  
  		VkRenderPass result;
  		CHECK_RESULT(vkCreateRenderPass(dev, &rp_info, NULL, &result));
@@ -45003,7 +45005,73 @@ index 1513d74..4b9bc33 100644
  
  		g_renderpass_cache[renderpass_key] = result;
  		return result;
-@@ -466,7 +469,9 @@ namespace vk
+@@ -444,6 +448,52 @@ namespace vk
+ 		g_renderpass_cache.clear();
+ 	}
+ 
++	// PORT: RSX_GPU_PASS_TS ([gpu-pass] line): "c<format>x<count> d<format> s<samples>"
++	void port_describe_renderpass_key(u64 key, char* buf, usz size)
++	{
++		const auto fmt_name = [](u64 f) -> const char*
++		{
++			switch (f)
++			{
++			case VK_FORMAT_R8G8B8A8_UNORM: return "RGBA8";
++			case VK_FORMAT_B8G8R8A8_UNORM: return "BGRA8";
++			case VK_FORMAT_R16G16B16A16_SFLOAT: return "RGBA16F";
++			case VK_FORMAT_R32G32B32A32_SFLOAT: return "RGBA32F";
++			case VK_FORMAT_R32_SFLOAT: return "R32F";
++			case VK_FORMAT_R8_UNORM: return "R8";
++			case VK_FORMAT_R8G8_UNORM: return "RG8";
++			case VK_FORMAT_R5G6B5_UNORM_PACK16: return "RGB565";
++			case VK_FORMAT_A1R5G5B5_UNORM_PACK16: return "ARGB1555";
++			case VK_FORMAT_D16_UNORM: return "D16";
++			case VK_FORMAT_D24_UNORM_S8_UINT: return "D24S8";
++			case VK_FORMAT_D32_SFLOAT: return "D32F";
++			case VK_FORMAT_D32_SFLOAT_S8_UINT: return "D32FS8";
++			default: return nullptr;
++			}
++		};
++		const renderpass_key_blob k(key);
++		if (!key)
++		{
++			std::snprintf(buf, size, "other");
++			return;
++		}
++		u32 layouts = 0;
++		for (u64 blob = k.layout_blob; blob; blob >>= 3) layouts += (blob & 7) ? 1 : 0;
++		const u32 colors = k.depth_format ? (layouts ? layouts - 1 : 0) : layouts;
++		char c[32] = "-", d[24] = "-";
++		if (colors)
++		{
++			if (const char* n = fmt_name(k.color_format)) std::snprintf(c, sizeof c, "%sx%u", n, colors);
++			else std::snprintf(c, sizeof c, "fmt%llux%u", static_cast<unsigned long long>(k.color_format), colors);
++		}
++		if (k.depth_format)
++		{
++			if (const char* n = fmt_name(k.depth_format)) std::snprintf(d, sizeof d, "%s", n);
++			else std::snprintf(d, sizeof d, "fmt%llu", static_cast<unsigned long long>(k.depth_format));
++		}
++		std::snprintf(buf, size, "%s+%s%s", c, d, k.sample_count > 1 ? (k.sample_count == 2 ? " 2xMSAA" : " 4xMSAA") : "");
++	}
++
+ 	void begin_renderpass(const vk::command_buffer& cmd, VkRenderPass pass, VkFramebuffer target, const coordu& framebuffer_region)
+ 	{
+ 		auto& renderpass_info = g_current_renderpass[cmd];
+@@ -456,6 +506,12 @@ namespace vk
+ 			end_renderpass(cmd);
+ 		}
+ 
++		if (g_port_gpu_pass.timing()) // PORT: RSX_GPU_PASS_TS
++		{
++			g_port_gpu_pass.pass_begin(cmd, pass == g_cached_renderpass ? g_cached_renderpass_key.load() : 0,
++				framebuffer_region.width, framebuffer_region.height);
++		}
++
+ 		VkRenderPassBeginInfo rp_begin = {};
+ 		rp_begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+ 		rp_begin.renderPass = pass;
+@@ -466,7 +522,9 @@ namespace vk
  		rp_begin.renderArea.extent.height = framebuffer_region.height;
  
  		vkCmdBeginRenderPass(cmd, &rp_begin, VK_SUBPASS_CONTENTS_INLINE);
@@ -45013,9 +45081,11 @@ index 1513d74..4b9bc33 100644
  	}
  
  	void begin_renderpass(VkDevice dev, const vk::command_buffer& cmd, u64 renderpass_key, VkFramebuffer target, const coordu& framebuffer_region)
-@@ -484,6 +489,7 @@ namespace vk
+@@ -483,7 +541,9 @@ namespace vk
+ 	void end_renderpass(const vk::command_buffer& cmd)
  	{
  		vkCmdEndRenderPass(cmd);
++		if (g_port_gpu_pass.timing()) g_port_gpu_pass.pass_end(cmd); // PORT: RSX_GPU_PASS_TS
  		g_current_renderpass[cmd] = {};
 +		cmd.r2_renderpass_changed(); // R2PORT: RSX_IBIND_SKIP
  	}
@@ -50400,6 +50470,270 @@ index dfa8ff6..5127aca 100644
  }
 +
 +#include "VKRecordThread.h" // R3PORT: RSX_RECORD_THREAD, vkCmd* capture for the record thread
+diff --git a/rpcs3/Emu/RSX/VK/port_gpupass.h b/rpcs3/Emu/RSX/VK/port_gpupass.h
+new file mode 100644
+index 0000000..b4521ad
+--- /dev/null
++++ b/rpcs3/Emu/RSX/VK/port_gpupass.h
+@@ -0,0 +1,258 @@
++#pragma once
++
++// PORT (vkopt 2026-12-05): two log-only GPU diagnostics, the same file in R2 and R3. Neither changes what is drawn.
++//
++//   RSX_GPU_PASS_TS=1  (default off) GPU time of every render pass of the primary command buffer. A pass is bracketed
++//                      outside the pass: vkCmdResetQueryPool + TOP_OF_PIPE stamp right before vkCmdBeginRenderPass,
++//                      BOTTOM_OF_PIPE stamp right after vkCmdEndRenderPass, so a pass's time is the GPU work recorded
++//                      in it (load, draws, store). Results are read without waiting once the command buffer has
++//                      retired (vk::last_completed_event_id). Every 5 s:
++//                        [gpu-pass] 5 s: frames | passes/f, in-pass GPU ms/f | top passes by GPU time (format, size)
++//                      The work between passes (copies, blits, compute decode/detile/resolve, DLSS/FSR, barriers) is
++//                      the command-buffer busy time (RSX_GPU_TIME / RSX_GPU_TS "gpu-busy") minus the in-pass time.
++//   RSX_VRAM_BUDGET_LOG=0 (default on) every 5 s, when VK_EXT_memory_budget is available, the VRAM use and the OS budget
++//                      of each device-local heap: [vram] heap0 used/budget MB. Use above the budget makes Windows page
++//                      allocations to system memory (WDDM demotion), which slows the GPU by a large, variable factor.
++//
++// The timed command buffer is the one the GPU timer brackets (port_gputime.h begin()/submitted()); passes recorded in
++// other command buffers are not timed. Slots are reused only after their result was read.
++
++#include "vkutils/device.h"
++#include "VKResourceManager.h"
++#include "../../../../../../include/ps3emu/port_hitch.h"
++#include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <deque>
++#include <unordered_map>
++#include <vector>
++
++namespace vk
++{
++	// Fills buf with a short description of a render pass key (VKRenderPass.cpp)
++	void port_describe_renderpass_key(u64 key, char* buf, usz size);
++
++	class port_gpu_pass
++	{
++		static constexpr u32 slots = 2048;
++		VkDevice m_dev = VK_NULL_HANDLE;
++		VkPhysicalDevice m_phys = VK_NULL_HANDLE;
++		VkQueryPool m_pool = VK_NULL_HANDLE;
++		bool m_budget = false;
++		bool m_inited = false;
++		double m_ns_per_tick = 1.0;
++		u64 m_mask = ~0ull;
++		VkCommandBuffer m_cb = VK_NULL_HANDLE; // the primary command buffer being timed
++		u32 m_next = 0;
++		int m_open = -1;
++		bool m_busy[slots] = {};
++		struct entry { u32 slot; u64 eid; u64 key; u32 w, h; VkCommandBuffer cb; };
++		std::deque<entry> m_pending; // eid 0 = its command buffer is not submitted yet
++
++		struct agg_key
++		{
++			u64 key; u32 w, h;
++			bool operator==(const agg_key& o) const { return key == o.key && w == o.w && h == o.h; }
++		};
++		struct agg_hash
++		{
++			usz operator()(const agg_key& k) const { return static_cast<usz>(k.key * 0x9E3779B97F4A7C15ull ^ (static_cast<u64>(k.w) << 32 | k.h)); }
++		};
++		struct agg { double ns = 0.0, max_ns = 0.0; u64 n = 0; };
++		std::unordered_map<agg_key, agg, agg_hash> m_agg;
++
++		std::chrono::steady_clock::time_point m_win_t0{};
++		u64 m_frames = 0, m_passes = 0, m_untimed = 0;
++		double m_total_ns = 0.0, m_max_ns = 0.0;
++
++		static bool env_flag(const char* name, bool def)
++		{
++			const char* e = std::getenv(name);
++			if (!e || !*e) return def;
++			return !(*e == '0' || *e == 'n' || *e == 'N' || *e == 'f' || *e == 'F' || ((*e == 'o' || *e == 'O') && (e[1] == 'f' || e[1] == 'F')));
++		}
++
++		void free_entry(const entry& e) { m_busy[e.slot] = false; }
++
++	public:
++		static bool enabled()
++		{
++			static const bool on = env_flag("RSX_GPU_PASS_TS", false);
++			return on;
++		}
++
++		static bool vram_enabled()
++		{
++			static const bool on = env_flag("RSX_VRAM_BUDGET_LOG", true);
++			return on;
++		}
++
++		bool timing() const { return m_pool != VK_NULL_HANDLE; }
++
++		void init(const vk::render_device& dev)
++		{
++			if (m_inited) return;
++			m_inited = true;
++			m_dev = dev;
++			m_phys = dev.gpu();
++			m_budget = vram_enabled() && dev.get_memory_budget_support();
++			m_win_t0 = std::chrono::steady_clock::now();
++			if (!enabled()) return;
++			auto& gpu = const_cast<vk::physical_device&>(dev.gpu());
++			const u32 bits = gpu.get_queue_properties(dev.get_graphics_queue_family()).timestampValidBits;
++			const float period = gpu.get_limits().timestampPeriod;
++			if (!bits || period <= 0.f) return;
++			m_mask = bits >= 64 ? ~0ull : ((1ull << bits) - 1);
++			m_ns_per_tick = period;
++			VkQueryPoolCreateInfo ci{ VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
++			ci.queryType = VK_QUERY_TYPE_TIMESTAMP;
++			ci.queryCount = slots * 2;
++			if (vkCreateQueryPool(m_dev, &ci, nullptr, &m_pool) != VK_SUCCESS) { m_pool = VK_NULL_HANDLE; return; }
++			port_log_async(1, "[gpu-pass] RSX_GPU_PASS_TS on: %u-bit timestamps, %.2f ns/tick\n", bits, period);
++		}
++
++		void destroy()
++		{
++			if (m_pool) vkDestroyQueryPool(m_dev, m_pool, nullptr);
++			m_pool = VK_NULL_HANDLE;
++			m_pending.clear();
++			std::fill(std::begin(m_busy), std::end(m_busy), false);
++			m_cb = VK_NULL_HANDLE;
++			m_open = -1;
++			m_inited = false;
++		}
++
++		// A primary command buffer was begun (no render pass open). Entries of an earlier buffer that was never
++		// reported as submitted are dropped.
++		void cb_begin(VkCommandBuffer cb)
++		{
++			if (!m_pool) return;
++			while (!m_pending.empty() && m_pending.back().eid == 0 && m_pending.back().cb != cb)
++			{
++				free_entry(m_pending.back());
++				m_pending.pop_back();
++			}
++			m_cb = cb;
++			m_open = -1;
++		}
++
++		// Right before vkCmdBeginRenderPass (outside any render pass)
++		void pass_begin(VkCommandBuffer cb, u64 key, u32 w, u32 h)
++		{
++			m_open = -1;
++			if (!m_pool || cb != m_cb) return;
++			if (m_busy[m_next]) { m_untimed++; return; } // ring full
++			const u32 s = m_next;
++			m_next = (m_next + 1) % slots;
++			m_busy[s] = true;
++			m_open = static_cast<int>(s);
++			vkCmdResetQueryPool(cb, m_pool, s * 2, 2);
++			vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_pool, s * 2);
++			m_pending.push_back({ s, 0, key, w, h, cb });
++		}
++
++		// Right after vkCmdEndRenderPass
++		void pass_end(VkCommandBuffer cb)
++		{
++			if (m_open < 0 || cb != m_cb) return;
++			vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_pool, static_cast<u32>(m_open) * 2 + 1);
++			m_open = -1;
++		}
++
++		// The timed buffer was submitted; eid = its completion event (all its passes are closed by then)
++		void submitted(u64 eid)
++		{
++			if (!m_pool) return;
++			for (auto it = m_pending.rbegin(); it != m_pending.rend() && it->eid == 0; ++it)
++			{
++				if (it->cb == m_cb) it->eid = eid;
++			}
++			m_open = -1;
++		}
++
++		void poll()
++		{
++			if (!m_pool || m_pending.empty()) return;
++			const u64 done = vk::last_completed_event_id();
++			while (!m_pending.empty() && m_pending.front().eid != 0 && m_pending.front().eid <= done)
++			{
++				const entry e = m_pending.front();
++				u64 ts[2] = {};
++				const VkResult r = vkGetQueryPoolResults(m_dev, m_pool, e.slot * 2, 2, sizeof(ts), ts, sizeof(u64), VK_QUERY_RESULT_64_BIT);
++				m_pending.pop_front();
++				free_entry(e);
++				// The buffer has retired, so NOT_READY means the end stamp was never written (pass left open)
++				if (r != VK_SUCCESS) { m_untimed++; continue; }
++				const u64 d = ((ts[1] & m_mask) - (ts[0] & m_mask)) & m_mask;
++				const double ns = static_cast<double>(d) * m_ns_per_tick;
++				if (!(ns >= 0.0 && ns < 1e9)) continue;
++				auto& a = m_agg[agg_key{ e.key, e.w, e.h }];
++				a.ns += ns;
++				a.n++;
++				a.max_ns = std::max(a.max_ns, ns);
++				m_total_ns += ns;
++				m_max_ns = std::max(m_max_ns, ns);
++				m_passes++;
++			}
++		}
++
++		void log_vram()
++		{
++			if (!m_budget || !m_phys) return;
++			VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT };
++			VkPhysicalDeviceMemoryProperties2 props{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2 };
++			props.pNext = &budget;
++			vkGetPhysicalDeviceMemoryProperties2(m_phys, &props);
++			char line[512];
++			int n = std::snprintf(line, sizeof line, "[vram] 5 s:");
++			bool over = false;
++			for (u32 i = 0; i < props.memoryProperties.memoryHeapCount && n > 0 && n < static_cast<int>(sizeof line) - 96; ++i)
++			{
++				const auto& h = props.memoryProperties.memoryHeaps[i];
++				if (!(h.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) continue;
++				const double used = budget.heapUsage[i] / 1048576.0, bud = budget.heapBudget[i] / 1048576.0, size = h.size / 1048576.0;
++				if (budget.heapUsage[i] > budget.heapBudget[i]) over = true;
++				n += std::snprintf(line + n, sizeof line - n, " heap%u used %.0f / budget %.0f MB (size %.0f MB, %.0f%%)", i, used, bud, size, bud > 0.0 ? used * 100.0 / bud : 0.0);
++			}
++			port_log_async(1, "%s%s\n", line, over ? " | OVER BUDGET: WDDM pages allocations to system memory" : "");
++		}
++
++		// Once per presented frame
++		void frame()
++		{
++			if (!m_inited) return;
++			m_frames++;
++			const auto now = std::chrono::steady_clock::now();
++			if (now - m_win_t0 < std::chrono::seconds(5)) return;
++			m_win_t0 = now;
++			log_vram();
++			if (m_pool && m_frames)
++			{
++				poll();
++				const double f = static_cast<double>(m_frames);
++				std::vector<std::pair<agg_key, agg>> v(m_agg.begin(), m_agg.end());
++				std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second.ns > b.second.ns; });
++				char top[1400];
++				int n = 0;
++				top[0] = 0;
++				for (usz i = 0; i < v.size() && i < 10 && n >= 0 && n < static_cast<int>(sizeof top) - 160; ++i)
++				{
++					char desc[96];
++					port_describe_renderpass_key(v[i].first.key, desc, sizeof desc);
++					const auto& a = v[i].second;
++					n += std::snprintf(top + n, sizeof top - n, "%s%s %ux%u %.2f ms/f (%.1f/f, %.3f ms avg, max %.2f)", i ? "; " : "",
++						desc, v[i].first.w, v[i].first.h, a.ns / 1e6 / f, a.n / f, a.n ? a.ns / 1e6 / a.n : 0.0, a.max_ns / 1e6);
++				}
++				port_log_async(1, "[gpu-pass] 5 s: %llu frames | render passes %.1f/f, in-pass GPU %.2f ms/f (longest pass %.2f ms), untimed %llu | top: %s\n",
++					static_cast<unsigned long long>(m_frames), m_passes / f, m_total_ns / 1e6 / f, m_max_ns / 1e6,
++					static_cast<unsigned long long>(m_untimed), top);
++			}
++			m_agg.clear();
++			m_frames = m_passes = m_untimed = 0;
++			m_total_ns = m_max_ns = 0.0;
++		}
++	};
++
++	inline port_gpu_pass g_port_gpu_pass;
++}
 diff --git a/rpcs3/Emu/RSX/VK/port_gpuspan.h b/rpcs3/Emu/RSX/VK/port_gpuspan.h
 new file mode 100644
 index 0000000..ef24ba2
@@ -50535,10 +50869,10 @@ index 0000000..ef24ba2
 +}
 diff --git a/rpcs3/Emu/RSX/VK/port_gputime.h b/rpcs3/Emu/RSX/VK/port_gputime.h
 new file mode 100644
-index 0000000..9a13065
+index 0000000..23dfc1d
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/port_gputime.h
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,157 @@
 +#pragma once
 +
 +// R2PORT (perf 2026-11-15): RSX_GPU_TIME (default off, 1 = on; log-only diagnostics, like R3's RSX_GPU_TS). GPU execution time of every primary command buffer,
@@ -50554,6 +50888,7 @@ index 0000000..9a13065
 +#include "VKResourceManager.h"
 +#include "../../../../../../include/ps3emu/port_hitch.h"
 +#include "port_gpuspan.h"
++#include "port_gpupass.h" // PORT: RSX_GPU_PASS_TS / RSX_VRAM_BUDGET_LOG
 +#include <cstdlib>
 +#include <deque>
 +
@@ -50596,6 +50931,7 @@ index 0000000..9a13065
 +
 +		void init(const vk::render_device& dev)
 +		{
++			vk::g_port_gpu_pass.init(dev); // PORT: RSX_GPU_PASS_TS / RSX_VRAM_BUDGET_LOG
 +			if (!enabled() || m_pool) return;
 +			auto& gpu = const_cast<vk::physical_device&>(dev.gpu());
 +			const u32 bits = gpu.get_queue_properties(dev.get_graphics_queue_family()).timestampValidBits;
@@ -50613,6 +50949,7 @@ index 0000000..9a13065
 +
 +		void destroy()
 +		{
++			vk::g_port_gpu_pass.destroy(); // PORT: RSX_GPU_PASS_TS
 +			span.destroy();
 +			if (m_pool) vkDestroyQueryPool(m_dev, m_pool, nullptr);
 +			m_pool = VK_NULL_HANDLE;
@@ -50624,6 +50961,7 @@ index 0000000..9a13065
 +		void begin(VkCommandBuffer cb)
 +		{
 +			m_cur = -1;
++			vk::g_port_gpu_pass.cb_begin(cb); // PORT: RSX_GPU_PASS_TS
 +			if (m_pool) span.arm(cb);
 +			if (!m_pool || m_busy[m_next]) return; // ring full: this buffer goes untimed
 +			m_cur = static_cast<int>(m_next);
@@ -50642,6 +50980,7 @@ index 0000000..9a13065
 +		// After tag(): the buffer's completion event
 +		void submitted(u64 eid)
 +		{
++			vk::g_port_gpu_pass.submitted(eid); // PORT: RSX_GPU_PASS_TS
 +			span.submitted(eid);
 +			if (m_cur < 0) return;
 +			m_busy[m_cur] = true;
@@ -50651,6 +50990,7 @@ index 0000000..9a13065
 +
 +		void poll()
 +		{
++			vk::g_port_gpu_pass.poll(); // PORT: RSX_GPU_PASS_TS
 +			if (!m_pool) return;
 +			const u64 done = vk::last_completed_event_id();
 +			span.poll(done);

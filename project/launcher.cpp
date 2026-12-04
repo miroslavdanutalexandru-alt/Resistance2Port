@@ -555,6 +555,16 @@ static void register_testing_options()
                "lines, to tell whether a slow frame waited on the graphics card. Only shows up with Hitch log On. "
                "Changes nothing in the game. Off: not measured.",
                "RSX_GPU_TIME", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    add_option(SEC_PC, "t_gpu_pass", "GPU time per render pass (writes to the log)",
+               "Measures how long the graphics card spends in each render pass and writes a [gpu-pass] line to "
+               "logs\\run.log every 5 seconds with the most expensive passes, to find what keeps the graphics card "
+               "busy. Changes nothing in the game. Off: not measured.",
+               "RSX_GPU_PASS_TS", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    add_option(SEC_PC, "t_vram_budget", "Video memory budget log",
+               "Writes a [vram] line to logs\\run.log every 5 seconds: video memory in use against the budget "
+               "Windows gives the game, flagged OVER BUDGET when Windows has to move video memory to system memory "
+               "(which slows the graphics card a lot). Changes nothing in the game. Off: nothing is logged.",
+               "RSX_VRAM_BUDGET_LOG", { {"On", ""}, {"Off", "0"} }, 0);
     add_option(SEC_PC, "t_fg_diag", "Frame generation log",
                "For frame generation (DLSS-G) problems: per-second [fg-diag] lines in logs\\run.log, and Full also "
                "records every frame to logs\\fgdiag.txt (about 0.6 MB a minute; Pause adds a marker). Off: no log.",
