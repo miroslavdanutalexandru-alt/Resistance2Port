@@ -55384,7 +55384,7 @@ index f893142..768d636 100644
  // Unsigned 128-bit integer implementation (TODO)
  struct alignas(16) u128
 diff --git a/rpcs3/util/vm_native.cpp b/rpcs3/util/vm_native.cpp
-index 2bd422b..0dfb3cc 100644
+index 2bd422b..47b59c4 100644
 --- a/rpcs3/util/vm_native.cpp
 +++ b/rpcs3/util/vm_native.cpp
 @@ -5,6 +5,7 @@
@@ -55395,15 +55395,19 @@ index 2bd422b..0dfb3cc 100644
  #include <Windows.h>
  #include <span>
  #else
-@@ -430,12 +431,53 @@ namespace utils
+@@ -430,12 +431,57 @@ namespace utils
  
  #ifdef _WIN32
  
 +		// R2PORT: skip VirtualProtect when the whole range already has the target protection (one VirtualQuery,
 +		// ~0.3 us, vs. a VirtualProtect with a TLB shootdown on a guest view shared by many threads).
 +		// R2_MM_SKIPSAME=0 restores the unconditional call.
++		// RSX_MM_FAST_PROTECT (default on): no VirtualQuery precheck. VirtualQuery walks the page table up to the end
++		// of the region it reports (~2.5 us per MB), so a range inside a large read-write region costs far more to
++		// query than to protect (a VirtualProtect that changes nothing costs ~4 us). 0 restores the precheck.
++		static const bool r2_fast_protect = [] { const char* e = std::getenv("RSX_MM_FAST_PROTECT"); return !(e && *e == '0'); }();
 +		static const bool r2_skip_same = [] { const char* e = std::getenv("R2_MM_SKIPSAME"); return !(e && *e == '0'); }();
-+		if (r2_skip_same)
++		if (r2_skip_same && !r2_fast_protect)
 +		{
 +			MEMORY_BASIC_INFORMATION mbi;
 +			if (::VirtualQuery(pointer, &mbi, sizeof(mbi)) == sizeof(mbi) && mbi.State == MEM_COMMIT &&
