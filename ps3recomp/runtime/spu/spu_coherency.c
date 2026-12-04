@@ -167,6 +167,11 @@ static spu_coh_entry* s_coh_ctxs;
 
 unsigned long g_spu_lr_raise = 0;
 
+/* Lines ever marked in s_coh_bitmap (the marks are sticky). Diagnostics only. */
+static volatile unsigned s_coh_marked;
+/* R2_OFFCPU report: marked lines, registered holders, holders with a live
+ * reservation right now. Takes the lock-line lock; call rarely. */
+void spu_coh_stats(uint32_t* marked_lines, uint32_t* holders, uint32_t* live_resv);
 /* v163: the lifted PPU code's stack stores (ppu_recomp.h vm_write*_stk) skip
  * the reservation bitmap on the premise that no SPU reserves a line of a PPU
  * stack (0xD0000000..0xE0000000). Say so loudly if one ever does. */
@@ -195,7 +200,7 @@ void spu_coh_reserve(spu_context* ctx, uint32_t ea)
      * (spu_coh_is_reserved), so rewriting them with the same value on each
      * GETLLAR only pulled those cache lines away from the PPU threads. */
     const unsigned char bit = (unsigned char)(1u << (line & 7));
-    if (!(s_coh_bitmap[line >> 3] & bit)) s_coh_bitmap[line >> 3] |= bit;
+    if (!(s_coh_bitmap[line >> 3] & bit)) { s_coh_bitmap[line >> 3] |= bit; s_coh_marked++; }
     if (!s_coh_armed) { s_coh_armed = 1; g_spu_coh_armed = 1; }
 
     if (!ctx) return;
@@ -422,6 +427,21 @@ void spu_coh_notify_write(uint32_t ea)
 }
 volatile long long g_spu_coh_range_wakes = 0;
 volatile long long g_spu_coh_range_deferred = 0;
+
+void spu_coh_stats(uint32_t* marked_lines, uint32_t* holders, uint32_t* live_resv)
+{
+    uint32_t h = 0, lv = 0;
+    spu_lockline_lock();
+    for (spu_coh_entry* entry = s_coh_ctxs; entry; entry = entry->next) {
+        if (!entry->ctx) continue;
+        h++;
+        if (entry->ctx->resv_valid) lv++;
+    }
+    spu_lockline_unlock();
+    if (marked_lines) *marked_lines = s_coh_marked;
+    if (holders) *holders = h;
+    if (live_resv) *live_resv = lv;
+}
 
 /* Under the lock-line lock. */
 static void coh_range_locked(uint32_t l0, uint32_t l1)

@@ -182,11 +182,62 @@ __declspec(selectany) port_hitch_split_state g_port_hsplit = {};
 __declspec(selectany) port_hitch_split_state g_port_hsplit = { 0 };
 #endif
 
+/* R2_OFFCPU=1 (default off; needs PORT_HITCH_LOG=1): where the frame-loop thread's "game" time goes when it is
+ * not running guest code. The [hitch] line's game = frame time minus the waits it already names, and cpu = the
+ * thread's own CPU time; on heavy levels game is 30-70 ms with cpu 6-10, and the rest was unnamed. This times,
+ * on the frame-loop thread only, every outermost lv2 syscall (by number), every outermost HLE import (by NID) and
+ * every guest-memory protection fault (the RSX texture / surface cache write-protects pages; a guest store into
+ * one runs the cache's flush inside the fault). Each span is net of the waits [hitch] already counts inside it
+ * (counted below), so the "[offcpu]" line adds up against game - cpu; what is left is preemption / page-in /
+ * time not inside any span. Single-threaded: written and read on the frame-loop thread only. Off: one load and
+ * branch per syscall / HLE call / fault. */
+#define PORT_OFFCPU_SC  1024
+#define PORT_OFFCPU_HLE 256
+typedef struct port_offcpu_hle_slot { uint32_t nid; uint32_t n; int64_t ticks; } port_offcpu_hle_slot;
+typedef struct port_offcpu_state {
+    volatile int on;
+    int          depth;                     /* outermost span only (an HLE handler may run lifted code / syscalls) */
+    int64_t      counted;                   /* monotonic: frame-loop ticks [hitch] already names (waits, faults) */
+    int64_t      counted_qpc;               /* same, for the QPC-timed guest waits (usleep, lwmutex, lwcond) */
+    double       tsc_per_qpc;
+    int64_t      sc_ticks[PORT_OFFCPU_SC];
+    uint32_t     sc_n[PORT_OFFCPU_SC];
+    port_offcpu_hle_slot hle[PORT_OFFCPU_HLE];
+    int64_t      flt_ticks, flt_max;
+    uint32_t     flt_n;
+    /* guest stores by this thread to a line marked in the SPU reservation bitmap (spu_coherency.c s_coh_bitmap):
+     * each takes the lock-line lock and walks the holders. The marks are sticky (never cleared), so most of
+     * these may notify nobody: live = the ones that really took an SPU's reservation. */
+    uint32_t     coh_n, coh_live;
+    int64_t      coh_ticks, coh_lock_ticks;
+    void (*coh_stats)(uint32_t* marked_lines, uint32_t* holders, uint32_t* live_resv);   /* set by spu_coherency.c */
+    const char* (*hle_name)(uint32_t nid);  /* set by ppu_hle.cpp; NID -> import name */
+} port_offcpu_state;
+#ifdef __cplusplus
+__declspec(selectany) port_offcpu_state g_port_offcpu = {};
+#else
+__declspec(selectany) port_offcpu_state g_port_offcpu = { 0 };
+#endif
+
+typedef struct port_offcpu_span { uint64_t t0; int64_t c0, q0; int live; } port_offcpu_span;
+
 static __inline uint64_t port_hitch_t0(void) { return __rdtsc(); }
+
+static __inline int port_offcpu_main(void)
+{
+#if defined(_M_X64) || defined(__x86_64__)
+    return g_port_hitch.main_tid && __readgsdword(0x48) == g_port_hitch.main_tid;
+#else
+    return 0;
+#endif
+}
 
 static __inline void port_hitch_add_ticks(int cat, int64_t d)
 {
     if (d <= 0 || g_port_hitch.off) return;
+    if (g_port_offcpu.on && (cat == PH_LIMIT || cat == PH_TICK || cat == PH_SYNC || cat == PH_PAD || cat == PH_MAINRSX)
+        && port_offcpu_main())
+        g_port_offcpu.counted += d;
     _InterlockedExchangeAdd64((volatile long long*)&g_port_hitch.acc[cat], d);
     _InterlockedIncrement(&g_port_hitch.cnt[cat]);
     if (g_port_hsplit.on) {
@@ -289,11 +340,76 @@ static __inline void port_hitch_guest_wait(uint32_t lr, int64_t qpc)
 {
     int i, lo = 0;
     if (g_port_hitch.off || !port_hitch_on_main()) return;
+    if (g_port_offcpu.on) g_port_offcpu.counted_qpc += qpc;
     for (i = 0; i < PORT_HITCH_LR_SLOTS; i++) {
         if (g_port_hitch.lr[i] == lr) { g_port_hitch.lr_qpc[i] += qpc; return; }
         if (g_port_hitch.lr_qpc[i] < g_port_hitch.lr_qpc[lo]) lo = i;
     }
     if (g_port_hitch.lr_qpc[lo] <= qpc) { g_port_hitch.lr[lo] = lr; g_port_hitch.lr_qpc[lo] = qpc; }
+}
+
+/* R2_OFFCPU spans (see port_offcpu_state). enter/leave pair per syscall / HLE import; only the outermost span
+ * on the frame-loop thread is timed, net of the named waits and faults inside it. */
+static __inline void port_offcpu_enter(port_offcpu_span* s)
+{
+    s->live = 0;
+    if (!g_port_offcpu.on || !port_hitch_on_main()) return;
+    s->live = g_port_offcpu.depth++ == 0 ? 1 : 2;
+    if (s->live == 1) { s->c0 = g_port_offcpu.counted; s->q0 = g_port_offcpu.counted_qpc; s->t0 = __rdtsc(); }
+}
+static __inline int64_t port_offcpu_close(port_offcpu_span* s)
+{
+    if (!s->live) return -1;
+    g_port_offcpu.depth--;
+    if (s->live != 1) return -1;
+    const double d = (double)(int64_t)(__rdtsc() - s->t0) - (double)(g_port_offcpu.counted - s->c0)
+                   - (double)(g_port_offcpu.counted_qpc - s->q0) * g_port_offcpu.tsc_per_qpc;
+    return d > 0.0 ? (int64_t)d : 0;
+}
+static __inline void port_offcpu_leave_sc(port_offcpu_span* s, uint32_t num)
+{
+    const int64_t d = port_offcpu_close(s);
+    if (d < 0) return;
+    if (num >= PORT_OFFCPU_SC) num = PORT_OFFCPU_SC - 1;
+    g_port_offcpu.sc_ticks[num] += d; g_port_offcpu.sc_n[num]++;
+}
+static __inline void port_offcpu_leave_hle(port_offcpu_span* s, uint32_t nid)
+{
+    unsigned i, k;
+    const int64_t d = port_offcpu_close(s);
+    if (d < 0) return;
+    i = (nid * 2654435761u) >> 24;
+    for (k = 0; k < PORT_OFFCPU_HLE; k++, i = (i + 1) & (PORT_OFFCPU_HLE - 1)) {
+        port_offcpu_hle_slot* e = &g_port_offcpu.hle[i];
+        if (e->n && e->nid != nid) continue;
+        e->nid = nid; e->ticks += d; e->n++;
+        return;
+    }
+}
+/* A guest-memory protection fault handled on this thread, its handler time in QPC ticks (project/main.cpp VEH). */
+static __inline void port_offcpu_fault_qpc(int64_t qpc)
+{
+    int64_t t;
+    if (!g_port_offcpu.on || qpc <= 0 || !port_hitch_on_main()) return;
+    t = (int64_t)((double)qpc * g_port_offcpu.tsc_per_qpc);
+    g_port_offcpu.counted_qpc += qpc;
+    g_port_offcpu.flt_ticks += t; g_port_offcpu.flt_n++;
+    if (t > g_port_offcpu.flt_max) g_port_offcpu.flt_max = t;
+}
+/* Coherent store timing: t0 = port_offcpu_coh_t0() before the lock (0 = not timed), tl = rdtsc after it is held,
+ * lr0 = g_spu_lr_raise read under the lock before the notify (the notify bumps it once per reservation taken). */
+static __inline uint64_t port_offcpu_coh_t0(void)
+{
+    return (g_port_offcpu.on && port_hitch_on_main()) ? __rdtsc() : 0;
+}
+static __inline void port_offcpu_coh_end(uint64_t t0, uint64_t tl, int live)
+{
+    if (!t0) return;
+    const uint64_t t1 = __rdtsc();
+    g_port_offcpu.coh_n++;
+    if (live) g_port_offcpu.coh_live++;
+    g_port_offcpu.coh_ticks += (int64_t)(t1 - t0);
+    if (tl) g_port_offcpu.coh_lock_ticks += (int64_t)(tl - t0);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -789,6 +905,68 @@ static void port_hitch_rsx_split(int sampled)
     for (int i = 0; i < PH_COUNT; i++) { ph_prev[i] = ph[i]; cn_prev[i] = cn[i]; }
 }
 
+/* R2_OFFCPU reporting (port_hitch_frame): lv2 syscall names for the common numbers, others print as "sc<N>". */
+static const char* port_offcpu_sc_name(unsigned n)
+{
+    switch (n) {
+    case 41: return "ppu_thread_exit"; case 43: return "ppu_thread_yield"; case 44: return "ppu_thread_join";
+    case 82: return "event_flag_create"; case 85: return "event_flag_wait"; case 87: return "event_flag_set";
+    case 90: return "semaphore_create"; case 92: return "semaphore_wait"; case 94: return "semaphore_post";
+    case 97: return "lwmutex_lock"; case 98: return "lwmutex_unlock";
+    case 100: return "mutex_create"; case 102: return "mutex_lock"; case 104: return "mutex_unlock";
+    case 107: return "cond_wait"; case 108: return "cond_signal"; case 109: return "cond_signal_all";
+    case 113: return "lwcond_wait"; case 115: return "lwcond_signal";
+    case 130: return "event_queue_receive"; case 134: return "event_port_create"; case 138: return "event_port_send";
+    case 141: return "timer_usleep"; case 142: return "timer_sleep"; case 145: return "time_get_current_time";
+    case 173: return "spu_group_start"; case 178: return "spu_group_join"; case 190: return "spu_write_mb";
+    case 403: return "tty_write";
+    case 801: return "fs_open"; case 802: return "fs_read"; case 803: return "fs_write"; case 804: return "fs_close";
+    case 809: return "fs_fstat"; case 818: return "fs_lseek";
+    default: return 0;
+    }
+}
+struct port_offcpu_item { int hle; uint32_t id; int64_t ticks; uint32_t n; };
+/* Top entries of a syscall table + HLE table, largest first, as "name ms/calls, ...". */
+static size_t port_offcpu_top(char* out, size_t cap, const int64_t* sct, const uint32_t* scn,
+                              const port_offcpu_hle_slot* hle, double k, int max_items, double* sc_ms, double* hle_ms)
+{
+    port_offcpu_item top[12]; int nt = 0;
+    const int lim = max_items < 12 ? max_items : 12;
+    double ss = 0.0, hs = 0.0;
+    auto push = [&](const port_offcpu_item& it) {
+        int p = nt < lim ? nt : lim;
+        while (p > 0 && top[p - 1].ticks < it.ticks) { if (p < lim) top[p] = top[p - 1]; p--; }
+        if (p < lim) { top[p] = it; if (nt < lim) nt++; }
+    };
+    for (unsigned i = 0; i < PORT_OFFCPU_SC; i++)
+        if (scn[i]) { ss += (double)sct[i]; push({ 0, i, sct[i], scn[i] }); }
+    for (unsigned i = 0; i < PORT_OFFCPU_HLE; i++)
+        if (hle[i].n) { hs += (double)hle[i].ticks; push({ 1, hle[i].nid, hle[i].ticks, hle[i].n }); }
+    *sc_ms = ss / (k * 1e6); *hle_ms = hs / (k * 1e6);
+    size_t o = 0; out[0] = 0;
+    for (int i = 0; i < nt && o < cap - 80; i++) {
+        const double ms = (double)top[i].ticks / (k * 1e6);
+        if (ms < 0.05) break;
+        if (top[i].hle) {
+            const char* nm = g_port_offcpu.hle_name ? g_port_offcpu.hle_name(top[i].id) : 0;
+            if (nm && *nm) o += snprintf(out + o, cap - o, "%shle:%s %.1f/%u", o ? ", " : "", nm, ms, top[i].n);
+            else o += snprintf(out + o, cap - o, "%shle:0x%08X %.1f/%u", o ? ", " : "", top[i].id, ms, top[i].n);
+        } else {
+            const char* nm = port_offcpu_sc_name(top[i].id);
+            o += snprintf(out + o, cap - o, "%ssc%u%s%s %.1f/%u", o ? ", " : "", top[i].id, nm ? ":" : "", nm ? nm : "", ms, top[i].n);
+        }
+    }
+    if (!o) snprintf(out, cap, "none");
+    return o;
+}
+static void port_offcpu_reset_frame(void)
+{
+    memset(g_port_offcpu.sc_ticks, 0, sizeof g_port_offcpu.sc_ticks);
+    memset(g_port_offcpu.sc_n, 0, sizeof g_port_offcpu.sc_n);
+    memset(g_port_offcpu.hle, 0, sizeof g_port_offcpu.hle);
+    g_port_offcpu.flt_ticks = g_port_offcpu.flt_max = 0; g_port_offcpu.flt_n = 0;
+}
+
 extern "C" void port_hitch_frame(double target_fps, int discard)
 {
     static int init = 0, on = 1;
@@ -838,6 +1016,14 @@ extern "C" void port_hitch_frame(double target_fps, int discard)
                                 "PORT_HITCH_LINES=<n>, PORT_HITCH_ADAPT=0)\n", thr_ms, target_fps, lines_cap);
         ws = ps3_waitstat_self();
         g_port_hsplit.fn = on ? port_hitch_rsx_split : NULL;
+        if (on) {
+            const char* oc = getenv("R2_OFFCPU");
+            if (oc && *oc && *oc != '0') {
+                g_port_offcpu.on = 1;
+                fprintf(stderr, "[offcpu] on (R2_OFFCPU=1): frame-loop time outside guest code by lv2 syscall, HLE import and"
+                                " page fault, on listed [hitch] frames and every 5 s\n");
+            }
+        }
     }
     if (!on) return;
     const uint64_t now = __rdtsc();
@@ -961,7 +1147,7 @@ extern "C" void port_hitch_frame(double target_fps, int discard)
         if (!(k <= 0.0 || discard)) { rc_fl_win += (uint32_t)(fl - rc_fl_last); rc_fs_win += (uint32_t)(fs - rc_fs_last); }
         rc_fl_last = fl; rc_fs_last = fs;
     }
-    if (k <= 0.0 || discard) { n_disc += discard ? 1 : 0; return; }
+    if (k <= 0.0 || discard) { n_disc += discard ? 1 : 0; if (g_port_offcpu.on) port_offcpu_reset_frame(); return; }
 
     win.push_back((float)ft);
     const double waits = ms[PH_LIMIT] + ms[PH_TICK] + ms[PH_SYNC] + ws_ms + ms[PH_PAD] + ms[PH_MAINRSX];
@@ -974,6 +1160,38 @@ extern "C" void port_hitch_frame(double target_fps, int discard)
         sm_gpu += ms[PH_GPU]; sm_gpuraw += ms[PH_GPURAW]; sm_gpu_n += cnt[PH_GPU]; sm_spu += spu_ms; sm_draw += cnt[PH_DRAW]; sm_rb += ms[PH_READBACK];
         sm_rp += cnt[PH_RPASS]; sm_bar += cnt[PH_BARRIER];
         for (int i = PH_DSDIRECT; i <= PH_SW_HARD; i++) sm_why[i - PH_DSDIRECT] += cnt[i];
+    }
+    /* R2_OFFCPU: this frame's spans, and the 5 s window totals */
+    static int64_t oc_wsc[PORT_OFFCPU_SC]; static uint32_t oc_wscn[PORT_OFFCPU_SC];
+    static port_offcpu_hle_slot oc_whle[PORT_OFFCPU_HLE];
+    static double oc_wflt = 0.0, oc_woff = 0.0, oc_wcpu_n = 0.0;
+    static uint32_t oc_wfltn = 0; static int64_t oc_wfltmax = 0;
+    char oc_line[1024] = "";
+    if (g_port_offcpu.on) {
+        g_port_offcpu.tsc_per_qpc = k * 1e9 / (double)qf.QuadPart;
+        char top[640]; double sc_ms = 0.0, hle_ms = 0.0;
+        port_offcpu_top(top, sizeof top, g_port_offcpu.sc_ticks, g_port_offcpu.sc_n, g_port_offcpu.hle, k, 8, &sc_ms, &hle_ms);
+        const double flt_ms = (double)g_port_offcpu.flt_ticks / (k * 1e6), flt_mx = (double)g_port_offcpu.flt_max / (k * 1e6);
+        if (cpu_ms >= 0.0) {
+            const double off = (std::max)(0.0, game - cpu_ms);
+            snprintf(oc_line, sizeof oc_line, "[offcpu] %.1f ms | game %.1f - cpu %.1f = %.1f not running guest code"
+                     " (or running host code inside these) = faults %.1f/%u (max %.1f) + syscalls %.1f + hle %.1f + rest %.1f"
+                     " (preempted / page-in / outside any span) | top: %s\n",
+                     ft, game, cpu_ms, off, flt_ms, g_port_offcpu.flt_n, flt_mx, sc_ms, hle_ms,
+                     (std::max)(0.0, off - flt_ms - sc_ms - hle_ms), top);
+            oc_woff += off; oc_wcpu_n += 1.0;
+        }
+        for (unsigned i = 0; i < PORT_OFFCPU_SC; i++) { oc_wsc[i] += g_port_offcpu.sc_ticks[i]; oc_wscn[i] += g_port_offcpu.sc_n[i]; }
+        for (unsigned i = 0; i < PORT_OFFCPU_HLE; i++) {
+            const port_offcpu_hle_slot& s = g_port_offcpu.hle[i];
+            if (!s.n) continue;
+            unsigned j = (s.nid * 2654435761u) >> 24;
+            for (unsigned t = 0; t < PORT_OFFCPU_HLE; t++, j = (j + 1) & (PORT_OFFCPU_HLE - 1))
+                if (!oc_whle[j].n || oc_whle[j].nid == s.nid) { oc_whle[j].nid = s.nid; oc_whle[j].n += s.n; oc_whle[j].ticks += s.ticks; break; }
+        }
+        oc_wflt += flt_ms; oc_wfltn += g_port_offcpu.flt_n;
+        if (g_port_offcpu.flt_max > oc_wfltmax) oc_wfltmax = g_port_offcpu.flt_max;
+        port_offcpu_reset_frame();
     }
     /* [spike] cause: the frame loop's own time split into serial parts (they add up to the frame time, unlike the
      * [spike] top: list, where RSX / GPU / SPU-lane entries overlap the waits). The largest part is the cause; guest
@@ -1034,6 +1252,7 @@ extern "C" void port_hitch_frame(double target_fps, int discard)
                     ms[PH_RSXLIMIT], ms[PH_PIPE], cnt[PH_PIPE],
                     ms[PH_TEX], cnt[PH_TEX], mxms[PH_TEX], ms[PH_RING], cnt[PH_RING], ms[PH_AVFLUSH], cnt[PH_AVFLUSH],
                     ms[PH_AUDIO], mxms[PH_PRESENT_IV], cnt[PH_PRESENT_IV]);
+            if (oc_line[0]) port_log_async(1, "%s", oc_line);
             if (spike_on) {
                 /* [spike]: every timed contributor of this frame, largest first, then the event counts. RSX/GPU
                  * entries overlap the main thread's waits (they are what it waited for), so they do not add up. */
@@ -1174,6 +1393,26 @@ extern "C" void port_hitch_frame(double target_fps, int discard)
                 n, p50, p99, mx, sqrt(sd / dn), thr, n_over, n_2x, extra,
                 sm_game / dn, sm_cpu / dn, sm_gw / dn, sm_mrsx / dn, sm_lim / dn, sm_fifo / dn, sm_label / dn, sm_zcull / dn, sm_hard / dn,
                 sm_rlim / dn, sm_sub / dn, sm_ring / dn, sm_av / dn, gpu_s, sm_spu / dn, sm_draw / dn, sm_rp / dn, sm_bar / dn, sm_rb / dn, rcpu_s, why_s);
+        if (g_port_offcpu.on) {
+            char top[1024]; double sc_ms = 0.0, hle_ms = 0.0;
+            port_offcpu_top(top, sizeof top, oc_wsc, oc_wscn, oc_whle, k, 12, &sc_ms, &hle_ms);
+            port_log_async(1, "[offcpu] 5 s per frame: game - cpu %.1f = faults %.2f (%.1f per frame, longest %.1f ms) + syscalls %.2f"
+                              " + hle %.2f + rest %.2f | top over 5 s (ms/calls): %s\n",
+                    oc_wcpu_n > 0.0 ? oc_woff / oc_wcpu_n : 0.0, oc_wflt / dn, (double)oc_wfltn / dn, (double)oc_wfltmax / (k * 1e6),
+                    sc_ms / dn, hle_ms / dn,
+                    (std::max)(0.0, (oc_wcpu_n > 0.0 ? oc_woff / oc_wcpu_n : 0.0) - (oc_wflt + sc_ms + hle_ms) / dn), top);
+            memset(oc_wsc, 0, sizeof oc_wsc); memset(oc_wscn, 0, sizeof oc_wscn); memset(oc_whle, 0, sizeof oc_whle);
+            oc_wflt = oc_woff = oc_wcpu_n = 0.0; oc_wfltn = 0; oc_wfltmax = 0;
+            /* SPU reservation-bitmap stores (cf. Killzone 2 port #121: sticky marks -> notifications nobody needs) */
+            uint32_t cm = 0, ch = 0, cl = 0;
+            if (g_port_offcpu.coh_stats) g_port_offcpu.coh_stats(&cm, &ch, &cl);
+            port_log_async(1, "[offcpu] coh 5 s: frame-loop stores to SPU-marked lines %u (%.0f per frame), %.3f ms per frame"
+                              " (lock wait %.3f), took a live SPU reservation %u, wasted %u | lines marked %u, holders %u, live now %u\n",
+                    g_port_offcpu.coh_n, (double)g_port_offcpu.coh_n / dn, (double)g_port_offcpu.coh_ticks / (k * 1e6) / dn,
+                    (double)g_port_offcpu.coh_lock_ticks / (k * 1e6) / dn, g_port_offcpu.coh_live,
+                    g_port_offcpu.coh_n - g_port_offcpu.coh_live, cm, ch, cl);
+            g_port_offcpu.coh_n = g_port_offcpu.coh_live = 0; g_port_offcpu.coh_ticks = g_port_offcpu.coh_lock_ticks = 0;
+        }
         if (cause_on && ctally_frames) {
             std::sort(ctally, ctally + nctally, [](const cause_tally& a, const cause_tally& b) { return a.c > b.c; });
             char ts[640]; size_t to = 0;

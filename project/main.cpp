@@ -747,6 +747,7 @@ static void av_who_note(const CONTEXT* ctx_in, uint32_t guest, int is_write, dou
             mb ? "img" : "?", (unsigned long long)(ctx_in->Rip - mb), found ? chain : "no lifted PPU frame");
     fflush(stderr);
 }
+#include "ps3emu/port_hitch.h"   /* R2_OFFCPU: fault time on the frame-loop thread */
 static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
 {
     if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
@@ -771,6 +772,7 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
                 const int claimed = g_vm_access_violation_hook((uint32_t)(fault - base), is_write);
                 QueryPerformanceCounter(&avq1);
                 spu_jobtime_av(avq1.QuadPart - avq0.QuadPart);
+                port_offcpu_fault_qpc(avq1.QuadPart - avq0.QuadPart);   /* R2_OFFCPU */
                 if (claimed && av_who_on()) {
                     static LARGE_INTEGER s_qf;
                     if (!s_qf.QuadPart) QueryPerformanceFrequency(&s_qf);
