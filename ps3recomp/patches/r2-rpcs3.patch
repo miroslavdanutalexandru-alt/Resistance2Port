@@ -13550,7 +13550,7 @@ index 2a00549..fd6a450 100644
  		std::vector<vk::image_view*> views;
  		views.reserve(2);
 diff --git a/rpcs3/Emu/RSX/VK/VKPipelineCompiler.cpp b/rpcs3/Emu/RSX/VK/VKPipelineCompiler.cpp
-index 90e24e0..bde78e5 100644
+index 90e24e0..db4e31c 100644
 --- a/rpcs3/Emu/RSX/VK/VKPipelineCompiler.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPipelineCompiler.cpp
 @@ -1,14 +1,620 @@
@@ -14693,7 +14693,7 @@ index 90e24e0..bde78e5 100644
  	void initialize_pipe_compiler(int num_worker_threads, VkPipelineCache pipe_cache)
  	{
  		num_worker_threads = decay_num_worker_threads(num_worker_threads);
-@@ -316,15 +1131,48 @@ namespace vk
+@@ -316,15 +1131,56 @@ namespace vk
  		if (!pipe_cache)
  		{
  			VkPipelineCacheCreateInfo drv_cache_info{ VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
@@ -14738,13 +14738,21 @@ index 90e24e0..bde78e5 100644
 +		std::printf("[r2rsx] pipeline libraries (R2_VK_GPL): %s\n", r2_gpl_active() ?
 +			"on - play-time misses are fast-linked from VK_EXT_graphics_pipeline_library parts, optimised pipelines swapped in later" :
 +			"off (R2_VK_GPL=0, or no VK_EXT_graphics_pipeline_library with fast linking)");
++		{
++			// R2PORT: one startup line, so a tester log shows whether R2_PIPE_DYN_STATE was really in effect
++			const char* dv = std::getenv("R2_PIPE_DYN_STATE");
++			const bool asked = dv && *dv && *dv != '0';
++			std::printf("[r2rsx] dynamic state (R2_PIPE_DYN_STATE): %s\n", r2_eds_active() ?
++				"on - cull / front face / depth and stencil state set per draw, fewer pipelines to compile" :
++				asked ? "requested, but the graphics card has no VK_EXT_extended_dynamic_state (off)" : "off");
++		}
 +		std::fflush(stdout);
 +		// R2PORT: "shader" in the name: the port's placement keeper runs these below normal priority
 +		g_pipe_compilers = std::make_unique<named_thread_group<pipe_compiler>>("RSX.W shader", num_worker_threads);
  		g_num_pipe_compilers = num_worker_threads;
  
  		// Initialize the workers. At least one inline compiler shall exist (doesn't actually run)
-@@ -353,15 +1201,116 @@ namespace vk
+@@ -353,15 +1209,116 @@ namespace vk
  
  	void destroy_pipe_compiler()
  	{

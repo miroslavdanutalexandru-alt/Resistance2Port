@@ -46,6 +46,8 @@ if not defined PORT_GAME_EXE (
   set "PORT_GAME_EXE=build\Resistance2.exe"
   if "%PORT_CPU_V3%"=="0" if exist build_baseline\Resistance2.exe set "PORT_GAME_EXE=build_baseline\Resistance2.exe"
 )
+rem the last game's log becomes logs\run_prev.log (PORT_LOG_KEEP_PREV=0: overwrite it, as before)
+if not "%PORT_LOG_KEEP_PREV%"=="0" if exist logs\run.log move /y logs\run.log logs\run_prev.log >nul 2>&1
 rem output goes to logs\run.log only (Launcher.exe starts this file hidden, so there is no console window)
 "%PORT_GAME_EXE%" "%~dp0game\EBOOT.elf" > logs\run.log 2>&1
 rem the game can hand over to a new process (level loads, freeze restart): wait until none is left
