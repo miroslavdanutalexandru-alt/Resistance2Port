@@ -54,6 +54,9 @@ Launcher > Advanced > *Testing (new fixes)* turns each fix below on or off witho
 
 - `SPU_LLPOLL_PARK=1`: rawSPU0 sleeps while its job queue is empty instead of re-reading it millions of times a second. It wakes as soon as the queue is written, or after 200 µs at the latest (`SPU_LLPOLL_PARK_US`). Should free most of one CPU core. `SPU_LLPOLL_PARK_STATS=1` shows how often it slept and woke.
 - `PS3_USLEEP_WATCH_HOLD_US=2000`: the main thread's wait for SPU jobs stays asleep in one go (re-checking every 128 µs itself) instead of returning to the game after every 128 µs timeout.
+- **Faster vector math in the game code** (always on; build with `-DPORT_PPU_VMX_SSE=OFF` for the old code): 40 PS3 vector (AltiVec) operations the game thread uses for animation, physics and audio math now run as PC vector instructions, 2-13x faster each, with bit-identical results (checked offline on 33.6 million cases). A small saving per frame (well under 1 ms; the game thread spends most of its time waiting, not computing). *Not yet tested in game.*
+- **Game-thread wait breakdown** (Launcher *Advanced › Testing (diagnostic logs)*, `R2_OFFCPU=1` with `PORT_HITCH_LOG=1`): `[offcpu]` lines say where the game thread's time goes when it is not running game code (memory faults, system calls, library calls by name, stores the SPUs watch). Please send a `logs\run.log` from Chicxulub Crater, Holar Tower and Chicago with this on.
+- **PGO training run** (Launcher *Advanced › Testing (new fixes)*): plays `build_pgo_gen\Resistance2.exe` (from `build_cpu.bat pgo-gen`; `set PORT_PGO_PPU=1` first to profile the game code itself) and records a profile into `pgo\raw\` every 30 s, for `scripts\pgo_merge_and_build.ps1`.
 
 ### Technical details
 
