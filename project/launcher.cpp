@@ -452,6 +452,10 @@ static void register_testing_options()
                "holds them, and a freed lock goes to the thread that has waited longest. Off: the old Windows "
                "semaphore for every lock.",
                "PS3_LWMUTEX_ATOMIC", on_off0, 0);
+    add_option(SEC_PC, "t_levelpoll", "Shorter pause when a level starts  (loading)",
+               "When a level starts, the game checks every 100 ms whether it may go on. It now notices within "
+               "1 ms, which cuts up to about 0.1 s from the stall at level start. Off: the old 100 ms checks.",
+               "PS3_USLEEP_POLL", on_off0, 0);
     add_option(SEC_PC, "t_nj_check", "Native code self-check",
                "The native (PC) replacements of SPU code compare themselves against the original code now and then "
                "and turn themselves off if they ever differ. On is safe; More often catches a problem sooner and costs "
