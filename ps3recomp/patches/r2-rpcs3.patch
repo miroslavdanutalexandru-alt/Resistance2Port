@@ -9163,10 +9163,10 @@ index 7f134af..2beab19 100644
  		std::string_view renderer_info() const { return m_renderer_info; }
  
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.cpp b/rpcs3/Emu/RSX/RSXZCULL.cpp
-index 8f61814..3db63ca 100644
+index 8f61814..8b77835 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.cpp
 +++ b/rpcs3/Emu/RSX/RSXZCULL.cpp
-@@ -3,6 +3,30 @@
+@@ -3,6 +3,51 @@
  #include "Core/RSXReservationLock.hpp"
  #include "Host/MM.h"
  #include "RSXThread.h"
@@ -9175,8 +9175,29 @@ index 8f61814..3db63ca 100644
 +#include <cstdio> // R2PORT: [zcull] flip keep log
 +#include "port_diag.h" // PORT: PORT_DIAG statistics lines
 +
++extern "C" void ps3_guest_mem_notify(uint32_t ea); // R2PORT: RSX_OCC_WAKE (ps3recomp runtime, sys_timer.c)
++
 +namespace
 +{
++	// R2PORT: RSX_OCC_WAKE / RSX_OCC_AWAIT_POLL (default on, 0 = off)
++	bool r2_env_on(const char* name)
++	{
++		const char* e = std::getenv(name);
++		return !e || !*e || e[0] != '0';
++	}
++
++	bool r2_occ_wake_enabled()
++	{
++		static const bool on = r2_env_on("RSX_OCC_WAKE");
++		return on;
++	}
++
++	bool r2_occ_await_poll_enabled()
++	{
++		static const bool on = r2_env_on("RSX_OCC_AWAIT_POLL");
++		return on;
++	}
++
 +	// R2PORT: RSX_QUERY_DRAW_SCALE=0 restores upstream. With "Accurate ZCULL stats", pixel counts are normalised to the
 +	// native resolution with the resolution scale active when the report is WRITTEN. The upscaler (RSX_FSR) switches the
 +	// scale per pass, so a count taken at the reduced scale and written later at full scale (or the reverse) came out
@@ -9197,7 +9218,7 @@ index 8f61814..3db63ca 100644
  
  namespace rsx
  {
-@@ -86,6 +110,8 @@ namespace rsx
+@@ -86,6 +131,8 @@ namespace rsx
  				return;
  			}
  
@@ -9206,7 +9227,7 @@ index 8f61814..3db63ca 100644
  			m_provider->get_occlusion_query_result(query);
  		}
  
-@@ -117,6 +143,7 @@ namespace rsx
+@@ -117,6 +164,7 @@ namespace rsx
  
  		void ZCULL_control::set_active(class ::rsx::thread* ptimer, bool state, bool flush_queue)
  		{
@@ -9214,7 +9235,7 @@ index 8f61814..3db63ca 100644
  			if (state != host_queries_active)
  			{
  				host_queries_active = state;
-@@ -219,6 +246,7 @@ namespace rsx
+@@ -219,6 +267,7 @@ namespace rsx
  
  		void ZCULL_control::read_report(::rsx::thread* ptimer, vm::addr_t sink, u32 type)
  		{
@@ -9222,7 +9243,7 @@ index 8f61814..3db63ca 100644
  			if (m_current_task && type == CELL_GCM_ZPASS_PIXEL_CNT)
  			{
  				m_current_task->owned = true;
-@@ -255,12 +283,15 @@ namespace rsx
+@@ -255,12 +304,15 @@ namespace rsx
  			auto forwarder = &m_pending_writes.back();
  			m_statistics_map[m_statistics_tag_id].flags |= 1;
  
@@ -9238,7 +9259,7 @@ index 8f61814..3db63ca 100644
  					It->type = type;
  					It->sync_tag = rsx::get_shared_tag();
  
-@@ -282,8 +313,18 @@ namespace rsx
+@@ -282,8 +334,18 @@ namespace rsx
  
  			on_report_enqueued(sink);
  
@@ -9257,7 +9278,7 @@ index 8f61814..3db63ca 100644
  			if (m_statistics_map[m_statistics_tag_id].result != 0)
  			{
  				// Flush guaranteed results; only one positive is needed
-@@ -304,12 +345,14 @@ namespace rsx
+@@ -304,12 +366,14 @@ namespace rsx
  					m_current_task->ctx_id = ptimer->get_context()->id();
  					m_current_task->data_type = 0;
  					m_current_task->num_draws = 0;
@@ -9272,13 +9293,13 @@ index 8f61814..3db63ca 100644
  
  					// Flags determine what kind of payload is carried by queries in the 'report'
  					if (zpass_count_enabled) m_current_task->data_type |= CELL_GCM_ZPASS_PIXEL_CNT;
-@@ -344,16 +387,68 @@ namespace rsx
+@@ -344,16 +408,68 @@ namespace rsx
  			m_free_occlusion_pool.push(query);
  		}
  
 -		void ZCULL_control::clear(class ::rsx::thread* ptimer, u32 type)
 +		void ZCULL_control::r2_pop_retired(usz processed)
- 		{
++		{
 +			for (usz i = 0; i < processed; ++i)
 +			{
 +				r2_sink_unref(m_pending_writes[i].sink); // PORT: RSX_ZCULL_FIND_FAST
@@ -9313,7 +9334,7 @@ index 8f61814..3db63ca 100644
 +		}
 +
 +		void ZCULL_control::clear(class ::rsx::thread* ptimer, u32 type, bool discard_active, bool r2_flip)
-+		{
+ 		{
 +			port_rcpu_scope r2_rc(RC_ZCULL); // R2PORT: PORT_RSX_CPU_PROF
  			if (!(type & CELL_GCM_ZPASS_PIXEL_CNT))
  			{
@@ -9343,7 +9364,7 @@ index 8f61814..3db63ca 100644
  			{
  				discard_host_query(m_current_task);
  				free_query(m_current_task);
-@@ -404,13 +499,55 @@ namespace rsx
+@@ -404,13 +520,55 @@ namespace rsx
  			}
  
  			// Clear value before use
@@ -9400,7 +9421,7 @@ index 8f61814..3db63ca 100644
  				m_current_task->num_draws++;
  				m_current_task->sync_tag = m_timer++;
  			}
-@@ -427,6 +564,7 @@ namespace rsx
+@@ -427,6 +585,7 @@ namespace rsx
  
  			auto scale_result = [](u32 value)
  			{
@@ -9408,7 +9429,7 @@ index 8f61814..3db63ca 100644
  				const auto scale = get_current_renderer()->resolution_scaling_config.scale_percent;
  				const auto result = (value * 10000ull) / (scale * scale);
  				return std::max(1u, static_cast<u32>(result));
-@@ -454,9 +592,21 @@ namespace rsx
+@@ -454,9 +613,21 @@ namespace rsx
  				break;
  			}
  
@@ -9430,7 +9451,7 @@ index 8f61814..3db63ca 100644
  		}
  
  		void ZCULL_control::write(queued_report_write* writer, u64 timestamp, u32 value)
-@@ -466,11 +616,16 @@ namespace rsx
+@@ -466,11 +637,24 @@ namespace rsx
  
  			write(writer->sink, timestamp, writer->type, value);
  			on_report_completed(writer->sink);
@@ -9444,10 +9465,18 @@ index 8f61814..3db63ca 100644
 +			// PORT: R2_OCC_NOWAIT drain fence (reports retire in order: every earlier claim is written or dropped)
 +			if (writer->r2_nw_seq && writer->r2_nw_seq > g_guest_wait.nw_done.load(std::memory_order_relaxed))
 +				g_guest_wait.nw_done.store(writer->r2_nw_seq, std::memory_order_release);
++
++			// R2PORT: RSX_OCC_WAKE (default on, 0 = off). The guest polls the report with short usleeps that PS3_USLEEP_PARK
++			// parks on the runtime's memory-notify event; report writes from here never signalled it, so the poll only woke
++			// on its timer (or an unrelated SPU write). Waking it after the store lets it re-read the value at once.
++			if (r2_occ_wake_enabled())
++			{
++				ps3_guest_mem_notify(writer->sink);
++			}
  		}
  
  		void ZCULL_control::retire(::rsx::thread* ptimer, queued_report_write* writer, u32 result)
-@@ -518,6 +673,7 @@ namespace rsx
+@@ -518,6 +702,7 @@ namespace rsx
  
  		void ZCULL_control::sync(::rsx::thread* ptimer)
  		{
@@ -9455,7 +9484,7 @@ index 8f61814..3db63ca 100644
  			if (m_pending_writes.empty())
  			{
  				// Nothing to do
-@@ -530,6 +686,9 @@ namespace rsx
+@@ -530,6 +715,9 @@ namespace rsx
  				return;
  			}
  
@@ -9465,7 +9494,7 @@ index 8f61814..3db63ca 100644
  			if (g_cfg.video.relaxed_zcull_sync)
  			{
  				update(ptimer, 0, true);
-@@ -572,8 +731,9 @@ namespace rsx
+@@ -572,8 +760,9 @@ namespace rsx
  
  					if (implemented && !have_result && query->num_draws)
  					{
@@ -9476,7 +9505,7 @@ index 8f61814..3db63ca 100644
  					}
  					else
  					{
-@@ -591,23 +751,15 @@ namespace rsx
+@@ -591,23 +780,15 @@ namespace rsx
  			if (!has_unclaimed)
  			{
  				ensure(processed == m_pending_writes.size());
@@ -9503,7 +9532,7 @@ index 8f61814..3db63ca 100644
  			}
  
  			// Delete all statistics caches but leave the current one
-@@ -626,10 +778,12 @@ namespace rsx
+@@ -626,10 +807,12 @@ namespace rsx
  
  			//Decrement jobs counter
  			ptimer->async_tasks_pending -= processed;
@@ -9516,7 +9545,20 @@ index 8f61814..3db63ca 100644
  			if (m_pending_writes.empty())
  			{
  				return;
-@@ -716,8 +870,9 @@ namespace rsx
+@@ -662,7 +845,11 @@ namespace rsx
+ 					}
+ 				}
+ 
+-				if (m_tsc = get_system_time(); m_tsc < m_next_tsc)
++				// R2PORT: RSX_OCC_AWAIT_POLL (default on, 0 = off): while the guest waits on a report that is claimed but
++				// not yet written, check the queue on every housekeeping pass instead of every 100 us. Same in-order
++				// retirement and values; the awaited report is only seen ready sooner.
++				if (m_tsc = get_system_time(); m_tsc < m_next_tsc &&
++					!(m_gw_claimed && r2_occ_await_poll_enabled() && g_guest_wait.req.load(std::memory_order_relaxed) == m_gw_claimed))
+ 				{
+ 					return;
+ 				}
+@@ -716,8 +903,9 @@ namespace rsx
  					}
  					else if (force_read || check_host_query(query))
  					{
@@ -9527,7 +9569,7 @@ index 8f61814..3db63ca 100644
  					}
  					else
  					{
-@@ -738,28 +893,212 @@ namespace rsx
+@@ -738,28 +926,212 @@ namespace rsx
  
  			if (processed)
  			{
@@ -9751,7 +9793,7 @@ index 8f61814..3db63ca 100644
  			if (m_pending_writes.empty())
  				return result_none;
  
-@@ -858,6 +1197,15 @@ namespace rsx
+@@ -858,6 +1230,15 @@ namespace rsx
  			query_search_result result{};
  			u32 stat_id = umax;
  

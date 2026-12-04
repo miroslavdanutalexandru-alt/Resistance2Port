@@ -462,6 +462,17 @@ static void register_testing_options()
                "question can take up to a millisecond for a large area, which slowed the renderer thread when render "
                "targets and textures change. Off: the old check first.",
                "RSX_MM_FAST_PROTECT", on_off0, 0);
+    // RSXZCULL.cpp ZCULL_control::write: wake the guest's parked report poll (RSX_OCC_WAKE)
+    add_option(SEC_PC, "t_occ_wake", "Wake the game when a visibility check is ready  (performance)",
+               "When the game waits for a visibility (occlusion) result it sleeps in short naps and only looked again "
+               "when a nap ended. The renderer now wakes it as soon as the result is written. Results are unchanged. "
+               "Off: the game notices on its own timer.",
+               "RSX_OCC_WAKE", on_off0, 0);
+    // RSXZCULL.cpp ZCULL_control::update: no 100 us throttle while the awaited report is claimed (RSX_OCC_AWAIT_POLL)
+    add_option(SEC_PC, "t_occ_await_poll", "Check awaited visibility results more often  (performance)",
+               "While the game waits on a visibility result, the renderer checks whether the GPU has finished it on "
+               "every pass instead of every 0.1 ms. Results are unchanged, they only arrive sooner. Off: every 0.1 ms.",
+               "RSX_OCC_AWAIT_POLL", on_off0, 0);
     // r2_holar.cpp: seg9 bfe5b time-out (GH #36)
     add_option(SEC_PC, "t_holar_swarm", "Holar Tower: objective after the elevator Titan  (#36)",
                "In Holar Tower the objective to go back to the elevator only shows once the Titan that comes up "
