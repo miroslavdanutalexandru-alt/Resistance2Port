@@ -18842,10 +18842,10 @@ index 0000000..c159fbb
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Fossilize.cpp b/rpcs3/Emu/RSX/VK/VKR2Fossilize.cpp
 new file mode 100644
-index 0000000..9f877a4
+index 0000000..c52abe6
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Fossilize.cpp
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,491 @@
 +// R2PORT (R2_FOSSILIZE): recording and replay of the renderer's Vulkan pipeline state with Valve's Fossilize
 +// (ps3recomp/third_party/fossilize, MIT). Built in the r2_fossilize object library against Fossilize's headers.
 +
@@ -18855,6 +18855,8 @@ index 0000000..9f877a4
 +
 +#include "fossilize.hpp"
 +#include "fossilize_db.hpp"
++
++namespace vk { bool r2_eds_active(); } // VKPipelineCompiler.cpp (R2_PIPE_DYN_STATE)
 +
 +#include <chrono>
 +#include <condition_variable>
@@ -19014,6 +19016,7 @@ index 0000000..9f877a4
 +			VkPipelineCache cache = VK_NULL_HANDLE;
 +			bool allow_libraries = false;
 +			bool allow_provoking_vertex = false;
++			bool eds = false; // R2PORT: R2_PIPE_DYN_STATE active (VK_EXT_extended_dynamic_state enabled on the device)
 +
 +			std::vector<VkSampler> samplers;
 +			std::vector<VkDescriptorSetLayout> set_layouts;
@@ -19107,6 +19110,37 @@ index 0000000..9f877a4
 +				return true;
 +			}
 +
++			// R2PORT: R2_PIPE_DYN_STATE. Pipelines recorded with the switch on declare the extended dynamic states; created
++			// without the extension enabled that is invalid usage. With it on, RSX pipelines (and GPL pre-raster /
++			// fragment-shader libraries: LINE_WIDTH + DEPTH_BIAS, or STENCIL_REFERENCE) recorded with it off can never be
++			// requested again, so replaying them is wasted work (hook pipelines with the same dynamic list compile on demand).
++			bool eds_mismatch(const VkGraphicsPipelineCreateInfo* info) const
++			{
++				bool has_eds = false, line_width = false, depth_bias = false, stencil_ref = false;
++				if (const auto* d = info->pDynamicState)
++				{
++					for (uint32_t i = 0; i < d->dynamicStateCount; ++i)
++					{
++						switch (d->pDynamicStates[i])
++						{
++						case VK_DYNAMIC_STATE_CULL_MODE_EXT:
++						case VK_DYNAMIC_STATE_FRONT_FACE_EXT:
++						case VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE_EXT:
++						case VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE_EXT:
++						case VK_DYNAMIC_STATE_DEPTH_COMPARE_OP_EXT:
++						case VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE_EXT:
++						case VK_DYNAMIC_STATE_STENCIL_OP_EXT: has_eds = true; break;
++						case VK_DYNAMIC_STATE_LINE_WIDTH: line_width = true; break;
++						case VK_DYNAMIC_STATE_DEPTH_BIAS: depth_bias = true; break;
++						case VK_DYNAMIC_STATE_STENCIL_REFERENCE: stencil_ref = true; break;
++						default: break;
++						}
++					}
++				}
++				if (!eds) return has_eds;
++				return !has_eds && ((line_width && depth_bias) || stencil_ref);
++			}
++
 +			bool enqueue_create_graphics_pipeline(Fossilize::Hash hash, const VkGraphicsPipelineCreateInfo* info, VkPipeline* out) override
 +			{
 +				*out = reinterpret_cast<VkPipeline>(static_cast<uintptr_t>(hash));
@@ -19114,7 +19148,7 @@ index 0000000..9f877a4
 +				const bool library = (info->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) != 0;
 +				const bool provoking = info->pRasterizationState &&
 +					find_pnext(info->pRasterizationState->pNext, VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT);
-+				if (linked || (library && !allow_libraries) || (provoking && !allow_provoking_vertex))
++				if (linked || (library && !allow_libraries) || (provoking && !allow_provoking_vertex) || eds_mismatch(info))
 +				{
 +					++skipped;
 +					return true;
@@ -19231,6 +19265,7 @@ index 0000000..9f877a4
 +			c.cache = cache;
 +			c.allow_libraries = allow_libraries;
 +			c.allow_provoking_vertex = allow_provoking_vertex;
++			c.eds = vk::r2_eds_active();
 +			c.stop = &g_replay_stop;
 +
 +			std::vector<std::thread> workers;
@@ -29047,10 +29082,10 @@ index 0000000..db54a19
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..28f3605
+index 0000000..6f10429
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12630 @@
+@@ -0,0 +1,12633 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -41411,6 +41446,9 @@ index 0000000..28f3605
 +			key = mix64(key, reinterpret_cast<u64>(m_program) ^ (0x0b1ull << 48));
 +			key = mix64(key, reinterpret_cast<u64>(layout));
 +			key = mix64(key, m_pipeline_properties.renderpass_key);
++			// RSX_DLSS_OBJMV_NOWRITE: om1_make_fs bakes the raw depth-write flag into the variant FS; m_program is shared by
++			// draws that differ only there (R2_PIPE_KEY_NORM with depth test off, R2_PIPE_DYN_STATE always)
++			if (r2cfg().om_nowrite) key = mix64(key, 0x4e57ull | (m_pipeline_properties.state.ds.depthWriteEnable ? 0x10000ull : 0ull));
 +			auto* pipes = om2_pipes(*m_device);
 +			bool pending = false;
 +			VkPipeline pipe = pipes->peek(key, pending);
