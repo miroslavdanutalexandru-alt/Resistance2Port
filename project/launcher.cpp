@@ -372,6 +372,13 @@ static void register_testing_options()
                "background during play, after a batch of new shaders and when no shader was built for 20 s (at most "
                "every 5 minutes). Off: the old behaviour.",
                "R2_PIPE_CACHE_AUTOSAVE", on_off0, 0);
+    // VKPipelineCompiler.cpp / VKDraw.cpp R2_PIPE_DYN_STATE (VK_EXT_extended_dynamic_state)
+    add_option(SEC_PC, "t_pipe_dyn", "Fewer shader freezes: dynamic state  (try)",
+               "On: culling, depth test and stencil settings are set per draw instead of being part of each graphics "
+               "pipeline, so fewer pipelines have to be built during play. The first start with it On (and the first "
+               "start after turning it Off again) takes longer on \"Compiling shaders\" once. Report any missing, "
+               "see-through or flickering surfaces. Off: the normal setting.",
+               "R2_PIPE_DYN_STATE", { {"Off  (normal)", ""}, {"On  (try)", "1"} }, 0);
     add_option(SEC_PC, "t_heli_pingpong", "Helicopter VHS-glitch fix",
                "With DLSS / FSR / XeSS on, the helicopter ride flickered with horizontal 'VHS' bands and jumps, because "
                "the upscaler kept switching between two pictures of the scene. On holds the first choice. Off: the old "
