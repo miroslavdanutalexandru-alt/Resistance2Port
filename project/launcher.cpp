@@ -379,6 +379,12 @@ static void register_testing_options()
                "start after turning it Off again) takes longer on \"Compiling shaders\" once. Report any missing, "
                "see-through or flickering surfaces. Off: the normal setting.",
                "R2_PIPE_DYN_STATE", { {"Off  (normal)", ""}, {"On  (try)", "1"} }, 0);
+    // VKR2Gfx.cpp RSX_FX_SMAP_SKIP (R3 issue #41 counterpart)
+    add_option(SEC_PC, "t_fxsmap", "Dark characters fix  (effects resolution)",
+               "Characters (soldiers, squad mates, bodies) turning nearly black in sunlight with Effects resolution set "
+               "to Full (all). On: small effect images that share memory with a shadow map stay at the normal scale, so "
+               "the light passes read the shadow map correctly. Off: the old scaling (the dark characters can come back).",
+               "RSX_FX_SMAP_SKIP", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "t_heli_pingpong", "Helicopter VHS-glitch fix",
                "With DLSS / FSR / XeSS on, the helicopter ride flickered with horizontal 'VHS' bands and jumps, because "
                "the upscaler kept switching between two pictures of the scene. On holds the first choice. Off: the old "

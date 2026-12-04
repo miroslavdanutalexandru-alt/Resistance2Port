@@ -23319,10 +23319,10 @@ index 0000000..4cf37ad
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..a205f09
+index 0000000..b79da4f
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,2773 @@
+@@ -0,0 +1,2827 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -24143,6 +24143,44 @@ index 0000000..a205f09
 +	m_ctx->draw_state.dirty.set(rsx::draw_state_t::group::fragment_env);
 +}
 +
++namespace
++{
++	// RSX_FX_SMAP_SKIP (default 1, 0 = off): the Resistance engine reuses the memory of its Z16 shadow maps for
++	// quarter-size post targets (R3 GitHub #41: 240x176 targets over the moving-object shadow maps). RSX_FX_FULLRES=2
++	// made those effect targets 4x the global scale (R2: 320x176 at 0xC1D24D80 / 0xC1D6E980, 200% -> 800%) over memory
++	// the shadow maps also live in; a light quad's shadow-map lookup that meets the scaled effect surface reads it as
++	// "fully shadowed" and the character / body gets ambient light only (near-black in sunlight). Effect targets that
++	// overlap a shadow map seen before keep the global scale.
++	struct smap_range { u32 lo, hi; };
++	std::vector<smap_range> g_smap_ranges;
++
++	bool fx_smap_skip_on()
++	{
++		static const bool on = [] { const char* e = std::getenv("RSX_FX_SMAP_SKIP"); return !e || !*e || std::atoi(e) != 0; }();
++		return on;
++	}
++
++	void smap_note(u32 addr, u32 pitch, u32 w, u32 h)
++	{
++		const u32 lo = addr, hi = addr + std::max(pitch, w * 2u) * h;
++		for (auto& r : g_smap_ranges)
++		{
++			if (r.lo == lo) { r.hi = std::max(r.hi, hi); return; }
++		}
++		if (g_smap_ranges.size() < 64) g_smap_ranges.push_back({ lo, hi });
++	}
++
++	bool smap_overlaps(u32 addr, u32 pitch, u32 w, u32 h)
++	{
++		const u32 lo = addr, hi = addr + std::max(pitch, w * 4u) * h;
++		for (const auto& r : g_smap_ranges)
++		{
++			if (lo < r.hi && r.lo < hi) return true;
++		}
++		return false;
++	}
++}
++
 +void VKGSRender::r2gx_bind(int phase)
 +{
 +	static const bool tp_once = (r2gx::texpack_init(), true); // textures are uploaded by draws, after the first bind
@@ -24285,6 +24323,11 @@ index 0000000..a205f09
 +	st.cur_w = L.width;
 +	st.cur_h = L.height;
 +
++	if (c.fx && fx_smap_skip_on() && L.zeta_address && layout_depth_only(L) &&
++		(L.depth_format == rsx::surface_depth_format2::z16_uint || L.depth_format == rsx::surface_depth_format2::z16_float) &&
++		L.width && L.height && L.width <= 2048 && L.height <= 2048)
++		smap_note(L.zeta_address, L.zeta_pitch, L.width, L.height);
++
 +	const auto& cfg = RSX(m_ctx)->resolution_scaling_config;
 +	// RSX_SHADOW_NATIVE (R3 default 1, R2 default 0): the game's shadow maps (Z16, depth-only, any size up to 2048)
 +	// are rendered at the PS3 resolution instead of the global scale (300% made the 1024^2 map 3072^2, a 32^2 one 96^2).
@@ -24364,6 +24407,17 @@ index 0000000..a205f09
 +		{
 +			if (std::abs(2 * w - sw) <= 4 && std::abs(2 * h - sh) <= 4) k = 2;
 +			else if (c.fx >= 2 && std::abs(4 * w - sw) <= 8 && std::abs(4 * h - sh) <= 8) k = 4;
++		}
++		if (k > 1 && fx_smap_skip_on() && smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, L.height))
++		{
++			static u32 logged_skip = 0;
++			if (logged_skip < 4)
++			{
++				logged_skip++;
++				gxlog("effect target %ux%u (color 0x%08x) shares memory with a shadow map: kept at %u%% (RSX_FX_SMAP_SKIP=0: x%d)",
++					L.width, L.height, L.color_addresses[0], st.saved.scale_percent, k);
++			}
++			k = 1;
 +		}
 +	}
 +	if (k <= 1)
