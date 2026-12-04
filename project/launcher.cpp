@@ -842,6 +842,19 @@ static void register_input_options()
                "Holding the right stick at its edge ramps in extra turning speed (degrees per second) after a "
                "moment, for quick 180s. Not while aiming down the sights.",
                "PAD_TURN_BOOST", { {"Off", ""}, {"90 deg/s", "90"}, {"180 deg/s", "180"}, {"270 deg/s", "270"} }, 0);
+    add_option(SEC_INPUT, "modernaim", "Modern aiming",
+               "Round (radial) right stick aiming, like Halo MCC's Modern aiming: the view turns in the exact "
+               "direction you push, with no pull toward straight lines and diagonals as fast as straight. "
+               "Off: as now. Only the right stick changes.",
+               "PORT_PAD_MODERN_AIM", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_INPUT, "moderncurve", "Modern aiming curve",
+               "How turn speed grows with stick travel when Modern aiming is on. Linear: as the game. 1.5, 2, 3: "
+               "slower near the centre for finer aiming, still full speed at the edge.",
+               "PORT_PAD_MODERN_CURVE", { {"Linear  (as the game)", ""}, {"1.5", "1.5"}, {"2", "2"}, {"3", "3"} }, 0);
+    add_option(SEC_INPUT, "moderndz", "Modern aiming deadzone",
+               "Round dead zone of the right stick when Modern aiming is on. Smaller: aim responds sooner. "
+               "Cons: a worn stick may make the view drift.",
+               "PORT_PAD_MODERN_DZ", { {"24%  (default)", ""}, {"5%", "5"}, {"10%", "10"}, {"15%", "15"} }, 0);
     add_option(SEC_INPUT, "crouchmode", "Crouch button  (experimental)",
                "Controller crouch (L2 / LT; the same button sprints while you run). As the game: unchanged. Toggle: "
                "press to crouch, press again to stand. Hold: crouch only while the button is held.",
