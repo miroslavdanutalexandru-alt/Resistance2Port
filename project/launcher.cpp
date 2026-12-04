@@ -462,6 +462,13 @@ static void register_testing_options()
                "question can take up to a millisecond for a large area, which slowed the renderer thread when render "
                "targets and textures change. Off: the old check first.",
                "RSX_MM_FAST_PROTECT", on_off0, 0);
+    // r2_holar.cpp: seg9 bfe5b time-out (GH #36)
+    add_option(SEC_PC, "t_holar_swarm", "Holar Tower: objective after the elevator Titan  (#36)",
+               "In Holar Tower the objective to go back to the elevator only shows once the Titan that comes up "
+               "on the node elevator is dead and at most 6 of its swarmers are left. If some swarmers stay out of "
+               "reach it never shows and the crew stands still. On: it shows 50 s after the Titan died anyway. "
+               "Off: wait for the swarmers, as before.",
+               "R2_HOLAR_SWARMERS", on_off0, 0);
     add_option(SEC_PC, "t_nj_check", "Native code self-check",
                "The native (PC) replacements of SPU code compare themselves against the original code now and then "
                "and turn themselves off if they ever differ. On is safe; More often catches a problem sooner and costs "

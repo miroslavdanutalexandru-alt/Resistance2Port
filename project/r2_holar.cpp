@@ -21,8 +21,11 @@
  *        hold_position the sentinels still missing (no more repeats after this);
  *   once Hale has stood there for another 10 s: run the gate's own body.
  * seg9 also moves on if the Titan has been dead for 2 min but the hybrid count check
- * still fails, if the path leaper count check still fails 5 min after the second
- * Titan, or if the "are we clear" dialogue callback never comes. Each step is skipped
+ * still fails, if the elevator Titan has been dead for 50 s but the swarmer count check
+ * (bfe5b: at most 6 swarmers left) still fails, so the "elevator top" objective never
+ * shows (GH #36, RPCS3 #11590; R2_HOLAR_SWARMERS=0 turns this step off), if the path
+ * leaper count check still fails 5 min after the second Titan, or if the "are we clear"
+ * dialogue callback never comes. Each step is skipped
  * once the original gate has fired. The watchdog never calls wait().
  *
  * The game loads either the text script or its compiled form (built/...lc, Lua 5.1
@@ -148,6 +151,20 @@ static const char kWatchdog9[] =
 "show(S08B_TITN_NODEVATOR_0)\n"
 "elevatoremit=play_explicit_sound_spec(SoundSpecs.amb_iceland2_swarmerElevator)\n"
 "move_elevator(S10A_NODE_ELEVATOR_BOTTOM)\n"
+"end\n"
+"end\n"
+"if (bfe3==true and bfe5b==nil and is_dead(S08B_TITN_NODEVATOR_0)) then\n"
+"h9_w=(h9_w or 0)+h9_dt\n"
+"if (h9_w>50) then\n"
+"prt(\"holar-assist: elevator Titan dead for 50 s but the swarmer count check still fails, moving on\")\n"
+"bfe5b=true\n"
+"prt(\"Titan and swarmers eliminated\")\n"
+"add_on_screen_objective(S10A_NODE_ELEVATOR_TOP)\n"
+"innate_behavior(SENTINELS)\n"
+"hold_position(CAPELLI, S08_SETPO_NDSHAFT_CAPELLI_1)\n"
+"hold_position(HAWTHORNE, S08_SETPO_NDSHAFT_HAWTHORNE_1)\n"
+"hold_position(WARNER, S08_SETPO_NDSHAFT_WARNER_1)\n"
+"leapendICE2CO=true\n"
 "end\n"
 "end\n"
 "if (bfe5b==true and bfe7==nil) then\n"
@@ -293,6 +310,16 @@ static int holar_mode()
     return m;
 }
 
+/* R2_HOLAR_SWARMERS (default 1): the seg9 step that shows the "elevator top" objective once the
+ * elevator Titan has been dead for 50 s even if the swarmer count check still fails (GH #36).
+ * 0 = the step's wait becomes FLT_MAX, so it never fires. */
+static bool holar_swarmers()
+{
+    static int m = -1;
+    if (m < 0) { const char* e = getenv("R2_HOLAR_SWARMERS"); m = (e && (*e == '0' || !_stricmp(e, "off"))) ? 0 : 1; }
+    return m != 0;
+}
+
 struct HolarScript {
     const char* name; uint32_t size; uint64_t fnv; bool bytecode;
     const char* wd; const uint8_t* code; size_t coden; uint64_t wdfnv;
@@ -363,13 +390,31 @@ extern "C" uint64_t r2x_lua_chunk(uint64_t zio, uint64_t buf, uint64_t size_ea)
     }
     if (!holar_mode()) { fprintf(stderr, "[holar-assist] R2_HOLAR_ASSIST=0: %s left as is\n", hs->name); return buf; }
     std::string out;
+    const bool swarm_off = hs->wd == kWatchdog9 && !holar_swarmers();
     if (hs->bytecode) {
         if (fnv1a((const uint8_t*)hs->wd, strlen(hs->wd)) != hs->wdfnv) {
             fprintf(stderr, "[holar-assist] %s: project/r2_holar_lc.h is out of date (run tools/r2_holar_lc.py) - not patched\n", hs->name);
             return buf;
         }
-        if (!holar_bytecode(p, n, hs->code, hs->coden, out)) { fprintf(stderr, "[holar-assist] %s: unexpected bytecode layout - not patched\n", hs->name); return buf; }
-    } else if (!holar_text(p, n, hs->wd, out)) { fprintf(stderr, "[holar-assist] %s: main loop end not found - not patched\n", hs->name); return buf; }
+        std::vector<uint8_t> wd(hs->code, hs->code + hs->coden);
+        if (swarm_off) {
+            static const uint8_t k50[4] = { 0x42, 0x48, 0x00, 0x00 }, kmax[4] = { 0x7f, 0x7f, 0xff, 0xff };
+            if (kWd9SwarmWaitOff + 4 > wd.size() || memcmp(&wd[kWd9SwarmWaitOff], k50, 4) != 0) {
+                fprintf(stderr, "[holar-assist] %s: swarmer step constant not found - not patched\n", hs->name);
+                return buf;
+            }
+            memcpy(&wd[kWd9SwarmWaitOff], kmax, 4);
+        }
+        if (!holar_bytecode(p, n, wd.data(), wd.size(), out)) { fprintf(stderr, "[holar-assist] %s: unexpected bytecode layout - not patched\n", hs->name); return buf; }
+    } else {
+        std::string wd = hs->wd;
+        if (swarm_off) {
+            const size_t at = wd.find("h9_w>50)");
+            if (at == std::string::npos) { fprintf(stderr, "[holar-assist] %s: swarmer step not found - not patched\n", hs->name); return buf; }
+            wd.replace(at, 8, "h9_w>3.0e38)");
+        }
+        if (!holar_text(p, n, wd.c_str(), out)) { fprintf(stderr, "[holar-assist] %s: main loop end not found - not patched\n", hs->name); return buf; }
+    }
     const uint32_t k = (uint32_t)std::min<size_t>(n, out.size());
     memcpy(vm_base + b, out.data(), k);
     put_size(se, k);

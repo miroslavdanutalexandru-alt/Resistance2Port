@@ -23,6 +23,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CPP = os.path.join(ROOT, 'project', 'r2_holar.cpp')
 HDR = os.path.join(ROOT, 'project', 'r2_holar_lc.h')
 NAMES = [('kWatchdog7', 'kWd7'), ('kWatchdog9', 'kWd9')]
+SWARM_WAIT = 50.0   # "h9_w>50" in kWatchdog9 (R2_HOLAR_SWARMERS)
 
 
 def fnv1a(b):
@@ -151,6 +152,12 @@ def header():
         for i in range(0, len(code), 24):
             lines.append('    ' + ','.join('0x%02x' % c for c in code[i:i + 24]) + ',')
         lines.append('};')
+        if out == 'kWd9':
+            # the 50 s swarmer wait: r2_holar.cpp overwrites this float to switch the step off
+            pat = b'\x03' + struct.pack('>f', SWARM_WAIT)
+            if code.count(pat) != 1:
+                raise SystemExit('kWatchdog9: the %g constant must appear exactly once' % SWARM_WAIT)
+            lines.append('static const uint32_t kWd9SwarmWaitOff = %d;   /* big-endian float %g */' % (code.index(pat) + 1, SWARM_WAIT))
         lines.append('')
     return '\r\n'.join(lines)
 
