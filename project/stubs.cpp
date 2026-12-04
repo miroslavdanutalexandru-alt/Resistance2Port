@@ -3194,3 +3194,23 @@ static const int s_r2_jobwait_install = [] {
     if (on && !(e && *e)) fprintf(stderr, "[nospin] R2_JOBWAIT_WAKE=1 (default with PORT_NOSPIN; R2_JOBWAIT_WAKE=0 = the old spin)\n");
     return 0;
 }();
+
+/* PS3_USLEEP_POLL (sys_timer.c; default on, 0 = off): func_002C889C's level-start wait sleeps
+   usleep(100000) (lr 0x002C89FC, r11 = 0x8D, r3 = 0x186A0) until u16[[[r30 - 0x7EEC]] + 0xF0] == 1
+   (r30 = u32[toc 0x00DED008 - 0x7874]; loc_002C8A10: lhz, cmpwi 1, bne back). Each lap overshot the flag
+   by up to 100 ms ([hitch] "top 0x002C89FC 200", 2 laps, in each level-start frame). The usleep now ends
+   in 1 ms slices once that same flag reads 1; the loop's own check then exits as before. */
+static int r2_levelwait_poll(void* vctx)
+{
+    const ppu_context* ctx = (const ppu_context*)vctx;
+    if ((uint32_t)ctx->lr != 0x002C89FCu || ctx->gpr[11] != 0x8D || ctx->gpr[3] != 100000u) return 0;
+    const uint32_t r30 = (uint32_t)ctx->gpr[30];
+    if (r30 < 0x10000u || r30 >= 0xE0000000u || r30 != vm_read32(0x00DED008u - 0x7874u)) return 0;
+    const uint32_t p = vm_read32(r30 - 0x7EECu);
+    if (p < 0x10000u || p >= 0xE0000000u) return 0;
+    const uint32_t q = vm_read32(p);
+    if (q < 0x10000u || q >= 0xE0000000u) return 0;
+    return vm_read16(q + 0xF0u) == 1 ? 2 : 1;
+}
+extern "C" int (*volatile g_ps3_usleep_poll)(void* ctx);
+static const int s_r2_levelwait_install = [] { g_ps3_usleep_poll = r2_levelwait_poll; return 0; }();

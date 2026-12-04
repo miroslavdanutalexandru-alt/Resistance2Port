@@ -123,6 +123,7 @@ static int ps3_mem_notify_coalesce(void)
  * wake it, unlike the global notify, which the ~31k DOF PUTs a frame keep
  * firing. PS3_USLEEP_WATCH=0 = the old spin. */
 int (*volatile g_ps3_usleep_watch)(void* ctx, uint32_t* lo, uint32_t* hi) = 0;
+int (*volatile g_ps3_usleep_poll)(void* ctx) = 0;   /* PS3_USLEEP_POLL, ps3_waitstat.h */
 #ifdef _WIN32
 #define USLEEP_WATCH_SLOTS 8
 typedef struct { volatile uint32_t lo, hi; volatile long armed; HANDLE ev; } ps3_watch_slot;
@@ -588,9 +589,40 @@ int64_t sys_timer_usleep(ppu_context* ctx)
         }
         if (timer) {
             LARGE_INTEGER due;
+            /* PS3_USLEEP_POLL (default on, 0 = off): a long sleep of a known
+             * "sleep, then check a flag" loop (g_ps3_usleep_poll) is taken in
+             * 1 ms slices and ends as soon as the flag is set, instead of always
+             * sleeping the full 100 ms. The loop re-checks the flag on return,
+             * so it only ends sooner; the full wait keeps the guest's deadline. */
+            static volatile int s_upoll = -1;
+            int (*upoll)(void*) = g_ps3_usleep_poll;
+            int pst = 0;
+            if (upoll && usec >= 20000) {
+                if (s_upoll < 0) s_upoll = ps3_perf_on("PS3_USLEEP_POLL", 1);
+                if (s_upoll) pst = upoll(ctx);
+            }
+            if (pst) {
+                ensure_qpc_init();
+                LARGE_INTEGER q0, qn;
+                QueryPerformanceCounter(&q0);
+                const int64_t qend = q0.QuadPart + (int64_t)((usec * (uint64_t)s_qpc_freq.QuadPart) / 1000000ULL);
+                while (pst != 2) {
+                    QueryPerformanceCounter(&qn);
+                    const int64_t left = qend - qn.QuadPart;
+                    if (left <= 0) break;
+                    uint64_t sl = (uint64_t)((left * 1000000LL) / s_qpc_freq.QuadPart);
+                    if (sl > 1000) sl = 1000;
+                    if (!sl) break;
+                    due.QuadPart = -((LONGLONG)sl * 10);
+                    SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE);
+                    WaitForSingleObject(timer, INFINITE);
+                    pst = upoll(ctx);
+                }
+            } else {
             due.QuadPart = -((LONGLONG)usec * 10); /* 100ns units, negative = relative */
             SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE);
             WaitForSingleObject(timer, INFINITE);
+            }
             if (!s_tcache) CloseHandle(timer);
         } else {
             Sleep((DWORD)(usec / 1000));
