@@ -391,6 +391,12 @@ static void register_testing_options()
                "Speeds up the renderer thread in busy scenes: finished visibility tests are removed from the front of "
                "the list instead of moving the whole list each time. Same picture. Off: the old way.",
                "RSX_ZCULL_RETIRE_FAST", on_off0, 0);
+    // vkutils/device.cpp (patch): RSX_VK_PUSH_DESC, on since 0.3.0 (RPCS3 #19384 idea)
+    add_option(SEC_PC, "t_pushdesc", "Cheaper texture binding per draw  (performance)",
+               "The renderer hands each draw's textures to the GPU driver directly instead of first filling a "
+               "descriptor set from a pool. On since 0.3.0; same picture. Off: the pool, as in older versions "
+               "(try it if you see wrong or flickering textures).",
+               "RSX_VK_PUSH_DESC", on_off0, 0);
     add_option(SEC_PC, "t_occ_kick_ab", "Occlusion kick A/B test  (Chicxulub, test aid)",
                "For a speed comparison only: every 30 s the game switches between three settings of when the renderer "
                "sends its work to the GPU early (384, 0, 2048) and writes the fps of each to logs\\run.log as "
