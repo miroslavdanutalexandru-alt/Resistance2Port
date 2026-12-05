@@ -570,6 +570,13 @@ static void register_testing_options()
                "render-pass breaks each). On: those mask draws are collected and drawn together just before the next draw "
                "that changes the depth, or when the scene drawing ends. Same mask, same picture. Off: one by one (old).",
                "R2_FX_MASK_BATCH", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+    // VKGSRender.cpp on_begin_conditional_rendering: occlusion results copied in batches per slot (R2_COND_BATCH)
+    add_option(SEC_PC, "t_cond_batch", "Fewer render passes for hidden-object checks  (performance, test)",
+               "Objects the game draws only when an earlier visibility check passed made the renderer stop the "
+               "scene drawing, copy that one check result and start again: about 60 times per frame in Igloo. "
+               "On: all finished check results are copied together in one stop, and later objects use their copy. "
+               "Same results, same picture. Off: one stop per object (old).",
+               "R2_COND_BATCH", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
     // RSXFIFO.cpp run_FIFO + port_fifo_direct.h: settings-only command packets written straight into the renderer state (R2_FIFO_DIRECT)
     add_option(SEC_PC, "t_fifo_direct", "Direct renderer command path  (performance, test)",
                "Most of the game's graphics command packets only store a setting. On: such a packet is written "
@@ -685,6 +692,12 @@ static void register_testing_options()
                "logs\\run.log every 5 seconds with the most expensive passes, to find what keeps the graphics card "
                "busy. Changes nothing in the game. Off: not measured.",
                "RSX_GPU_PASS_TS", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    // port_rpend.h: why render passes end (call sites, per frame) (R2_PASS_END_DIAG)
+    add_option(SEC_PC, "t_pass_end", "Why render passes end (writes to the log)",
+               "Counts where in the renderer each render pass is ended and writes a [pass-end] line to "
+               "logs\\run.log every 5 seconds with the most frequent places (as code addresses), to find what "
+               "splits the scene drawing. Changes nothing in the game. Off: not counted.",
+               "R2_PASS_END_DIAG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
     add_option(SEC_PC, "t_vram_budget", "Video memory budget log",
                "Writes a [vram] line to logs\\run.log every 5 seconds: video memory in use against the budget "
                "Windows gives the game, flagged OVER BUDGET when Windows has to move video memory to system memory "
