@@ -693,6 +693,13 @@ static void register_testing_options()
                "patches got an earlier patch's wave heights. On: water always sends its current vertices. "
                "Full check: also every other re-used vertex block is compared in full (slower). Off: the old behaviour.",
                "R2_VTX_CACHE_GUARD", { {"On  (water)", ""}, {"Full check  (everything, slower)", "all"}, {"Off", "0"} }, 0);
+    // VKDraw.cpp (patch): R2_ANISO_POINT, see VKR2Gfx.h aniso_point_guard
+    add_option(SEC_PC, "t_aniso_point", "Water tiles / spikes fix  (texture filtering)",
+               "Pond and Bay water broke into a grid of squares at different heights, with thin dark spikes. The water "
+               "picks a wave pattern for each square from a small number map that must be read exactly; the forced "
+               "anisotropic filtering (Texture filtering: Anisotropic 2x-16x) also blurred that map, so squares got the "
+               "wrong pattern. On: textures the game reads unfiltered keep the game's own filtering. Off: the old behaviour.",
+               "R2_ANISO_POINT", { {"On", ""}, {"Off", "0"} }, 0);
     // FragmentProgramDecompiler.cpp (patch): R2_WATER_SSR_WAVES, see VKR2Gfx.h water_ssr_waves
     add_option(SEC_PC, "t_ssr_waves", "Water reflections follow the waves",
                "Only matters with Water reflections (SSR) on. The first version reflected along the game's very gentle "
