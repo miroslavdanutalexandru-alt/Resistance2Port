@@ -29811,10 +29811,10 @@ index 0000000..036817a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..93ae499
+index 0000000..e28f9c5
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12659 @@
+@@ -0,0 +1,12701 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -35486,6 +35486,47 @@ index 0000000..93ae499
 +	*st.jdm_shp[r] = sh;
 +}
 +
++// R2PORT R2_AA_HOOK_FAST (default 0 = off): cheaper jittered-content bookkeeping in the per-draw DLSS/FSR hooks, same result.
++// jd_depth and ps_seen only grow between two clears, and both are cleared exactly where jdm_gen is bumped. So within one
++// jdm_gen: an address found in jd_depth stays there, one not found stays out while the set size is unchanged, and an
++// address already inserted into ps_seen is still there. A small direct-mapped cache answers those cases without hashing.
++static bool aa_hook_fast()
++{
++	static const bool on = r2memo::env_switch("R2_AA_HOOK_FAST", false);
++	return on;
++}
++
++struct jd_has_slot { u32 addr = 0, gen = 0, n = 0; bool in = false; };
++static jd_has_slot s_jd_has[64];
++static u32 s_ps_add[64][2];
++
++static inline u32 aa_hook_slot(u32 a) { return (a ^ a >> 12 ^ a >> 20) & 63; }
++
++static inline bool jd_has(r2aa_state& st, u32 a)
++{
++	if (!aa_hook_fast()) return st.jd_depth.count(a) != 0;
++	jd_has_slot& e = s_jd_has[aa_hook_slot(a)];
++	const u32 n = static_cast<u32>(st.jd_depth.size());
++	if (e.addr == a && e.gen == st.jdm_gen && (e.in || e.n == n)) return e.in;
++	const bool in = st.jd_depth.count(a) != 0;
++	e = { a, st.jdm_gen, n, in };
++	return in;
++}
++
++static inline void ps_add(r2aa_state& st, u32 a)
++{
++	if (!aa_hook_fast())
++	{
++		st.ps_seen.insert(a);
++		return;
++	}
++	u32* e = s_ps_add[aa_hook_slot(a)];
++	if (e[0] == a && e[1] == st.jdm_gen) return;
++	st.ps_seen.insert(a);
++	e[0] = a;
++	e[1] = st.jdm_gen;
++}
++
 +int VKGSRender::r2aa_on_draw()
 +{
 +	om_lane_join("r2aa_on_draw", true); // RSX_RECORD_DEFER
@@ -36045,7 +36086,7 @@ index 0000000..93ae499
 +			st.lat_full_scene = true;
 +	}
 +	if (!st.cur_jit && r2cfg().occ_jit && st.scene_valid && !st.aa_done && dtest && !dwrite && nocolor && ds_addr &&
-+		(st.jx != 0.f || st.jy != 0.f) && (r2cfg().occ_jit_stencil || !regs->stencil_test_enabled()) && st.jd_depth.count(ds_addr))
++		(st.jx != 0.f || st.jy != 0.f) && (r2cfg().occ_jit_stencil || !regs->stencil_test_enabled()) && jd_has(st, ds_addr))
 +	{
 +		// RSX_AA_OCC_JITTER: an occlusion probe against a copy of the jittered depth gets the shift that copy holds
 +		const auto si = st.jd_shift.find(ds_addr);
@@ -36072,7 +36113,7 @@ index 0000000..93ae499
 +	}
 +	st.lj_mask = 0;
 +	if (!st.cur_jit && r2cfg().light_jit && st.scene_valid && !st.aa_done && !nocolor && ds_addr && (st.jx != 0.f || st.jy != 0.f) &&
-+		st.jd_depth.count(ds_addr))
++		jd_has(st, ds_addr))
 +	{
 +		// RSX_AA_LIGHT_JITTER: the light quad gets its stencil marks' shift; its screen textures keep their coordinates
 +		const auto& dc = regs->current_draw_clause;
@@ -36095,7 +36136,7 @@ index 0000000..93ae499
 +				if (!(m & 1) || !regs->fragment_textures[i].enabled()) continue;
 +				const auto& tex = regs->fragment_textures[i];
 +				const u32 addr = rsx::get_address(m_ctx, tex.offset(), tex.location());
-+				if (!st.jd_depth.count(addr))
++				if (!jd_has(st, addr))
 +				{
 +					// shadow maps (depth targets) and plain textures follow the shifted position; an unshifted colour
 +					// target may be a screen texture of unknown mapping: leave the quad alone
@@ -36188,11 +36229,11 @@ index 0000000..93ae499
 +		else
 +		{
 +			T.unjit++;
-+			if (dtest && ds_addr && st.jd_depth.count(ds_addr))
++			if (dtest && ds_addr && jd_has(st, ds_addr))
 +			{
 +				jd_touch = true;
 +				const bool eq = regs->depth_func() == rsx::comparison_function::equal;
-+				if (st.aa_done) { T.post_jd++; st.sl_post_jd++; if (eq) T.post_jd_eq++; st.ps_seen.insert(ds_addr); }
++				if (st.aa_done) { T.post_jd++; st.sl_post_jd++; if (eq) T.post_jd_eq++; ps_add(st, ds_addr); }
 +				else { T.unjit_jd++; if (eq) T.unjit_jd_eq++; }
 +			}
 +			if (st.jd_samp)
@@ -36330,7 +36371,8 @@ index 0000000..93ae499
 +		// RSX_AA_DRAW_MEMO: behind the single entry, the last 8 address lists of this frame (same key fields, all compared)
 +		struct jd_val { bool any; u32 hit; };
 +		static r2aamemo::exact_memo<22, jd_val, 8> s_jdm;
-+		const int dm = can_memo ? r2aamemo::mode() : 0;
++		// R2_AA_HOOK_FAST: the per-address jd_has cache makes the check cheaper than hashing the 22-word key of this memo
++		const int dm = can_memo && !aa_hook_fast() ? r2aamemo::mode() : 0;
 +		const bool single = can_memo && s_jd.n == tn && s_jd.frame == st.frame && s_jd.jd_n == st.jd_depth.size() && s_jd.aa_done == st.aa_done &&
 +			s_jd.scene_rt == st.scene_rt && s_jd.post_stable == r2cfg().post_stable && std::memcmp(s_jd.a, taddr, tn * sizeof(u32)) == 0;
 +		u32 jkw[22] = {};
@@ -36395,13 +36437,13 @@ index 0000000..93ae499
 +						}
 +					}
 +				}
-+				if (st.jd_depth.count(addr))
++				if (jd_has(st, addr))
 +				{
 +					if (!any) { any = true; hit = addr; }
 +					if (!st.jd_samp) st.jd_samp_addr = addr;
 +					st.jd_samp = true;
 +					if (!st.aa_done || !r2cfg().post_stable) break;
-+					st.ps_seen.insert(addr); // RSX_AA_POST_STABLE
++					ps_add(st, addr); // RSX_AA_POST_STABLE
 +				}
 +			}
 +			if (mh && (mh->any != any || mh->hit != hit)) g_dm.jd.bad++;

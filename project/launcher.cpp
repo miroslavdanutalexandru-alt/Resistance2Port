@@ -542,6 +542,12 @@ static void register_testing_options()
                "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
                "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
                "R2_PUSH_DELTA", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+    // VKR2Upscaler.cpp jd_has / ps_add: cached jittered-content lookups in the DLSS/FSR draw hooks (R2_AA_HOOK_FAST)
+    add_option(SEC_PC, "t_aahookfast", "Cheaper DLSS/FSR work per draw  (performance, test)",
+               "With DLSS / FSR / XeSS on, every draw asks whether the images it reads or tests against hold jittered "
+               "content. These answers are now remembered for the rest of the frame instead of being looked up again on "
+               "every draw. Same answers, same picture. Only matters with an upscaler on. Off: looked up every draw, as before.",
+               "R2_AA_HOOK_FAST", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
     // RSXZCULL.cpp ZCULL_control::write: wake the guest's parked report poll (RSX_OCC_WAKE)
     add_option(SEC_PC, "t_occ_wake", "Wake the game when a visibility check is ready  (performance)",
                "When the game waits for a visibility (occlusion) result it sleeps in short naps and only looked again "
