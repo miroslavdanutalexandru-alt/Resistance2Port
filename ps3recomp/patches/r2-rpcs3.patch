@@ -5114,10 +5114,10 @@ index 1945869..df5a1d7 100644
  		// wpos equation is now as follows (ignoring pixel center offset):
  		// wpos.y = (frag_coord / resolution_scale) * ((window_origin!=top)?-1.: 1.) + ((window_origin!=top)? window_height : 0)
 diff --git a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
-index af17bac..88877cb 100644
+index af17bac..bd4fc10 100644
 --- a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 +++ b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
-@@ -9,17 +9,149 @@
+@@ -9,17 +9,151 @@
  #include "Emu/RSX/RSXThread.h"
  #include "Emu/RSX/rsx_methods.h"
  #include "Emu/system_config.h"
@@ -5217,6 +5217,8 @@ index af17bac..88877cb 100644
 +			const usz count = (g_r3_fp_snap.size() - g_r3_fp_snap_start) / 16;
 +			const u8* l = live + g_r3_fp_snap_start;
 +			const u8* r = snap + g_r3_fp_snap_start;
++			// RSX_FP_FLOWCTRL_20173: flow-control instructions have no constant slot to skip (RPCS3 #20173)
++			const bool fc_fix = program_hash_util::fragment_program_utils::flowctrl_fix_20173();
 +			for (usz i = 0; i < count; i++)
 +			{
 +				if (std::memcmp(l + i * 16, r + i * 16, 16) != 0)
@@ -5224,7 +5226,7 @@ index af17bac..88877cb 100644
 +					return false;
 +				}
 +
-+				if (program_hash_util::fragment_program_utils::is_any_src_constant(v128::loadu(r + i * 16)))
++				if (program_hash_util::fragment_program_utils::has_constant_slot(v128::loadu(r + i * 16), fc_fix))
 +				{
 +					i++;
 +				}
@@ -5267,7 +5269,7 @@ index af17bac..88877cb 100644
  	static bool evaluate_programmable_blending_state(rsx::context* ctx, u32& fragment_ctrl)
  	{
  		const bool is_blend_config_dirty = ctx->graphics_state.test(rsx::blend_config_dirty);
-@@ -303,6 +435,12 @@ namespace rsx
+@@ -303,6 +437,12 @@ namespace rsx
  					{
  						depth_buffer_unused = false;
  					}
@@ -5280,7 +5282,7 @@ index af17bac..88877cb 100644
  				}
  			}
  
-@@ -316,6 +454,50 @@ namespace rsx
+@@ -316,6 +456,50 @@ namespace rsx
  			fmt::throw_exception("Unknown framebuffer context 0x%x", static_cast<u32>(context));
  		}
  
@@ -5331,7 +5333,7 @@ index af17bac..88877cb 100644
  		// Swizzled render does tight packing of bytes
  		bool packed_render = false;
  		u32 minimum_color_pitch = 64u;
-@@ -1000,12 +1182,29 @@ namespace rsx
+@@ -1000,12 +1184,29 @@ namespace rsx
  		auto data_ptr = vm::base(rsx::get_address(m_ctx, program_offset, program_location));
  		m_ctx->program.fp_metadata = program_hash_util::fragment_program_utils::analyse_fragment_program(data_ptr);
  
@@ -5361,7 +5363,7 @@ index af17bac..88877cb 100644
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.fragment_textures_dirty & m_ctx->program.fp_metadata.referenced_textures_mask)
-@@ -1046,6 +1245,8 @@ namespace rsx
+@@ -1046,6 +1247,8 @@ namespace rsx
  		);
  
  		m_ctx->program.vertex_program.texture_state.import(m_ctx->program.vp_texture_state, m_ctx->program.vp_metadata.referenced_textures_mask);
@@ -5370,7 +5372,7 @@ index af17bac..88877cb 100644
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.vertex_textures_dirty & m_ctx->program.vp_metadata.referenced_textures_mask)
-@@ -1056,7 +1257,69 @@ namespace rsx
+@@ -1056,7 +1259,69 @@ namespace rsx
  
  	void graph_engine::analyse_current_rsx_pipeline()
  	{
@@ -5441,7 +5443,7 @@ index af17bac..88877cb 100644
  
  		if (u32 export_ctrl = get_fragment_program_export_config();
  			(m_ctx->program.fragment_program.ctrl & fs_export_config_mask) != export_ctrl)
-@@ -1069,8 +1332,78 @@ namespace rsx
+@@ -1069,8 +1334,78 @@ namespace rsx
  			m_ctx->graphics_state.set(rsx::pipeline_state::fragment_program_state_dirty);
  		}
  
@@ -5520,7 +5522,7 @@ index af17bac..88877cb 100644
  	}
  
  	void graph_engine::get_current_vertex_program(const std::array<std::unique_ptr<rsx::sampled_image_descriptor_base>, rsx::limits::vertex_textures_count>& sampler_descriptors)
-@@ -1148,6 +1481,10 @@ namespace rsx
+@@ -1148,6 +1483,10 @@ namespace rsx
  		m_ctx->program.fragment_program.ctrl &= fs_export_config_mask;
  		m_ctx->program.fragment_program.ctrl |= REGS(m_ctx)->shader_control() & (CELL_GCM_SHADER_CONTROL_32_BITS_EXPORTS | CELL_GCM_SHADER_CONTROL_DEPTH_EXPORT | RSX_SHADER_CONTROL_USES_KIL);
  		m_ctx->program.fragment_program.texcoord_control_mask = REGS(m_ctx)->texcoord_control_mask();
@@ -5531,7 +5533,7 @@ index af17bac..88877cb 100644
  		m_ctx->program.fragment_program.two_sided_lighting = REGS(m_ctx)->two_side_light_en();
  		m_ctx->program.fragment_program.mrt_buffers_count = rsx::utility::get_mrt_buffers_count(REGS(m_ctx)->surface_color_target());
  
-@@ -1447,7 +1784,9 @@ namespace rsx
+@@ -1447,7 +1786,9 @@ namespace rsx
  			return false;
  		}
  
@@ -7898,10 +7900,59 @@ index e4b8cec..617a3c9 100644
  	// Quantize and compare
  	if (abs(srcDepth - dstDepth) < (1.f / scale))
 diff --git a/rpcs3/Emu/RSX/Program/ProgramStateCache.cpp b/rpcs3/Emu/RSX/Program/ProgramStateCache.cpp
-index ae6a3bd..bbec7c7 100644
+index ae6a3bd..87b11b4 100644
 --- a/rpcs3/Emu/RSX/Program/ProgramStateCache.cpp
 +++ b/rpcs3/Emu/RSX/Program/ProgramStateCache.cpp
-@@ -504,6 +504,9 @@ fragment_program_utils::fragment_program_metadata fragment_program_utils::analys
+@@ -5,6 +5,7 @@
+ #include "Emu/RSX/Core/RSXDriverState.h"
+ #include "util/sysinfo.hpp"
+ 
++#include <cstdlib>
+ #include <stack>
+ 
+ #if defined(ARCH_X64)
+@@ -421,16 +422,23 @@ bool fragment_program_utils::is_any_src_constant(v128 sourceOperand)
+ 	return (sourceOperand._u32[1] & 0x300) == 0x200 || (static_cast<u32>(masked) == 0x200 || static_cast<u32>(masked >> 32) == 0x200);
+ }
+ 
++bool fragment_program_utils::flowctrl_fix_20173()
++{
++	static const bool on = [] { const char* e = std::getenv("RSX_FP_FLOWCTRL_20173"); return !e || !*e || e[0] != '0'; }();
++	return on;
++}
++
+ usz fragment_program_utils::get_fragment_program_ucode_size(const void* ptr)
+ {
+ 	const auto instBuffer = ptr;
++	const bool fc_fix = flowctrl_fix_20173();
+ 	usz instIndex = 0;
+ 	while (true)
+ 	{
+ 		const v128 inst = v128::loadu(instBuffer, instIndex);
+ 		const bool end = (inst._u32[0] >> 8) & 0x1;
+ 
+-		if (is_any_src_constant(inst))
++		if (has_constant_slot(inst, fc_fix))
+ 		{
+ 			instIndex += 2;
+ 			if (end)
+@@ -474,11 +482,14 @@ fragment_program_utils::fragment_program_metadata fragment_program_utils::analys
+ 		index++;
+ 	}
+ 
++	const bool fc_fix = flowctrl_fix_20173();
+ 	while (true)
+ 	{
+ 		const auto inst = v128::loadu(instBuffer, index);
+ 		const auto d0 = OPDEST::from_be32(inst._u32[0]);
+-		const auto opcode = static_cast<rsx::assembler::FP_opcode>(d0.opcode);
++		// RPCS3 #20173: include opcode_hi (SRC1 bit 31) so the flow-control opcodes (0x40+) are recognised
++		const u32 opcode_hi = fc_fix ? (inst._u32[2] >> 23u) & 0x1u : 0u;
++		const auto opcode = static_cast<rsx::assembler::FP_opcode>(d0.opcode | (opcode_hi << 6));
+ 
+ 		switch (opcode)
+ 		{
+@@ -504,6 +515,9 @@ fragment_program_utils::fragment_program_metadata fragment_program_utils::analys
  		case RSX_FP_OPCODE_UPG:
  			result.has_pack_instructions = true;
  			break;
@@ -7911,7 +7962,36 @@ index ae6a3bd..bbec7c7 100644
  		case RSX_FP_OPCODE_BRK:
  		case RSX_FP_OPCODE_CAL:
  		case RSX_FP_OPCODE_IFE:
-@@ -577,6 +580,7 @@ usz fragment_program_storage_hash::operator()(const RSXFragmentProgram& program)
+@@ -518,9 +532,10 @@ fragment_program_utils::fragment_program_metadata fragment_program_utils::analys
+ 			break;
+ 		}
+ 
+-		if (is_any_src_constant(inst))
++		if (has_constant_slot(inst, fc_fix))
+ 		{
+ 			// Instruction references constant, skip one slot occupied by data
++			// NOTE: Data slots are not skipped by flow-control instructions
+ 			index++;
+ 			result.program_constants_buffer_length += 16;
+ 		}
+@@ -548,6 +563,7 @@ usz fragment_program_utils::get_fragment_program_ucode_hash(const RSXFragmentPro
+ 
+ 	// Checksum as hash with rotated data
+ 	const void* instbuffer = program.get_data();
++	const bool fc_fix = fragment_program_utils::flowctrl_fix_20173();
+ 	usz acc0 = 0;
+ 	usz acc1 = 0;
+ 	for (int instIndex = 0; instIndex < static_cast<int>(program.ucode_length / 16); instIndex++)
+@@ -558,7 +574,7 @@ usz fragment_program_utils::get_fragment_program_ucode_hash(const RSXFragmentPro
+ 		const usz tmp1 = std::rotr(inst._u64[1], (instIndex * 2) + 1);
+ 		acc1 += tmp1;
+ 		// Skip constants
+-		if (fragment_program_utils::is_any_src_constant(inst))
++		if (fragment_program_utils::has_constant_slot(inst, fc_fix))
+ 			instIndex++;
+ 
+ 	}
+@@ -577,6 +593,7 @@ usz fragment_program_storage_hash::operator()(const RSXFragmentProgram& program)
  		program.texture_state.redirected_textures,
  		program.texture_state.multisampled_textures,
  		program.texcoord_control_mask,
@@ -7919,7 +7999,24 @@ index ae6a3bd..bbec7c7 100644
  		program.mrt_buffers_count
  	};
  	const usz metadata_hash = rpcs3::hash_array(state_params);
-@@ -628,6 +632,7 @@ bool fragment_program_compare::compare_properties(const RSXFragmentProgram& bina
+@@ -604,6 +621,7 @@ bool fragment_program_compare::operator()(const RSXFragmentProgram& binary1, con
+ 		return compare_fragment_program_ucode_512(instBuffer1, instBuffer2, binary1.ucode_length / 16);
+ 	}
+ #endif
++	const bool fc_fix = fragment_program_utils::flowctrl_fix_20173();
+ 	for (usz instIndex = 0; instIndex < (binary1.ucode_length / 16); instIndex++)
+ 	{
+ 		const auto inst1 = v128::loadu(instBuffer1, instIndex);
+@@ -615,7 +633,7 @@ bool fragment_program_compare::operator()(const RSXFragmentProgram& binary1, con
+ 		}
+ 
+ 		// Skip constants
+-		if (fragment_program_utils::is_any_src_constant(inst1))
++		if (fragment_program_utils::has_constant_slot(inst1, fc_fix))
+ 			instIndex++;
+ 	}
+ 	
+@@ -628,6 +646,7 @@ bool fragment_program_compare::compare_properties(const RSXFragmentProgram& bina
  		binary1.ctrl == binary2.ctrl &&
  		binary1.texture_state == binary2.texture_state &&
  		binary1.texcoord_control_mask == binary2.texcoord_control_mask &&
@@ -7927,7 +8024,7 @@ index ae6a3bd..bbec7c7 100644
  		binary1.two_sided_lighting == binary2.two_sided_lighting &&
  		binary1.mrt_buffers_count == binary2.mrt_buffers_count;
  }
-@@ -763,6 +768,7 @@ namespace rsx
+@@ -763,6 +782,7 @@ namespace rsx
  		cache->m_cached_fp_properties.ctrl = ref.ctrl;
  		cache->m_cached_fp_properties.texture_state = ref.texture_state;
  		cache->m_cached_fp_properties.texcoord_control_mask = ref.texcoord_control_mask;
@@ -7936,7 +8033,7 @@ index ae6a3bd..bbec7c7 100644
  		cache->m_cached_fp_properties.mrt_buffers_count = ref.mrt_buffers_count;
  	}
 diff --git a/rpcs3/Emu/RSX/Program/ProgramStateCache.h b/rpcs3/Emu/RSX/Program/ProgramStateCache.h
-index c3d0821..d86846e 100644
+index c3d0821..555498f 100644
 --- a/rpcs3/Emu/RSX/Program/ProgramStateCache.h
 +++ b/rpcs3/Emu/RSX/Program/ProgramStateCache.h
 @@ -7,10 +7,13 @@
@@ -7961,7 +8058,25 @@ index c3d0821..d86846e 100644
  			bool is_nop_shader;           // Does this affect Z-pass testing???
  		};
  
-@@ -207,7 +211,16 @@ protected:
+@@ -69,6 +73,17 @@ namespace program_hash_util
+ 
+ 		static bool is_any_src_constant(v128 sourceOperand);
+ 
++		// PORT: RSX_FP_FLOWCTRL_20173 (default on, 0 = old): RPCS3 #20173. Flow-control instructions (opcode_hi set:
++		// BRK/CAL/IFE/LOOP/REP/RET) are never followed by an inline constant data slot, even when a source field
++		// looks like a constant reference. Read once.
++		static bool flowctrl_fix_20173();
++
++		// True when the instruction is followed by an inline constant data slot
++		static bool has_constant_slot(v128 inst, bool flowctrl_fix)
++		{
++			return !(flowctrl_fix && (inst._u32[2] & 0x800000)) && is_any_src_constant(inst);
++		}
++
+ 		static usz get_fragment_program_ucode_size(const void* ptr);
+ 
+ 		static fragment_program_metadata analyse_fragment_program(const void* ptr);
+@@ -207,7 +222,16 @@ protected:
  	shared_mutex m_decompiler_mutex;
  
  	atomic_t<usz> m_next_id = 0;
@@ -7979,7 +8094,7 @@ index c3d0821..d86846e 100644
  
  	binary_to_vertex_program m_vertex_shader_cache;
  	binary_to_fragment_program m_fragment_shader_cache;
-@@ -219,6 +232,40 @@ protected:
+@@ -219,6 +243,40 @@ protected:
  	fragment_program_type __null_fragment_program;
  	pipeline_storage_type __null_pipeline_handle;
  
@@ -8020,7 +8135,7 @@ index c3d0821..d86846e 100644
  	/// bool here to inform that the program was preexisting.
  	std::tuple<const vertex_program_type&, bool> search_vertex_program(
  		rsx::program_cache_hint_t* cache_hint,
-@@ -321,23 +368,40 @@ public:
+@@ -321,23 +379,40 @@ public:
  		const bool already_existing_vertex_program = std::get<1>(vp_search);
  		const vertex_program_type& vertex_program = std::get<0>(vp_search);
  		const fragment_program_type& fragment_program = std::get<0>(fp_search);
@@ -8063,7 +8178,7 @@ index c3d0821..d86846e 100644
  		{
  			std::lock_guard lock(m_pipeline_mutex);
  
-@@ -345,47 +409,109 @@ public:
+@@ -345,47 +420,109 @@ public:
  			if (const auto I = m_storage.find(key); I != m_storage.end())
  			{
  				m_cache_miss_flag = (I->second == __null_pipeline_handle);
@@ -8179,7 +8294,7 @@ index c3d0821..d86846e 100644
  				pipe_result = std::move(pipeline);
  				return pipe_result.get();
  			};
-@@ -394,7 +520,7 @@ public:
+@@ -394,7 +531,7 @@ public:
  		auto result = backend_traits::build_pipeline(
  			vertex_program,                 // VS, must already be decompiled and recompiled above
  			fragment_program,               // FS, must already be decompiled and recompiled above
@@ -8188,13 +8303,81 @@ index c3d0821..d86846e 100644
  			compile_async,                  // Allow asynchronous compilation
  			callback,                       // Insertion and notification callback
  			std::forward<Args>(args)...);   // Other arguments
-@@ -422,5 +548,6 @@ public:
+@@ -422,5 +559,6 @@ public:
  		m_fragment_shader_cache.clear();
  		m_vertex_shader_cache.clear();
  		m_storage.clear();
 +		m_r2_cold_pending.clear();
  	}
  };
+diff --git a/rpcs3/Emu/RSX/Program/ProgramStateCache512.h b/rpcs3/Emu/RSX/Program/ProgramStateCache512.h
+index a984ff7..9ec9a1d 100644
+--- a/rpcs3/Emu/RSX/Program/ProgramStateCache512.h
++++ b/rpcs3/Emu/RSX/Program/ProgramStateCache512.h
+@@ -193,7 +193,7 @@ constexpr auto fragment_512_table = []
+ }();
+ static_assert(sizeof(fragment_512_table) == 2048);
+ 
+-static AVX512_ICL_FUNC u32 fragment_constant_slots(__m512i lo, __m512i hi)
++static AVX512_ICL_FUNC u32 fragment_constant_slots(__m512i lo, __m512i hi, bool flowctrl_fix)
+ {
+ 	// Candidate instruction slots
+ 	const auto lo_types = _mm512_and_si512(lo, _mm512_set1_epi32(0x300));
+@@ -207,8 +207,17 @@ static AVX512_ICL_FUNC u32 fragment_constant_slots(__m512i lo, __m512i hi)
+ 	// We then need to OR bit 3 back into the result
+ 	const u32 candidateBits = ((matches & 0x66666666u) + 0x66666666u) | matches;
+ 
++	// PORT: RSX_FP_FLOWCTRL_20173 (RPCS3 #20173): flow control instructions cannot have a data slot
++	u32 flowControlBits = 0;
++	if (flowctrl_fix)
++	{
++		const u32 lo_flow_ctl = _mm512_mask_test_epi32_mask(0x4444, lo, _mm512_set1_epi32(0x800000));
++		const u32 hi_flow_ctl = _mm512_mask_test_epi32_mask(0x4444, hi, _mm512_set1_epi32(0x800000));
++		flowControlBits = (lo_flow_ctl | (hi_flow_ctl << 16u)) << 1u;
++	}
++
+ 	// Returns a value we can use to lookup into the table
+-	return _pext_u32(candidateBits, 0x88888888u);
++	return _pext_u32(candidateBits & ~flowControlBits, 0x88888888u);
+ }
+ 
+ static AVX512_ICL_FUNC NEVER_INLINE usz get_fragment_program_ucode_hash_512(const RSXFragmentProgram& program)
+@@ -224,6 +233,8 @@ static AVX512_ICL_FUNC NEVER_INLINE usz get_fragment_program_ucode_hash_512(cons
+ 	__m512i rotMask1 = _mm512_set_epi64(15, 14, 13, 12, 11, 10, 9, 8);
+ 	const __m512i rotMaskAdd = _mm512_set_epi64(16, 16, 16, 16, 16, 16, 16, 16);
+ 
++	const bool fc_fix = program_hash_util::fragment_program_utils::flowctrl_fix_20173();
++
+ 	// Carry skips a constant slot belonging to the previous group
+ 	u32 carry = 0;
+ 
+@@ -245,7 +256,7 @@ static AVX512_ICL_FUNC NEVER_INLINE usz get_fragment_program_ucode_hash_512(cons
+ 		const __m512i load1 = _mm512_maskz_loadu_epi64(static_cast<__mmask8>(mask >> 8), instPtr + highOffset);
+ 
+ 		// For which slots do we decode with a constant reference?
+-		const u32 flags = fragment_constant_slots(load0, load1);
++		const u32 flags = fragment_constant_slots(load0, load1, fc_fix);
+ 
+ 		// Resolve possible conflicts from constants decoded as valid instruction
+ 		// Results with carry from previous iteration select the other half of the table
+@@ -272,6 +283,8 @@ static AVX512_ICL_FUNC NEVER_INLINE bool compare_fragment_program_ucode_512(cons
+ 	const u8* instBuffer1 = static_cast<const u8*>(lhs);
+ 	const u8* instBuffer2 = static_cast<const u8*>(rhs);
+ 
++	const bool fc_fix = program_hash_util::fragment_program_utils::flowctrl_fix_20173();
++
+ 	// Carry skips a constant slot belonging to the previous group
+ 	u32 carry = 0;
+ 	usz instIndex = 0;
+@@ -295,7 +308,7 @@ static AVX512_ICL_FUNC NEVER_INLINE bool compare_fragment_program_ucode_512(cons
+ 		const __m512i load3 = _mm512_maskz_loadu_epi64(static_cast<__mmask8>(mask >> 8), instBuffer2 + instIndex * 16 + highOffset);
+ 
+ 		// For which slots do we decode with a constant reference?
+-		const u32 flags = fragment_constant_slots(load0, load2);
++		const u32 flags = fragment_constant_slots(load0, load2, fc_fix);
+ 
+ 		// Resolve possible conflicts from constants decoded as valid instruction
+ 		// Results with carry from previous iteration select the other half of the table
 diff --git a/rpcs3/Emu/RSX/Program/RSXFragmentProgram.h b/rpcs3/Emu/RSX/Program/RSXFragmentProgram.h
 index 7cab474..da22f2f 100644
 --- a/rpcs3/Emu/RSX/Program/RSXFragmentProgram.h
