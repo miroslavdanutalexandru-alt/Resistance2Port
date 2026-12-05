@@ -400,6 +400,12 @@ static void register_testing_options()
                "to Full (all). On: small effect images that share memory with a shadow map stay at the normal scale, so "
                "the light passes read the shadow map correctly. Off: the old scaling (the dark characters can come back).",
                "RSX_FX_SMAP_SKIP", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Gfx.cpp RSX_FX_SMAP_ALL (half-size effect / 4-sample targets over shadow-map memory)
+    add_option(SEC_PC, "t_fxsmap_all", "Dark clothes fix  (half-size effects)",
+               "Soldiers' clothes or bodies nearly black in sunlight (The Bay) with Effects resolution Full or Original, "
+               "or with the Dark characters fix already on. On: half-size effect images and 4-sample images that share "
+               "memory with a shadow map also stay at the normal scale. Off: only the quarter-size ones (the old fix).",
+               "RSX_FX_SMAP_ALL", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // rsx_cache.h / VKR2Preload.cpp R2_PIPE_RECENT (recent pipeline working set first)
     add_option(SEC_PC, "t_pipe_recent", "Faster start: recent shaders first  (try)",
                "\"Compiling shaders\" at start links every pipeline in the shader cache before the game starts, which "

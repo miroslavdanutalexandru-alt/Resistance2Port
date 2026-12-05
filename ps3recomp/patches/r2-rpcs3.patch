@@ -25106,10 +25106,10 @@ index 0000000..4cf37ad
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..dd6dd7f
+index 0000000..3856a51
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,2918 @@
+@@ -0,0 +1,2943 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -26025,6 +26025,18 @@ index 0000000..dd6dd7f
 +		return on;
 +	}
 +
++	// RSX_FX_SMAP_ALL (default 1, 0 = quarter-size targets only): the same protection for every scaled colour target,
++	// not only RSX_FX_FULLRES=2's quarter-size ones. RSX_FX_FULLRES=1 scales the half-size effect targets x2 and
++	// RSX_AA_SAMPLE_RES (on by default since 0.3.0, any effects setting) scales 4-sample targets x2; with those the
++	// shadow maps were not even recorded (only at RSX_FX_FULLRES=2), so a half-size target over shadow-map memory was
++	// scaled unchecked: soldiers' clothes near-black in The Bay with "Effects resolution: Full" and the dark-characters
++	// fix on. Shadow maps are now recorded whenever any effect scaling can apply.
++	bool fx_smap_all_on()
++	{
++		static const bool on = [] { const char* e = std::getenv("RSX_FX_SMAP_ALL"); return !e || !*e || std::atoi(e) != 0; }();
++		return on;
++	}
++
 +	void smap_note(u32 addr, u32 pitch, u32 w, u32 h, u32 frame)
 +	{
 +		const u32 lo = addr, hi = addr + std::max(pitch, w * 2u) * h;
@@ -26201,7 +26213,7 @@ index 0000000..dd6dd7f
 +	st.cur_w = L.width;
 +	st.cur_h = L.height;
 +
-+	if (c.fx >= 2 && fx_smap_skip_on() && L.zeta_address && layout_depth_only(L) &&
++	if ((c.fx >= 2 || (fx_smap_all_on() && (c.fx >= 1 || c.aa_samples))) && fx_smap_skip_on() && L.zeta_address && layout_depth_only(L) &&
 +		(L.depth_format == rsx::surface_depth_format2::z16_uint || L.depth_format == rsx::surface_depth_format2::z16_float) &&
 +		L.width && L.height && L.width <= 2048 && L.height <= 2048)
 +		smap_note(L.zeta_address, L.zeta_pitch, L.width, L.height, st.frame);
@@ -26297,6 +26309,19 @@ index 0000000..dd6dd7f
 +			}
 +			k = 1;
 +		}
++	}
++	// RSX_FX_SMAP_ALL: x2 effect / 4-sample targets over shadow-map memory keep the global scale as well
++	if (k == 2 && !shadow && color && fx_smap_skip_on() && fx_smap_all_on() &&
++		smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, aa_full ? L.height * 2u : L.height, st.frame))
++	{
++		static u32 logged_skip2 = 0;
++		if (logged_skip2 < 4)
++		{
++			logged_skip2++;
++			gxlog("%s target %ux%u (color 0x%08x) shares memory with a shadow map: kept at %u%% (RSX_FX_SMAP_ALL=0: x2)",
++				aa_full ? "4-sample" : "effect", L.width, L.height, L.color_addresses[0], st.saved.scale_percent);
++		}
++		k = 1;
 +	}
 +	if (k <= 1)
 +	{
