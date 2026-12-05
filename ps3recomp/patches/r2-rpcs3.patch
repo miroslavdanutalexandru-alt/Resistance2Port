@@ -5114,14 +5114,17 @@ index 1945869..df5a1d7 100644
  		// wpos equation is now as follows (ignoring pixel center offset):
  		// wpos.y = (frag_coord / resolution_scale) * ((window_origin!=top)?-1.: 1.) + ((window_origin!=top)? window_height : 0)
 diff --git a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
-index af17bac..050f50c 100644
+index af17bac..191b976 100644
 --- a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 +++ b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
-@@ -9,17 +9,119 @@
+@@ -9,17 +9,149 @@
  #include "Emu/RSX/RSXThread.h"
  #include "Emu/RSX/rsx_methods.h"
  #include "Emu/system_config.h"
 +#include "Emu/RSX/port_prof.h" // R2PORT
++#include "Emu/RSX/port_diag.h" // R2PORT: RSX_NULL_FS statistics (PORT_DIAG=1)
++
++#include <chrono>
  
  #include "Emu/RSX/NV47/HW/context_accessors.define.h"
  
@@ -5141,6 +5144,33 @@ index af17bac..050f50c 100644
  		RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING |
  		RSX_SHADER_CONTROL_EMULATE_DEPTH_RANGE;
  
++	// R2PORT: RSX_NULL_FS=1 (default 0 = off, upstream behaviour). The idea of upstream RPCS3 PR #19786 (desire, "rsx: Use a
++	// shared null fragment program when its output cannot reach the framebuffer", GPL-2.0). A draw whose colour writes
++	// reach no attachment (no colour target, or a colour mask of 0 on every bound target) and whose fragment program
++	// cannot change coverage or depth binds one shared empty program instead: depth-only / shadow-map / stencil-marking
++	// passes then skip the game's shading work, texture binds and constant uploads. Kept on the guest program: KIL in
++	// the ucode or the shader control register, depth export, alpha test, alpha to coverage, polygon stipple, texture
++	// alpha kill on a referenced unit, and the export-config bits (emulated depth compare / depth range, programmable
++	// blending), which all discard or write depth in the shader. Port hooks that add work to the fragment shader do it
++	// from the program's control bits (R3 RSX_EQ_SKIN_ID owner stamp) or on the pipeline variant (R2/R3 DLSS objmv
++	// onepass), so they run on the null program unchanged; the ucode-matched ones (water SSR, native bloom, soft-shadow
++	// PCF) only concern draws that write colour, which never take this path.
++	namespace
++	{
++		bool null_fs_on()
++		{
++			static const bool on = [] { const char* e = std::getenv("RSX_NULL_FS"); return e && *e && *e != '0'; }();
++			return on;
++		}
++
++		// PORT_DIAG=1: 5 s statistics line (draws on the null program, guest/null swaps)
++		struct null_fs_stats_t
++		{
++			u64 draws = 0, null_draws = 0, swaps = 0, kept_kil = 0, kept_rop = 0;
++			std::chrono::steady_clock::time_point t0{};
++		} g_null_fs_stats;
++	}
++
 +	// R2PORT (from the R3 port): snapshot of the fragment program ucode the current program state was analysed from.
 +	// Resistance 2 and 3 re-send SET_SHADER_PROGRAM (and INVALIDATE_L2) for the program that is already bound, typically
 +	// after patching its embedded constants; upstream re-analyses it and drops the program cache hint every time
@@ -5237,7 +5267,7 @@ index af17bac..050f50c 100644
  	static bool evaluate_programmable_blending_state(rsx::context* ctx, u32& fragment_ctrl)
  	{
  		const bool is_blend_config_dirty = ctx->graphics_state.test(rsx::blend_config_dirty);
-@@ -303,6 +405,12 @@ namespace rsx
+@@ -303,6 +435,12 @@ namespace rsx
  					{
  						depth_buffer_unused = false;
  					}
@@ -5250,7 +5280,7 @@ index af17bac..050f50c 100644
  				}
  			}
  
-@@ -316,6 +424,50 @@ namespace rsx
+@@ -316,6 +454,50 @@ namespace rsx
  			fmt::throw_exception("Unknown framebuffer context 0x%x", static_cast<u32>(context));
  		}
  
@@ -5301,15 +5331,37 @@ index af17bac..050f50c 100644
  		// Swizzled render does tight packing of bytes
  		bool packed_render = false;
  		u32 minimum_color_pitch = 64u;
-@@ -1006,6 +1158,7 @@ namespace rsx
+@@ -1000,12 +1182,29 @@ namespace rsx
+ 		auto data_ptr = vm::base(rsx::get_address(m_ctx, program_offset, program_location));
+ 		m_ctx->program.fp_metadata = program_hash_util::fragment_program_utils::analyse_fragment_program(data_ptr);
+ 
++		// R2PORT: RSX_NULL_FS. The guest program's facts are kept for the per-draw re-check; the snapshot (R2_FP_REBIND)
++		// and the DMA overlap check keep using the guest ucode.
++		void* const guest_ptr = data_ptr;
++		const u32 guest_start = m_ctx->program.fp_metadata.program_start_offset;
++		m_guest_fp_total = m_ctx->program.fp_metadata.program_ucode_length + guest_start;
++		m_guest_fp_textures = m_ctx->program.fp_metadata.referenced_textures_mask;
++		m_guest_fp_kil = m_ctx->program.fp_metadata.has_kil_instructions;
++		m_null_fs = null_fs_on() && null_fs_eligible(m_guest_fp_textures, m_guest_fp_kil);
++		if (m_null_fs)
++		{
++			// One END instruction (the program PR #19786 uses): every such draw shares one program / pipeline
++			alignas(16) static constexpr u32 s_null_program[4] = { 0x100, 0, 0, 0 };
++			data_ptr = const_cast<u32*>(s_null_program);
++			m_ctx->program.fp_metadata = program_hash_util::fragment_program_utils::analyse_fragment_program(data_ptr);
++		}
++
+ 		m_ctx->program.fragment_program.data = (static_cast<u8*>(data_ptr) + m_ctx->program.fp_metadata.program_start_offset);
+ 		m_ctx->program.fragment_program.offset = program_offset + m_ctx->program.fp_metadata.program_start_offset;
+ 		m_ctx->program.fragment_program.ucode_length = m_ctx->program.fp_metadata.program_ucode_length;
  		m_ctx->program.fragment_program.total_length = m_ctx->program.fp_metadata.program_ucode_length + m_ctx->program.fp_metadata.program_start_offset;
  		m_ctx->program.fragment_program.texture_state.import(m_ctx->program.fp_texture_state, m_ctx->program.fp_metadata.referenced_textures_mask);
  		m_ctx->program.fragment_program.valid = true;
-+		r3_fp_snapshot(data_ptr, m_ctx->program.fp_metadata.program_start_offset, m_ctx->program.fragment_program.total_length); // R2PORT
++		r3_fp_snapshot(guest_ptr, guest_start, m_guest_fp_total); // R2PORT
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.fragment_textures_dirty & m_ctx->program.fp_metadata.referenced_textures_mask)
-@@ -1046,6 +1199,8 @@ namespace rsx
+@@ -1046,6 +1245,8 @@ namespace rsx
  		);
  
  		m_ctx->program.vertex_program.texture_state.import(m_ctx->program.vp_texture_state, m_ctx->program.vp_metadata.referenced_textures_mask);
@@ -5318,7 +5370,7 @@ index af17bac..050f50c 100644
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.vertex_textures_dirty & m_ctx->program.vp_metadata.referenced_textures_mask)
-@@ -1056,7 +1211,69 @@ namespace rsx
+@@ -1056,7 +1257,69 @@ namespace rsx
  
  	void graph_engine::analyse_current_rsx_pipeline()
  	{
@@ -5389,15 +5441,84 @@ index af17bac..050f50c 100644
  
  		if (u32 export_ctrl = get_fragment_program_export_config();
  			(m_ctx->program.fragment_program.ctrl & fs_export_config_mask) != export_ctrl)
-@@ -1069,6 +1286,7 @@ namespace rsx
+@@ -1069,8 +1332,76 @@ namespace rsx
  			m_ctx->graphics_state.set(rsx::pipeline_state::fragment_program_state_dirty);
  		}
  
++		// R2PORT: RSX_NULL_FS. Colour masks, targets, alpha test... change without a ucode change: swap between the guest
++		// program and the null program when the decision flips (re-analysed from guest memory by prefetch_fragment_program).
++		if (null_fs_on())
++		{
++			if (m_ctx->program.fragment_program.valid &&
++				!m_ctx->graphics_state.test(rsx::pipeline_state::fragment_program_ucode_dirty) &&
++				null_fs_eligible(m_guest_fp_textures, m_guest_fp_kil) != m_null_fs)
++			{
++				m_ctx->graphics_state.set(rsx::pipeline_state::fragment_program_ucode_dirty);
++				m_ctx->program.cache_hint.invalidate(rsx::pipeline_state::fragment_program_ucode_dirty);
++				if (port_diag()) g_null_fs_stats.swaps++;
++			}
++		}
++
 +		r2prof::scope_x r2_an(r2prof::prog_analyse_ns); // R2PORT
  		prefetch_vertex_program();
  		prefetch_fragment_program();
++
++		if (null_fs_on() && port_diag()) [[unlikely]]
++		{
++			auto& s = g_null_fs_stats;
++			s.draws++;
++			if (m_null_fs) s.null_draws++;
++			const auto now = std::chrono::steady_clock::now();
++			if (s.t0 == std::chrono::steady_clock::time_point{}) s.t0 = now;
++			else if (now - s.t0 >= std::chrono::seconds(5))
++			{
++				std::fprintf(stderr, "[nullfs] 5 s: %llu of %llu draws (%.1f%%) on the shared null fragment program, %llu guest/null swaps; "
++					"colourless draws kept on the guest program: %llu KIL, %llu alpha test / A2C / stipple / alpha kill / depth export\n",
++					static_cast<unsigned long long>(s.null_draws), static_cast<unsigned long long>(s.draws),
++					s.draws ? 100.0 * static_cast<double>(s.null_draws) / static_cast<double>(s.draws) : 0.0,
++					static_cast<unsigned long long>(s.swaps), static_cast<unsigned long long>(s.kept_kil), static_cast<unsigned long long>(s.kept_rop));
++				s = {};
++				s.t0 = now;
++			}
++		}
++	}
++
++	bool graph_engine::null_fs_eligible(u32 guest_textures_mask, bool guest_has_kil) const
++	{
++		const auto regs = REGS(m_ctx);
++		for (const auto& index : rsx::utility::get_rtt_indexes(regs->surface_color_target()))
++		{
++			if (regs->color_write_enabled(index))
++			{
++				return false;
++			}
++		}
++
++		// The colour output is unused from here on: only coverage and depth could still depend on the program
++		if (guest_has_kil || (regs->shader_control() & RSX_SHADER_CONTROL_USES_KIL))
++		{
++			if (port_diag()) g_null_fs_stats.kept_kil++;
++			return false;
++		}
++
++		bool keep = (regs->shader_control() & CELL_GCM_SHADER_CONTROL_DEPTH_EXPORT) ||
++			regs->alpha_test_enabled() ||
++			regs->msaa_alpha_to_coverage_enabled() ||
++			regs->polygon_stipple_enabled() ||
++			(m_ctx->program.fragment_program.ctrl & fs_export_config_mask);
++
++		for (u32 textures_ref = guest_textures_mask, i = 0; textures_ref && !keep; textures_ref >>= 1, ++i)
++		{
++			const auto& tex = regs->fragment_textures[i];
++			keep = (textures_ref & 1) && tex.enabled() && tex.alpha_kill_enabled();
++		}
++
++		if (keep && port_diag()) g_null_fs_stats.kept_rop++;
++		return !keep;
  	}
-@@ -1148,6 +1366,10 @@ namespace rsx
+ 
+ 	void graph_engine::get_current_vertex_program(const std::array<std::unique_ptr<rsx::sampled_image_descriptor_base>, rsx::limits::vertex_textures_count>& sampler_descriptors)
+@@ -1148,6 +1479,10 @@ namespace rsx
  		m_ctx->program.fragment_program.ctrl &= fs_export_config_mask;
  		m_ctx->program.fragment_program.ctrl |= REGS(m_ctx)->shader_control() & (CELL_GCM_SHADER_CONTROL_32_BITS_EXPORTS | CELL_GCM_SHADER_CONTROL_DEPTH_EXPORT | RSX_SHADER_CONTROL_USES_KIL);
  		m_ctx->program.fragment_program.texcoord_control_mask = REGS(m_ctx)->texcoord_control_mask();
@@ -5408,6 +5529,35 @@ index af17bac..050f50c 100644
  		m_ctx->program.fragment_program.two_sided_lighting = REGS(m_ctx)->two_side_light_en();
  		m_ctx->program.fragment_program.mrt_buffers_count = rsx::utility::get_mrt_buffers_count(REGS(m_ctx)->surface_color_target());
  
+@@ -1447,7 +1782,9 @@ namespace rsx
+ 			return false;
+ 		}
+ 
+-		const auto current_fragment_shader_range = address_range32::start_length(shader_offset, m_ctx->program.fragment_program.total_length);
++		// R2PORT: RSX_NULL_FS: the guest program's range, also while the null program stands in for it
++		const u32 fp_length = m_null_fs ? m_guest_fp_total : m_ctx->program.fragment_program.total_length;
++		const auto current_fragment_shader_range = address_range32::start_length(shader_offset, fp_length);
+ 		if (!current_fragment_shader_range.overlaps(address_range32::start_length(dst_offset, size)))
+ 		{
+ 			// No range overlap
+diff --git a/rpcs3/Emu/RSX/Core/RSXGraphEngine.h b/rpcs3/Emu/RSX/Core/RSXGraphEngine.h
+index 8b23982..6e9d225 100644
+--- a/rpcs3/Emu/RSX/Core/RSXGraphEngine.h
++++ b/rpcs3/Emu/RSX/Core/RSXGraphEngine.h
+@@ -61,5 +61,13 @@ namespace rsx
+ 
+ 		// Update fragment program export configuration. Can invalidate the current program.
+ 		rsx::flags32_t get_fragment_program_export_config();
++
++		// R2PORT: RSX_NULL_FS (the idea of upstream PR #19786). True when nothing the guest fragment program computes can
++		// reach the framebuffer or the depth / stencil results; the draw then binds one shared empty program.
++		bool null_fs_eligible(u32 guest_textures_mask, bool guest_has_kil) const;
++		bool m_null_fs = false;          // the bound program is the shared null program
++		bool m_guest_fp_kil = false;     // facts of the guest program the decision is re-evaluated with
++		u32 m_guest_fp_textures = 0;
++		u32 m_guest_fp_total = 0;        // guest ucode bytes (start offset included): DMA overlap checks
+ 	};
+ }
 diff --git a/rpcs3/Emu/RSX/Core/RSXReservationLock.hpp b/rpcs3/Emu/RSX/Core/RSXReservationLock.hpp
 index f4be5a6..4d5e1f0 100644
 --- a/rpcs3/Emu/RSX/Core/RSXReservationLock.hpp
@@ -7527,10 +7677,20 @@ index e4b8cec..617a3c9 100644
  	// Quantize and compare
  	if (abs(srcDepth - dstDepth) < (1.f / scale))
 diff --git a/rpcs3/Emu/RSX/Program/ProgramStateCache.cpp b/rpcs3/Emu/RSX/Program/ProgramStateCache.cpp
-index ae6a3bd..c5bbd22 100644
+index ae6a3bd..bbec7c7 100644
 --- a/rpcs3/Emu/RSX/Program/ProgramStateCache.cpp
 +++ b/rpcs3/Emu/RSX/Program/ProgramStateCache.cpp
-@@ -577,6 +577,7 @@ usz fragment_program_storage_hash::operator()(const RSXFragmentProgram& program)
+@@ -504,6 +504,9 @@ fragment_program_utils::fragment_program_metadata fragment_program_utils::analys
+ 		case RSX_FP_OPCODE_UPG:
+ 			result.has_pack_instructions = true;
+ 			break;
++		case RSX_FP_OPCODE_KIL: // R2PORT: RSX_NULL_FS (from upstream PR #19786)
++			result.has_kil_instructions = true;
++			break;
+ 		case RSX_FP_OPCODE_BRK:
+ 		case RSX_FP_OPCODE_CAL:
+ 		case RSX_FP_OPCODE_IFE:
+@@ -577,6 +580,7 @@ usz fragment_program_storage_hash::operator()(const RSXFragmentProgram& program)
  		program.texture_state.redirected_textures,
  		program.texture_state.multisampled_textures,
  		program.texcoord_control_mask,
@@ -7538,7 +7698,7 @@ index ae6a3bd..c5bbd22 100644
  		program.mrt_buffers_count
  	};
  	const usz metadata_hash = rpcs3::hash_array(state_params);
-@@ -628,6 +629,7 @@ bool fragment_program_compare::compare_properties(const RSXFragmentProgram& bina
+@@ -628,6 +632,7 @@ bool fragment_program_compare::compare_properties(const RSXFragmentProgram& bina
  		binary1.ctrl == binary2.ctrl &&
  		binary1.texture_state == binary2.texture_state &&
  		binary1.texcoord_control_mask == binary2.texcoord_control_mask &&
@@ -7546,7 +7706,7 @@ index ae6a3bd..c5bbd22 100644
  		binary1.two_sided_lighting == binary2.two_sided_lighting &&
  		binary1.mrt_buffers_count == binary2.mrt_buffers_count;
  }
-@@ -763,6 +765,7 @@ namespace rsx
+@@ -763,6 +768,7 @@ namespace rsx
  		cache->m_cached_fp_properties.ctrl = ref.ctrl;
  		cache->m_cached_fp_properties.texture_state = ref.texture_state;
  		cache->m_cached_fp_properties.texcoord_control_mask = ref.texcoord_control_mask;
@@ -7555,7 +7715,7 @@ index ae6a3bd..c5bbd22 100644
  		cache->m_cached_fp_properties.mrt_buffers_count = ref.mrt_buffers_count;
  	}
 diff --git a/rpcs3/Emu/RSX/Program/ProgramStateCache.h b/rpcs3/Emu/RSX/Program/ProgramStateCache.h
-index c3d0821..8f2a2d5 100644
+index c3d0821..d86846e 100644
 --- a/rpcs3/Emu/RSX/Program/ProgramStateCache.h
 +++ b/rpcs3/Emu/RSX/Program/ProgramStateCache.h
 @@ -7,10 +7,13 @@
@@ -7572,7 +7732,15 @@ index c3d0821..8f2a2d5 100644
  
  enum class SHADER_TYPE
  {
-@@ -207,7 +210,16 @@ protected:
+@@ -60,6 +63,7 @@ namespace program_hash_util
+ 
+ 			bool has_pack_instructions;
+ 			bool has_branch_instructions;
++			bool has_kil_instructions;  // R2PORT: RSX_NULL_FS (from upstream PR #19786)
+ 			bool is_nop_shader;           // Does this affect Z-pass testing???
+ 		};
+ 
+@@ -207,7 +211,16 @@ protected:
  	shared_mutex m_decompiler_mutex;
  
  	atomic_t<usz> m_next_id = 0;
@@ -7590,7 +7758,7 @@ index c3d0821..8f2a2d5 100644
  
  	binary_to_vertex_program m_vertex_shader_cache;
  	binary_to_fragment_program m_fragment_shader_cache;
-@@ -219,6 +231,40 @@ protected:
+@@ -219,6 +232,40 @@ protected:
  	fragment_program_type __null_fragment_program;
  	pipeline_storage_type __null_pipeline_handle;
  
@@ -7631,7 +7799,7 @@ index c3d0821..8f2a2d5 100644
  	/// bool here to inform that the program was preexisting.
  	std::tuple<const vertex_program_type&, bool> search_vertex_program(
  		rsx::program_cache_hint_t* cache_hint,
-@@ -321,23 +367,40 @@ public:
+@@ -321,23 +368,40 @@ public:
  		const bool already_existing_vertex_program = std::get<1>(vp_search);
  		const vertex_program_type& vertex_program = std::get<0>(vp_search);
  		const fragment_program_type& fragment_program = std::get<0>(fp_search);
@@ -7674,7 +7842,7 @@ index c3d0821..8f2a2d5 100644
  		{
  			std::lock_guard lock(m_pipeline_mutex);
  
-@@ -345,47 +408,109 @@ public:
+@@ -345,47 +409,109 @@ public:
  			if (const auto I = m_storage.find(key); I != m_storage.end())
  			{
  				m_cache_miss_flag = (I->second == __null_pipeline_handle);
@@ -7790,7 +7958,7 @@ index c3d0821..8f2a2d5 100644
  				pipe_result = std::move(pipeline);
  				return pipe_result.get();
  			};
-@@ -394,7 +519,7 @@ public:
+@@ -394,7 +520,7 @@ public:
  		auto result = backend_traits::build_pipeline(
  			vertex_program,                 // VS, must already be decompiled and recompiled above
  			fragment_program,               // FS, must already be decompiled and recompiled above
@@ -7799,7 +7967,7 @@ index c3d0821..8f2a2d5 100644
  			compile_async,                  // Allow asynchronous compilation
  			callback,                       // Insertion and notification callback
  			std::forward<Args>(args)...);   // Other arguments
-@@ -422,5 +547,6 @@ public:
+@@ -422,5 +548,6 @@ public:
  		m_fragment_shader_cache.clear();
  		m_vertex_shader_cache.clear();
  		m_storage.clear();
