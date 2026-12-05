@@ -6545,7 +6545,7 @@ index d110194..c4551a9 100644
  				return;
  			}
 diff --git a/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp b/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
-index f98afcd..d881fa5 100644
+index f98afcd..4a5e8de 100644
 --- a/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
 +++ b/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
 @@ -6,8 +6,12 @@
@@ -6576,7 +6576,7 @@ index f98afcd..d881fa5 100644
  			properties.shadow_sampler_mask |= ref_mask;
  			swz_mask = ".xxxx";
  
-@@ -1329,12 +1335,543 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1329,12 +1335,515 @@ std::string FragmentProgramDecompiler::Decompile()
  		m_is_valid_ucode = m_is_valid_ucode && dependency_pass.run(graph);
  	}
  
@@ -6717,7 +6717,6 @@ index f98afcd..d881fa5 100644
 +		bool tex4_fp16 = false;
 +		bool tex2_depth = false; // unit 2 is a redirected depth surface (sampled with the Z24X8 -> RGBA8 conversion)
 +		bool tc1_2d = false;
-+		std::string uvd; // R2_WATER_SHADER: a world-anchored texcoord (the one unit 0 / 1 normal maps use), or empty
 +	} r2_ssr;
 +	const int r2_ssr_level = r2gx::water_ssr_level();
 +	const bool r2_wnew = r2gx::water_shader_new(); // R2_WATER_SHADER, VKR2Gfx.h
@@ -6881,16 +6880,6 @@ index f98afcd..d881fa5 100644
 +					r2_ssr.tex2_depth = !!(m_prog.texture_state.redirected_textures & 0b100);
 +					r2_ssr.tc1_2d = m_prog.texcoord_is_2d(1);
 +					r2_ssr.ok = true;
-+					for (int i = 0; i < static_cast<int>(lin.size()) && r2_ssr.uvd.empty(); ++i)
-+					{
-+						const OPDEST d = D(lin[i]);
-+						if (lin[i]->opcode != RSX_FP_OPCODE_TEX || (d.tex_num != 0 && d.tex_num != 1)) continue;
-+						const SRC_Common s = S(lin[i], 0);
-+						const SRC2 s2{ .HEX = lin[i]->bytecode[3] };
-+						if (s.reg_type != RSX_FP_REGISTER_TYPE_INPUT || d.src_attr_reg_num < 4 || d.src_attr_reg_num > 13 || s.neg ||
-+							abs_of(lin[i], 0) || s2.use_index_reg || m_prog.texcoord_is_point_coord(d.src_attr_reg_num - 4)) continue;
-+						r2_ssr.uvd = "tc" + std::to_string(d.src_attr_reg_num - 4) + "." + "xyzw"[s.swizzle_x] + "xyzw"[s.swizzle_y];
-+					}
 +				}
 +			}
 +		}
@@ -6945,10 +6934,9 @@ index f98afcd..d881fa5 100644
 +		std::vector<std::string> ray_lines;
 +		if (r2_wnew)
 +		{
-+			// R2_WATER_SHADER: the game's wave normal (slopes x1.5), the mesh slope, and three octaves of value-noise ripples
-+			// (all scaled by R2_WATER_SSR_WAVES / 2: on = x1, strong = x1.75 i.e. game slopes x2.6, 0 = flat)
-+			// on the normal map's own texcoord (world-anchored and scrolled by the game), warped by the animated wave normal
-+			// so they move with the waves; each octave fades out where it would alias (fwidth).
++			// R2_WATER_SHADER: the game's wave normal (slopes x1.5) plus the mesh slope, scaled by R2_WATER_SSR_WAVES / 2
++			// (on = x1, strong = x1.75 i.e. game slopes x2.6, 0 = flat). No procedural detail layers: the game's normal
++			// already carries its scrolling detail maps, and extra noise on its texcoords aliased into a dot lattice.
 +			ray_lines = {
 +				"\tvec3 r2s_ng = r2s_g + r2s_v;",
 +				"\tr2s_ng = dot(r2s_ng, r2s_ng) > 1e-10 ? normalize(r2s_ng) : vec3(0.0, 1.0, 0.0);",
@@ -6958,22 +6946,6 @@ index f98afcd..d881fa5 100644
 +				"\tvec3 r2s_nm = cross(r2s_dx, r2s_dy);",
 +				"\tr2s_nm *= r2s_nm.y < 0.0 ? -1.0 : 1.0;",
 +				"\tif (r2s_nm.y > 1e-10 * dot(r2s_nm, r2s_nm) + 1e-20) r2s_sl += clamp(r2s_nm.xz / r2s_nm.y, -0.5, 0.5) * (0.5 * (1.0 - smoothstep(0.25, 1.5, length(r2s_dx) + length(r2s_dy))));",
-+				r2_ssr.uvd.empty() ? std::string("\tvec2 r2w_q = vec2(0.0); float r2w_amp = 0.0;") :
-+					"\tvec2 r2w_q = vec2(" + r2_ssr.uvd + ") + r2s_ng.xz * 0.35; float r2w_amp = 0.10;",
-+				"\tfloat r2w_sc = 3.0;",
-+				"\tfor (int r2w_o = 0; r2w_o < 3; r2w_o++)",
-+				"\t{",
-+				"\t\tvec2 r2w_x = r2w_q * r2w_sc + float(r2w_o) * vec2(17.31, 9.17);",
-+				"\t\tvec2 r2w_fw = fwidth(r2w_x);",
-+				"\t\tfloat r2w_aa = 1.0 - smoothstep(0.35, 0.9, max(r2w_fw.x, r2w_fw.y));",
-+				"\t\tvec2 r2w_i = floor(r2w_x), r2w_f = fract(r2w_x);",
-+				"\t\tvec2 r2w_u = r2w_f * r2w_f * (3.0 - 2.0 * r2w_f), r2w_du = 6.0 * r2w_f * (1.0 - r2w_f);",
-+				"\t\tvec4 r2w_h = fract(sin(vec4(dot(r2w_i, vec2(127.1, 311.7)), dot(r2w_i + vec2(1.0, 0.0), vec2(127.1, 311.7)), dot(r2w_i + vec2(0.0, 1.0), vec2(127.1, 311.7)), dot(r2w_i + vec2(1.0, 1.0), vec2(127.1, 311.7)))) * 43758.5453);",
-+				"\t\tfloat r2w_e = r2w_h.x - r2w_h.y - r2w_h.z + r2w_h.w;",
-+				"\t\tr2s_sl += r2w_amp * r2w_aa * r2w_du * vec2(r2w_h.y - r2w_h.x + r2w_e * r2w_u.y, r2w_h.z - r2w_h.x + r2w_e * r2w_u.x);",
-+				"\t\tr2w_q = mat2(0.8, 0.6, -0.6, 0.8) * r2w_q;",
-+				"\t\tr2w_sc *= 2.13; r2w_amp *= 0.55;",
-+				"\t}",
 +				"\tr2s_sl *= " + std::to_string(waves * 0.5f) + ";",
 +				"\tfloat r2s_sll = length(r2s_sl);",
 +				"\tif (r2s_sll > 0.8) r2s_sl *= 0.8 / r2s_sll;",
@@ -7120,7 +7092,7 @@ index f98afcd..d881fa5 100644
  	// For GLSL scope wind/unwind. We store the min scope depth and loop count for each block and "unwind" to it.
  	// This should recover information lost when multiple nodes converge on a single merge node or even skip a merge node as is the case with "ELSE" nodes.
  	std::unordered_map<const BasicBlock*, std::pair<int, u32>> block_data;
-@@ -1438,12 +1975,15 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1438,12 +1947,15 @@ std::string FragmentProgramDecompiler::Decompile()
  
  			m_instruction = &inst;
  
@@ -7136,7 +7108,7 @@ index f98afcd..d881fa5 100644
  
  			auto SIP = [&]()
  			{
-@@ -1501,10 +2041,12 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1501,10 +2013,12 @@ std::string FragmentProgramDecompiler::Decompile()
  				if (handle_tex_srb(m_instruction->opcode)) break;
  				if (handle_sct_scb(m_instruction->opcode)) break;
  				rsx_log.error("Unknown/illegal instruction: 0x%x", m_instruction->opcode);
@@ -7149,7 +7121,7 @@ index f98afcd..d881fa5 100644
  			if (dst.end) break;
  		}
  
-@@ -1531,6 +2073,31 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1531,6 +2045,35 @@ std::string FragmentProgramDecompiler::Decompile()
  
  	ensure(m_code_level == 1);
  
@@ -7168,9 +7140,13 @@ index f98afcd..d881fa5 100644
 +			"\tvec3 r2w_t = exp(-r2w_l * vec3(0.30, 0.16, 0.14));",
 +			"\tvec3 r2w_wc = r2w_refr * r2w_t + vec3(0.16, 0.21, 0.18) * r2w_el * (1.0 - exp(-r2w_l * 0.22));",
 +			"\tvec3 r2w_rf = mix(r2w_env, r2s_out.rgb, r2s_out.a);",
-+			"\tfloat r2w_f = 0.02 + 0.98 * pow(1.0 - clamp(dot(r2w_n, r2w_v), 0.0, 1.0), 5.0);",
++			"\tvec3 r2w_fn = fwidth(r2w_n);",
++			"\tfloat r2w_var = dot(r2w_fn, r2w_fn);",
++			"\tvec3 r2w_ns = normalize(mix(r2w_n, vec3(0.0, 1.0, 0.0), clamp(r2w_var * 8.0, 0.0, 0.85)));",
++			"\tfloat r2w_f = 0.02 + 0.98 * pow(1.0 - clamp(dot(r2w_ns, r2w_v), 0.0, 1.0), 5.0);",
 +			"\tvec3 r2w_hv = normalize(normalize(vec3(0.35, 0.6, -0.72)) + r2w_v);",
-+			"\tfloat r2w_sp = pow(clamp(dot(r2w_n, r2w_hv), 0.0, 1.0), 256.0) * 1.5 * r2w_el;",
++			"\tfloat r2w_ex = 96.0 / (1.0 + 96.0 * r2w_var);",
++			"\tfloat r2w_sp = pow(clamp(dot(r2w_ns, r2w_hv), 0.0, 1.0), r2w_ex) * (r2w_ex / 96.0) * 0.6 * r2w_el;",
 +			"\t" + o + ".xyz = " + t3 + "(max(mix(r2w_wc, r2w_rf, r2w_f) + r2w_sp, vec3(0.0)));",
 +			"}",
 +		};
@@ -28469,7 +28445,7 @@ index 0000000..8f3c6a1
 +#include "Emu/RSX/NV47/HW/context_accessors.undef.h"
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.h b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
 new file mode 100644
-index 0000000..06992c7
+index 0000000..04bd55d
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
 @@ -0,0 +1,137 @@
@@ -28582,8 +28558,8 @@ index 0000000..06992c7
 +	// With R2_WATER_SHADER=new it scales the new surface's slopes by this / 2 (on x1, strong x1.75, 0 = flat).
 +	float water_ssr_waves();
 +	// FragmentProgramDecompiler.cpp: R2_WATER_SHADER = new (default) | 0. The refracting water programs the SSR analysis
-+	// can map get a new surface: the game's wave normal plus world-anchored multi-octave detail ripples (animated by the
-+	// game's own scrolling texcoords and wave normal), refraction of the scene copy with depth-based absorption and
++	// can map get a new surface: the game's wave normal (scaled by R2_WATER_SSR_WAVES), refraction of the scene copy
++	// bent by it, with depth-based absorption and
 +	// murk, Schlick Fresnel between that and the reflection (SSR hit, else the game's sky picture) and a sun highlight.
 +	// Programs that cannot be mapped keep the game's shader. 0 = the game's shader (plus R2_WATER_SSR if on).
 +	bool water_shader_new();
