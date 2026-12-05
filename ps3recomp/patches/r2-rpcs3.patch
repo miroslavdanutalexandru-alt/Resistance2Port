@@ -52665,7 +52665,7 @@ index 0ecf55d..eade6db 100644
  		// Nuke temporary resources. They will still be visible to the GPU.
  		auto gc = vk::get_resource_manager();
 diff --git a/rpcs3/Emu/RSX/VK/VKTextureCache.h b/rpcs3/Emu/RSX/VK/VKTextureCache.h
-index 597de75..8e94beb 100644
+index 597de75..04e03c2 100644
 --- a/rpcs3/Emu/RSX/VK/VKTextureCache.h
 +++ b/rpcs3/Emu/RSX/VK/VKTextureCache.h
 @@ -9,7 +9,13 @@
@@ -52710,7 +52710,20 @@ index 597de75..8e94beb 100644
  				// Even if we are managing the same vram section, we cannot guarantee contents are static
  				// The create method is only invoked when a new managed session is required
  				release_dma_resources();
-@@ -136,6 +156,7 @@ namespace vk
+@@ -107,7 +127,11 @@ namespace vk
+ 
+ 			if (surface->is_depth_surface())
+ 			{
+-				gcm_format = (surface->get_surface_depth_format() != rsx::surface_depth_format::z16) ? CELL_GCM_TEXTURE_DEPTH16 : CELL_GCM_TEXTURE_DEPTH24_D8;
++				// PORT: RSX_DEPTH_DMA_20181 (default on, 0 = old): RPCS3 #20181. The old test was inverted
++				// (z16 got DEPTH24_D8, z24s8 got DEPTH16) for depth sections written back to guest memory.
++				static const bool depth_dma_20181 = [] { const char* e = std::getenv("RSX_DEPTH_DMA_20181"); return !e || !*e || e[0] != '0'; }();
++				const bool is_z16 = (surface->get_surface_depth_format() == rsx::surface_depth_format::z16);
++				gcm_format = (is_z16 == depth_dma_20181) ? CELL_GCM_TEXTURE_DEPTH16 : CELL_GCM_TEXTURE_DEPTH24_D8;
+ 				swap_bytes = true;
+ 			}
+ 			else
+@@ -136,6 +160,7 @@ namespace vk
  			ensure(synchronized);
  			ensure(!flushed);
  			ensure(dma_fence);
@@ -52718,7 +52731,7 @@ index 597de75..8e94beb 100644
  			vk::get_resource_manager()->dispose(dma_fence);
  		}
  
-@@ -209,6 +230,141 @@ namespace vk
+@@ -209,6 +234,141 @@ namespace vk
  
  		void dma_transfer(vk::command_buffer& cmd, vk::image* src, const areai& src_area, const utils::address_range32& valid_range, u32 pitch);
  
@@ -52860,7 +52873,7 @@ index 597de75..8e94beb 100644
  		void copy_texture(vk::command_buffer& cmd, bool miss)
  		{
  			ensure(exists());
-@@ -223,6 +379,8 @@ namespace vk
+@@ -223,6 +383,8 @@ namespace vk
  				baseclass::on_miss();
  			}
  
@@ -52869,7 +52882,7 @@ index 597de75..8e94beb 100644
  			if (m_device == nullptr)
  			{
  				m_device = &cmd.get_command_pool().get_owner();
-@@ -249,13 +407,29 @@ namespace vk
+@@ -249,13 +411,29 @@ namespace vk
  				target = vk::get_typeless_helper(vram_texture->format(), vram_texture->format_class(), transfer_width, transfer_height);
  				target->change_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
  
@@ -52905,7 +52918,7 @@ index 597de75..8e94beb 100644
  
  				target->change_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
  			}
-@@ -293,15 +467,78 @@ namespace vk
+@@ -293,15 +471,78 @@ namespace vk
  			dma_transfer(cmd, target, src_area, valid_range, rsx_pitch);
  		}
  
@@ -52987,7 +53000,7 @@ index 597de75..8e94beb 100644
  
  			// Calculate smallest range to flush - for framebuffers, the raster region is enough
  			const auto range = (context == rsx::texture_upload_context::framebuffer_storage) ? get_section_range() : get_confirmed_range();
-@@ -315,7 +552,91 @@ namespace vk
+@@ -315,7 +556,91 @@ namespace vk
  				flush_length = std::min(max_content_size, available_tile_size);
  			}
  
@@ -53080,7 +53093,7 @@ index 597de75..8e94beb 100644
  
  #if DEBUG_DMA_TILING
  			// Are we a tiled region?
-@@ -443,9 +764,88 @@ namespace vk
+@@ -443,9 +768,88 @@ namespace vk
  			mutable_format = 8
  		};
  
@@ -53170,7 +53183,7 @@ index 597de75..8e94beb 100644
  
  		// Vulkan internals
  		vk::render_device* m_device;
-@@ -514,6 +914,15 @@ namespace vk
+@@ -514,6 +918,15 @@ namespace vk
  
  		void cleanup_after_dma_transfers(vk::command_buffer& cmd) override;
  
