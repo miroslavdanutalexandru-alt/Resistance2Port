@@ -46123,31 +46123,46 @@ index 0000000..5103477
 +
 +#endif // R2REC_NO_REDIRECT
 diff --git a/rpcs3/Emu/RSX/VK/VKRenderPass.cpp b/rpcs3/Emu/RSX/VK/VKRenderPass.cpp
-index 1513d74..908b8eb 100644
+index 1513d74..90a88aa 100644
 --- a/rpcs3/Emu/RSX/VK/VKRenderPass.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKRenderPass.cpp
-@@ -5,6 +5,9 @@
+@@ -5,6 +5,10 @@
  #include "vkutils/image.h"
  
  #include "Emu/RSX/Common/unordered_map.hpp"
 +#include "VKR2Fossilize.h" // R2PORT
 +#include "../../../../../../include/ps3emu/port_hitch.h" // R2PORT: [spike] render-pass count
 +#include "port_gpupass.h" // PORT: RSX_GPU_PASS_TS
++#include <unordered_map>
  
  namespace vk
  {
-@@ -403,6 +406,7 @@ namespace vk
+@@ -20,6 +24,7 @@ namespace vk
+ 
+ 	shared_mutex g_renderpass_cache_mutex;
+ 	rsx::unordered_map<u64, VkRenderPass> g_renderpass_cache;
++	std::unordered_map<VkRenderPass, u64> g_renderpass_rev; // PORT: RSX_GPU_PASS_TS names passes begun by handle
+ 
+ 	// Key structure
+ 	// 0-7 color_format
+@@ -403,8 +408,10 @@ namespace vk
  
  		VkRenderPass result;
  		CHECK_RESULT(vkCreateRenderPass(dev, &rp_info, NULL, &result));
 +		if (r2foz::recording()) r2foz::record_render_pass(result, rp_info); // R2PORT: R2_FOSSILIZE=record
  
  		g_renderpass_cache[renderpass_key] = result;
++		g_renderpass_rev[result] = renderpass_key;
  		return result;
-@@ -444,6 +448,52 @@ namespace vk
- 		g_renderpass_cache.clear();
  	}
  
+@@ -442,6 +449,53 @@ namespace vk
+ 		}
+ 
+ 		g_renderpass_cache.clear();
++		g_renderpass_rev.clear();
++	}
++
 +	// PORT: RSX_GPU_PASS_TS ([gpu-pass] line): "c<format>x<count> d<format> s<samples>"
 +	void port_describe_renderpass_key(u64 key, char* buf, usz size)
 +	{
@@ -46192,25 +46207,29 @@ index 1513d74..908b8eb 100644
 +			else std::snprintf(d, sizeof d, "fmt%llu", static_cast<unsigned long long>(k.depth_format));
 +		}
 +		std::snprintf(buf, size, "%s+%s%s", c, d, k.sample_count > 1 ? (k.sample_count == 2 ? " 2xMSAA" : " 4xMSAA") : "");
-+	}
-+
+ 	}
+ 
  	void begin_renderpass(const vk::command_buffer& cmd, VkRenderPass pass, VkFramebuffer target, const coordu& framebuffer_region)
- 	{
- 		auto& renderpass_info = g_current_renderpass[cmd];
-@@ -456,6 +506,12 @@ namespace vk
+@@ -456,6 +510,18 @@ namespace vk
  			end_renderpass(cmd);
  		}
  
 +		if (g_port_gpu_pass.timing()) // PORT: RSX_GPU_PASS_TS
 +		{
-+			g_port_gpu_pass.pass_begin(cmd, pass == g_cached_renderpass ? g_cached_renderpass_key.load() : 0,
++			u64 key = pass == g_cached_renderpass ? g_cached_renderpass_key.load() : 0;
++			if (!key)
++			{
++				reader_lock lock(g_renderpass_cache_mutex);
++				if (const auto it = g_renderpass_rev.find(pass); it != g_renderpass_rev.end()) key = it->second;
++			}
++			g_port_gpu_pass.pass_begin(cmd, key,
 +				framebuffer_region.width, framebuffer_region.height);
 +		}
 +
  		VkRenderPassBeginInfo rp_begin = {};
  		rp_begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
  		rp_begin.renderPass = pass;
-@@ -466,7 +522,9 @@ namespace vk
+@@ -466,7 +532,9 @@ namespace vk
  		rp_begin.renderArea.extent.height = framebuffer_region.height;
  
  		vkCmdBeginRenderPass(cmd, &rp_begin, VK_SUBPASS_CONTENTS_INLINE);
@@ -46220,7 +46239,7 @@ index 1513d74..908b8eb 100644
  	}
  
  	void begin_renderpass(VkDevice dev, const vk::command_buffer& cmd, u64 renderpass_key, VkFramebuffer target, const coordu& framebuffer_region)
-@@ -480,10 +538,24 @@ namespace vk
+@@ -480,10 +548,24 @@ namespace vk
  		begin_renderpass(cmd, g_cached_renderpass, target, framebuffer_region);
  	}
  
