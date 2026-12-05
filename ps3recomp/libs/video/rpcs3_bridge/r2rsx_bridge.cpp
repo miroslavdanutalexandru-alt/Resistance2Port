@@ -832,6 +832,19 @@ namespace
 				dx(r2prof::od_limit_ns) / ms, dx(r2prof::od_present_ns) / ms, dx(r2prof::zc_flip_carried) / fr,
 				dx(r2prof::prog_analyse_ns) / 1000.0 / dr, dx(r2prof::prog_load_ns) / 1000.0 / dr, env_ns / 1000.0 / dr,
 				xf_ns / 1000.0 / dr, dx(r2prof::prog_xform_bytes) / dr, fc_ns / 1000.0 / dr, std::max(0.0, env_ns - xf_ns - fc_ns) / 1000.0 / dr);
+			{
+				// R2PORT: present split (VKPresent.cpp). "record" = present_frame minus the named parts (blit / overlays / frame
+				// generation / HDR passes recorded into the swap command buffer); cleanup is any frame_context_cleanup (GPU wait
+				// for an old frame + its resource release), part of it may be inside "advance" (check_present_status)
+				const double pt = dx(r2prof::pr_total_ns), pa = dx(r2prof::pr_aa_ns), pp = dx(r2prof::pr_pds_ns), ps = dx(r2prof::pr_src_ns),
+					pq = dx(r2prof::pr_acq_ns), pb = dx(r2prof::pr_submit_ns), pv = dx(r2prof::pr_qp_ns), pd = dx(r2prof::pr_adv_ns),
+					ptc = dx(r2prof::pr_tc_end_ns), psc = dx(r2prof::pr_sc_trim_ns);
+				bp("[r2rsx-prof]   present split ms/f: present_frame %.2f = DLSS/FSR flip %.2f + display sync %.2f + source %.2f + acquire %.2f + "
+					"submit %.2f + vkQueuePresent %.2f + advance %.2f (texture cache frame end %.2f + surface trim %.2f + rest %.2f) + record/other %.2f"
+					" | frame cleanup (GPU wait + release, any caller) %.2f\n",
+					pt / ms, pa / ms, pp / ms, ps / ms, pq / ms, pb / ms, pv / ms, pd / ms, ptc / ms, psc / ms, std::max(0.0, pd - ptc - psc) / ms,
+					std::max(0.0, pt - pa - pp - ps - pq - pb - pv - pd) / ms, dx(r2prof::pr_cleanup_ns) / ms);
+			}
 
 			// Round-5: texture-cache readbacks inside invalidations, program env "rest" split
 			const double tfc = std::max(dx(r2prof::tc_flush_calls), 1.0), tfcc = std::max(dx(r2prof::tc_flush_commit_calls), 1.0);

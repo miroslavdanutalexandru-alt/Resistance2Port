@@ -901,6 +901,9 @@ static const char* r2_wait_site_name(uint32_t lr)
     case 0x0026C1E0u: return "rsx:occlusion-report";   /* r2_occ_wait's second caller */
     case 0x006364A0u: return "rsx:frame-label";        /* func_00636268: RSX frame label poll */
     case 0x006B8D3Cu: return "spu:job-list";           /* func_006B8BB4: usleep(128) poll of SPU job-list progress */
+    case 0x005CF4F8u: return "spu:job-wait";           /* func_006B8804 usleep(128) loop on func_007A4330 (SPURS job done) */
+    case 0x005CCDB4u: return "spu:job-wait";           /* func_006B8804 loop on func_006B8FF0(base+0x14180) */
+    case 0x006BA0DCu: return "spu:job-wait";           /* func_006B8804 loop on func_006B8FF0(base+0x180) */
     case 0x00B20AD4u: return "movie:bink";
     default: return nullptr;
     }
