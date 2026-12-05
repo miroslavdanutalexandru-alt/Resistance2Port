@@ -30246,10 +30246,10 @@ index 0000000..036817a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..d51f620
+index 0000000..d2a2241
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12904 @@
+@@ -0,0 +1,12905 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -42271,6 +42271,7 @@ index 0000000..d51f620
 +		vkCmdSetViewport(*cmd, 0, 1, &m_viewport);
 +		vkCmdSetScissor(*cmd, 0, 1, &m_scissor);
 +	}
++	if (restore_draw) vkCmdSetDepthBias(*cmd, vk::g_r2_draw_bias[0], vk::g_r2_draw_bias[1], vk::g_r2_draw_bias[2]); // the replay set the queued draws' bias
 +	if (reopen)
 +	{
 +		if (m_ctx->draw_state.blend.enable_mask) vkCmdSetBlendConstants(*cmd, m_ctx->draw_state.blend.constant_color.data());
