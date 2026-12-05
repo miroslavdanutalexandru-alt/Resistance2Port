@@ -702,7 +702,8 @@ static void register_testing_options()
                "R2_ANISO_POINT", { {"On", ""}, {"Off", "0"} }, 0);
     // FragmentProgramDecompiler.cpp (patch): R2_WATER_SSR_WAVES, see VKR2Gfx.h water_ssr_waves
     add_option(SEC_PC, "t_ssr_waves", "Water reflections follow the waves",
-               "Only matters with Water reflections (SSR) on. The first version reflected along the game's very gentle "
+               "With Water shader: New, sets how wavy the new water surface is (On / Stronger / Off = flat). With the "
+               "original shader it only matters with Water reflections (SSR) on: the first version reflected along the game's very gentle "
                "water normal, which was made for its soft sky picture, so the Bay looked like a flat mirror. On: the "
                "reflection follows the waves (the game's wave normal made stronger, plus the shape of the water surface), "
                "is softened a little, and is strong only at low angles (Fresnel), so looking down you see the water. "
@@ -714,7 +715,8 @@ static void register_testing_options()
                "ground under the water seen bent by the waves and fading into murky water with depth, reflections that "
                "are weak looking down and strong at low angles (Fresnel; uses Water reflections (SSR) when on, else the "
                "game's sky picture), and a sun glint. Water the new shader cannot handle keeps the game's shader. "
-               "Original: the game's water shader (plus Water reflections if on).",
+               "How wavy it is follows Water reflections follow the waves. Original: the game's water shader (plus "
+               "Water reflections if on).",
                "R2_WATER_SHADER", { {"New", ""}, {"Original", "0"} }, 0);
     // main.cpp r2_visual_test_env
     add_option(SEC_PC, "t_streak_ab", "Grass streak test  (SRPA Station Igloo, test aid)",

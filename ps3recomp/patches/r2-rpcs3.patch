@@ -6545,7 +6545,7 @@ index d110194..c4551a9 100644
  				return;
  			}
 diff --git a/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp b/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
-index f98afcd..e7a26a5 100644
+index f98afcd..d881fa5 100644
 --- a/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
 +++ b/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
 @@ -6,8 +6,12 @@
@@ -6576,7 +6576,7 @@ index f98afcd..e7a26a5 100644
  			properties.shadow_sampler_mask |= ref_mask;
  			swz_mask = ".xxxx";
  
-@@ -1329,12 +1335,541 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1329,12 +1335,543 @@ std::string FragmentProgramDecompiler::Decompile()
  		m_is_valid_ucode = m_is_valid_ucode && dependency_pass.run(graph);
  	}
  
@@ -6946,6 +6946,7 @@ index f98afcd..e7a26a5 100644
 +		if (r2_wnew)
 +		{
 +			// R2_WATER_SHADER: the game's wave normal (slopes x1.5), the mesh slope, and three octaves of value-noise ripples
++			// (all scaled by R2_WATER_SSR_WAVES / 2: on = x1, strong = x1.75 i.e. game slopes x2.6, 0 = flat)
 +			// on the normal map's own texcoord (world-anchored and scrolled by the game), warped by the animated wave normal
 +			// so they move with the waves; each octave fades out where it would alias (fwidth).
 +			ray_lines = {
@@ -6973,6 +6974,7 @@ index f98afcd..e7a26a5 100644
 +				"\t\tr2w_q = mat2(0.8, 0.6, -0.6, 0.8) * r2w_q;",
 +				"\t\tr2w_sc *= 2.13; r2w_amp *= 0.55;",
 +				"\t}",
++				"\tr2s_sl *= " + std::to_string(waves * 0.5f) + ";",
 +				"\tfloat r2s_sll = length(r2s_sl);",
 +				"\tif (r2s_sll > 0.8) r2s_sl *= 0.8 / r2s_sll;",
 +				"\tvec3 r2s_nw = normalize(vec3(r2s_sl.x, 1.0, r2s_sl.y));",
@@ -7118,7 +7120,7 @@ index f98afcd..e7a26a5 100644
  	// For GLSL scope wind/unwind. We store the min scope depth and loop count for each block and "unwind" to it.
  	// This should recover information lost when multiple nodes converge on a single merge node or even skip a merge node as is the case with "ELSE" nodes.
  	std::unordered_map<const BasicBlock*, std::pair<int, u32>> block_data;
-@@ -1438,12 +1973,15 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1438,12 +1975,15 @@ std::string FragmentProgramDecompiler::Decompile()
  
  			m_instruction = &inst;
  
@@ -7134,7 +7136,7 @@ index f98afcd..e7a26a5 100644
  
  			auto SIP = [&]()
  			{
-@@ -1501,10 +2039,12 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1501,10 +2041,12 @@ std::string FragmentProgramDecompiler::Decompile()
  				if (handle_tex_srb(m_instruction->opcode)) break;
  				if (handle_sct_scb(m_instruction->opcode)) break;
  				rsx_log.error("Unknown/illegal instruction: 0x%x", m_instruction->opcode);
@@ -7147,7 +7149,7 @@ index f98afcd..e7a26a5 100644
  			if (dst.end) break;
  		}
  
-@@ -1531,6 +2071,31 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1531,6 +2073,31 @@ std::string FragmentProgramDecompiler::Decompile()
  
  	ensure(m_code_level == 1);
  
@@ -28467,10 +28469,10 @@ index 0000000..8f3c6a1
 +#include "Emu/RSX/NV47/HW/context_accessors.undef.h"
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.h b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
 new file mode 100644
-index 0000000..fb1f12c
+index 0000000..06992c7
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,137 @@
 +// R2PORT: optional graphics-quality upgrades (VKR2Gfx.cpp). Everything here is inert unless its switch is set:
 +//   RSX_SHADOW_SCALE=2|4   shadow maps (square depth-only targets) rendered at 2x/4x the resolution
 +//   RSX_FX_FULLRES=1|2     half-resolution (1) and also quarter-resolution (2) effect targets at scene resolution
@@ -28577,6 +28579,7 @@ index 0000000..fb1f12c
 +	// FragmentProgramDecompiler.cpp: R2_WATER_SSR_WAVES = on (default) | strong | 0. The SSR ray follows the water's
 +	// waves (the game's wave normal with its slopes scaled up, plus the mesh's own slope), the hit is softened and blended
 +	// in with a Schlick Fresnel weight. 0 = the flat mirror of the first SSR version. Returns the slope scale (0 = off).
++	// With R2_WATER_SHADER=new it scales the new surface's slopes by this / 2 (on x1, strong x1.75, 0 = flat).
 +	float water_ssr_waves();
 +	// FragmentProgramDecompiler.cpp: R2_WATER_SHADER = new (default) | 0. The refracting water programs the SSR analysis
 +	// can map get a new surface: the game's wave normal plus world-anchored multi-octave detail ripples (animated by the
