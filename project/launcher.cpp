@@ -586,6 +586,14 @@ static void register_testing_options()
                "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
                "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
                "R2_PUSH_DELTA", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+    // VKDraw.cpp r3_rtr_same / R2_TEX_RT_REUSE eligibility, VKProgramPipeline.cpp r2_push (R2_TEXFLICKER_FIX)
+    add_option(SEC_PC, "t_texflicker", "Texture flicker fix for the reuse / changed-texture tests",
+               "Fixes two of the test switches above. 'Reuse render-target textures between draws' compared leftover "
+               "memory in its self-check, so it found a false difference and switched itself off in the first frame; "
+               "it now compares only what the shader uses, and it never reuses a multisampled image. 'Send only changed "
+               "textures per draw' now keeps its own list of the textures changed since the last hand-over, so nothing "
+               "else can clear it and leave a stale texture on a draw. Off: the old checks.",
+               "R2_TEXFLICKER_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp r2_fxq_flush: effect-mask redraws recorded together in one side pass (R2_FX_MASK_BATCH)
     add_option(SEC_PC, "t_fx_mask_batch", "Fewer render passes for effect masks  (performance, test)",
                "For the DLSS effect mask, every smoke, spark or muzzle-flash draw was drawn a second time into the mask "
