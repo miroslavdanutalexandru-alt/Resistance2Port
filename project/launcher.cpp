@@ -708,6 +708,14 @@ static void register_testing_options()
                "is softened a little, and is strong only at low angles (Fresnel), so looking down you see the water. "
                "Stronger: bigger ripples. Off: the flat mirror.",
                "R2_WATER_SSR_WAVES", { {"On", ""}, {"Stronger", "strong"}, {"Off  (flat mirror)", "0"} }, 0);
+    // FragmentProgramDecompiler.cpp (patch): R2_WATER_SHADER, see VKR2Gfx.h water_shader_new
+    add_option(SEC_PC, "t_water_shader", "Water shader  (new / original)",
+               "New: ponds, rivers and the Bay get a new water surface: the game's waves plus fine moving ripples, the "
+               "ground under the water seen bent by the waves and fading into murky water with depth, reflections that "
+               "are weak looking down and strong at low angles (Fresnel; uses Water reflections (SSR) when on, else the "
+               "game's sky picture), and a sun glint. Water the new shader cannot handle keeps the game's shader. "
+               "Original: the game's water shader (plus Water reflections if on).",
+               "R2_WATER_SHADER", { {"New", ""}, {"Original", "0"} }, 0);
     // main.cpp r2_visual_test_env
     add_option(SEC_PC, "t_streak_ab", "Grass streak test  (SRPA Station Igloo, test aid)",
                "For the tall dark streaks through the reeds at the start of the game: each choice turns one group of "
