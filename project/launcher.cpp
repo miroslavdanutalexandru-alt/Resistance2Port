@@ -678,9 +678,8 @@ static void register_testing_options()
                "The game asks the graphics card which objects are hidden behind others and skips drawing those. Fast: "
                "the answer it reads can be up to a frame old, so distant objects and machines (The Bay intro) can pop "
                "in and out. Exact: the game waits for the current answer; stops that popping but costs frame rate in "
-               "busy scenes. Off: no checks, everything is drawn (test only: shows whether popping comes from these "
-               "checks at all; slower).",
-               "R2_ZCULL", { {"Fast (default)", ""}, {"Exact (stops popping, slower)", "sync"}, {"Off (test only)", "off"} }, 0);
+               "busy scenes.",
+               "R2_ZCULL", { {"Fast (default)", ""}, {"Exact (stops popping, slower)", "sync"} }, 0);
     // RSXDrawCommands.cpp / RSXROPEpilogue.glsl (patch): RSX_DEPTH_EQ_LSB, see rsx::r2_depth_eq_lsb
     add_option(SEC_PC, "t_depth_eq_lsb", "Same-depth pass tolerance  (black clothes / reeds test)",
                "Some surfaces are drawn twice: first their depth, then their lit colour only where the depth matches "
