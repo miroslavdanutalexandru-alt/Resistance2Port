@@ -744,6 +744,13 @@ static void register_testing_options()
                "(only with Shader interpreter while compiling): shaders with if/else blocks or loops took the wrong "
                "branch or ran the wrong number of times until the real shader was ready. Off: the old behaviour.",
                "RSX_ZCULL_20198", { {"On", ""}, {"Off", "0"} }, 0);
+    // VKTextureCache.h (patch): RSX_DEPTH_DMA_20181 (RPCS3 PR #20181)
+    add_option(SEC_PC, "t_depth_dma_20181", "Depth copy-back format fix  (RPCS3 #20181)",
+               "A fix from RPCS3. When a depth buffer is copied back to the game's memory (a GPU copy into a depth "
+               "buffer, or with Write Depth Buffer on in rpcs3_config.yml), the renderer mixed up its two depth "
+               "formats: 16-bit depth was handled as 32-bit and 32-bit as 16-bit, so that copy could have the wrong "
+               "size or a scrambled layout. Off: the old behaviour.",
+               "RSX_DEPTH_DMA_20181", { {"On", ""}, {"Off", "0"} }, 0);
     // RSXDrawCommands.cpp / RSXROPEpilogue.glsl (patch): RSX_DEPTH_EQ_LSB, see rsx::r2_depth_eq_lsb
     add_option(SEC_PC, "t_depth_eq_lsb", "Same-depth pass tolerance  (black clothes / reeds test)",
                "Some surfaces are drawn twice: first their depth, then their lit colour only where the depth matches "
