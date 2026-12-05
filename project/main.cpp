@@ -961,6 +961,8 @@ static void r2_visual_test_env()
             for (const char* v : { "R2_XFORM_MEMO", "R2_IDX_DEDUP", "RSX_IBIND_SKIP", "RSX_VTX_REUSE", "RSX_SET0_SHARE", "R2_FIFO_MERGE",
                                    "R2_VERTEX_CACHE" })
                 _putenv_s(v, "0");
+        if (all || !_stricmp(ab, "caches"))
+            _putenv_s("R2_VTX_CACHE_GUARD", "all"); // full check of RPCS3's weak vertex cache
         if (all || !_stricmp(ab, "jobs"))
             _putenv_s("R2_NATIVE_JOBS", "0");
         if (all || !_stricmp(ab, "spu")) {

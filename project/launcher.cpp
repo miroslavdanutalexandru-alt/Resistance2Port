@@ -663,6 +663,14 @@ static void register_testing_options()
                "or below calm water is put back on calm water. Normal waves are much smaller and do not change. "
                "Off: the old behaviour.",
                "R2_WATER_SPIKE_GUARD", { {"On  (limit 6 m)", ""}, {"On, tighter  (limit 2 m)", "2"}, {"Off", "0"} }, 0);
+    // VKVertexBuffers.cpp (patch): R2_VTX_CACHE_GUARD
+    add_option(SEC_PC, "t_vtx_cache_guard", "Water tiles / spikes fix  (vertex cache)",
+               "The water could break into a grid of square tiles at different heights, with thin dark spikes "
+               "where the tiles do not meet. The renderer re-used a water patch's vertices for the next patch drawn "
+               "from the same memory in that frame, because only their first few bytes were compared, so later "
+               "patches got an earlier patch's wave heights. On: water always sends its current vertices. "
+               "Full check: also every other re-used vertex block is compared in full (slower). Off: the old behaviour.",
+               "R2_VTX_CACHE_GUARD", { {"On  (water)", ""}, {"Full check  (everything, slower)", "all"}, {"Off", "0"} }, 0);
     // main.cpp r2_visual_test_env
     add_option(SEC_PC, "t_streak_ab", "Grass streak test  (SRPA Station Igloo, test aid)",
                "For the tall dark streaks through the reeds at the start of the game: each choice turns one group of "
