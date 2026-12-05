@@ -153,6 +153,7 @@ static void r2_crash_init(void)
     c.paused = r2c_paused;
     c.vm_base = &vm_base;
     c.vm_size = 0x100010000ull;   /* VM_SIZE */
+    c.vm_base2 = &vm_sudo_base;   /* PORT_CRASH_FIRSTCHANCE: faults in either view are the runtime's */
     c.guest_resolve = ppu_prof_resolve_host;
     c.before_report = rsx_null_refresh_restore_on_crash;
     c.guest_state = r2c_guest;

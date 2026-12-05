@@ -58,6 +58,19 @@
  *   PORT_CRASH_KEEP=<n>          dumps kept in logs\crash (default 12)
  *   PORT_CRASH_SYMBOLS=0         no PDB symbol lookup in reports
  *   PORT_CRASH_EXTRA=0           report as before the guest-state / symbols / run.log summary additions
+ *   PORT_CRASH_FIRSTCHANCE=0     only the unhandled-exception filter sees ordinary crashes, as before.
+ *                                Default on: (1) the reporter thread checks every 2 s that the filter is
+ *                                still ours and puts it back when a DLL (driver, overlay, upscaler SDK)
+ *                                replaced it -- the replacement is still called after the report, and run.log
+ *                                says once which module did it; (2) an access violation, in-page error,
+ *                                illegal / privileged instruction or integer divide by zero in the exe or the
+ *                                C runtime / system DLLs (memcpy in VCRUNTIME140, heap code in ntdll) is
+ *                                reported first-chance by fatal_veh when a walk of the faulting thread's
+ *                                unwind data shows no __try/__except that could take it -- the same walk the
+ *                                OS does, so also when the stack is too broken for the filter to ever run.
+ *                                Never for faults in guest memory (vm_base / vm_base2: page commit, RSX and
+ *                                write-watch protections), never with a debugger attached, and nothing is
+ *                                handled: the exception goes on to the filter chain and Windows as before.
  */
 #pragma once
 #ifdef _WIN32
@@ -111,6 +124,7 @@ struct PortCrashConfig {
     /* optional (NULL = none), on the reporter thread after each report (kind:
      * 0 crash, 1 hang, 2 guest exit): e.g. write the frame-time summary (port_frametime.h) */
     void (*after_report)(int kind);
+    uint8_t* const* vm_base2;            /* optional second view of the guest space (vm_size bytes; NULL = none) */
 };
 
 namespace port_crash {
@@ -952,10 +966,45 @@ static void do_report(Request& r)
     if (s_cfg.after_report) s_cfg.after_report(r.kind);
 }
 
+/* PORT_CRASH_FIRSTCHANCE (see the header): put the filter back when something
+ * replaced it. Reporter thread only, every 2 s. */
+static int s_fc_on;
+static LPTOP_LEVEL_EXCEPTION_FILTER s_intruder;   /* the filter that replaced ours (still called after the report) */
+static LONG WINAPI filter(EXCEPTION_POINTERS* ep);
+static void fc_mod_name(const void* a, char* out, size_t n)
+{
+    HMODULE m = NULL;
+    char p[MAX_PATH] = "";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)a, &m) && m &&
+        GetModuleFileNameA(m, p, sizeof p)) {
+        const char* b = strrchr(p, '\\');
+        snprintf(out, n, "%s+0x%llX", b ? b + 1 : p, (unsigned long long)((const char*)a - (const char*)m));
+    } else {
+        snprintf(out, n, "0x%p", a);
+    }
+}
+static void fc_reassert_filter(void)
+{
+    static int s_noted;
+    LPTOP_LEVEL_EXCEPTION_FILTER cur = SetUnhandledExceptionFilter(filter);
+    if (cur == filter) return;
+    if (cur && cur != s_prev_filter) s_intruder = cur;
+    if (s_noted < 3) {
+        s_noted++;
+        char who[MAX_PATH + 32];
+        if (cur) fc_mod_name((const void*)cur, who, sizeof who); else snprintf(who, sizeof who, "(none)");
+        fprintf(stderr, "[crash] the unhandled-exception filter had been replaced by %s; the crash reporter put its own back "
+                        "(the other one is still called after a report; PORT_CRASH_FIRSTCHANCE=0: leave it)\n", who);
+    }
+}
+
 static DWORD WINAPI reporter(LPVOID)
 {
     for (;;) {
-        WaitForSingleObject(s_req_ev, INFINITE);
+        if (WaitForSingleObject(s_req_ev, s_fc_on ? 2000 : INFINITE) == WAIT_TIMEOUT) {
+            if (!s_crashed) fc_reassert_filter();
+            continue;
+        }
         do_report(s_req);
         SetEvent(s_done_ev);
     }
@@ -1022,19 +1071,179 @@ static void crash_here(const char* how, DWORD code)
 
 static LONG WINAPI filter(EXCEPTION_POINTERS* ep)
 {
+    /* a replacement filter we put ours on top of may chain back to us */
+    static thread_local int t_in;
+    if (t_in) return EXCEPTION_CONTINUE_SEARCH;
+    t_in = 1;
     crash(ep, "unhandled exception");
-    return s_prev_filter ? s_prev_filter(ep) : EXCEPTION_CONTINUE_SEARCH;
+    LONG r = EXCEPTION_CONTINUE_SEARCH;
+    if (s_intruder && s_intruder != filter) r = s_intruder(ep);
+    if (r == EXCEPTION_CONTINUE_SEARCH && s_prev_filter) r = s_prev_filter(ep);
+    t_in = 0;
+    return r;
+}
+
+/* ---- PORT_CRASH_FIRSTCHANCE: predict "nobody handles this" first-chance ----
+ * Walks the faulting thread's frames the way RtlDispatchException does
+ * (RtlLookupFunctionEntry / RtlVirtualUnwind, leaf frames pop the return
+ * address) and looks at each frame's language handler. Returns 1 only when no
+ * frame can take the exception: the walk reaches RtlUserThreadStart (only the
+ * unhandled-exception filter is left), or leaves the stack (the OS then gives
+ * up without running any filter). Any __except scope covering the frame, or a
+ * handler it does not know, returns 0 (left to the normal path). C++ handlers
+ * are ignored: the ports build with /EHs(c), so catch (...) never takes an SEH
+ * exception. The C runtime's own thread / main wrappers (ucrtbase thread_start,
+ * the exe's __scrt_common_main_seh on the main thread) only pass AVs on. */
+struct FcRange { DWORD64 lo, hi; };
+static FcRange s_fc_exe, s_fc_ntdll, s_fc_k32, s_fc_kbase, s_fc_ucrt, s_fc_vcrt, s_fc_vcrt1, s_fc_msvcp;
+static DWORD64 s_fc_uts;                     /* ntdll!RtlUserThreadStart */
+static DWORD64 s_fc_entry;                   /* the exe's entry point (mainCRTStartup) */
+static DWORD64 s_fc_seh[6], s_fc_cxx[8];     /* scope-table handlers / C++ (ignored) handlers */
+static DWORD s_main_tid;
+extern "C" void __GSHandlerCheck(void);      /* CRT (msvcrt.lib / libcmt.lib), statically linked */
+extern "C" void __GSHandlerCheck_SEH(void);
+extern "C" void __GSHandlerCheck_EH4(void);
+extern "C" void __CxxFrameHandler3(void);    /* the exe's own (static CRT) or its import thunk (DLL CRT) */
+
+static FcRange fc_range(const char* name)
+{
+    FcRange r = { 0, 0 };
+    HMODULE m = name ? GetModuleHandleA(name) : GetModuleHandleA(NULL);
+    if (!m) return r;
+    const IMAGE_DOS_HEADER* dos = (const IMAGE_DOS_HEADER*)m;
+    r.lo = (DWORD64)m;
+    r.hi = r.lo + ((const IMAGE_NT_HEADERS64*)((const BYTE*)dos + dos->e_lfanew))->OptionalHeader.SizeOfImage;
+    return r;
+}
+static int fc_in(const FcRange& r, DWORD64 a) { return a >= r.lo && a < r.hi; }
+static DWORD64 fc_thunk(DWORD64 h);
+static DWORD64 fc_proc(const char* mod, const char* fn)
+{
+    HMODULE m = GetModuleHandleA(mod);
+    return m ? (DWORD64)GetProcAddress(m, fn) : 0;
+}
+static void fc_init(void)
+{
+    s_main_tid = GetCurrentThreadId();
+    s_fc_exe = fc_range(NULL); s_fc_ntdll = fc_range("ntdll.dll"); s_fc_k32 = fc_range("kernel32.dll");
+    s_fc_kbase = fc_range("kernelbase.dll"); s_fc_ucrt = fc_range("ucrtbase.dll"); s_fc_vcrt = fc_range("vcruntime140.dll");
+    s_fc_vcrt1 = fc_range("vcruntime140_1.dll"); s_fc_msvcp = fc_range("msvcp140.dll");
+    s_fc_uts = fc_proc("ntdll.dll", "RtlUserThreadStart");
+    if (s_fc_exe.lo) {
+        const IMAGE_DOS_HEADER* dos = (const IMAGE_DOS_HEADER*)s_fc_exe.lo;
+        s_fc_entry = s_fc_exe.lo + ((const IMAGE_NT_HEADERS64*)((const BYTE*)dos + dos->e_lfanew))->OptionalHeader.AddressOfEntryPoint;
+    }
+    s_fc_seh[0] = fc_proc("ntdll.dll", "__C_specific_handler");
+    s_fc_seh[1] = fc_proc("vcruntime140.dll", "__C_specific_handler");
+    s_fc_seh[2] = fc_proc("vcruntime140.dll", "__C_specific_handler_noexcept");
+    s_fc_seh[3] = fc_proc("ucrtbase.dll", "__C_specific_handler");
+    s_fc_seh[4] = (DWORD64)&__GSHandlerCheck_SEH;   /* scope table first, then the GS data */
+    s_fc_seh[5] = fc_thunk((DWORD64)&__C_specific_handler);
+    s_fc_cxx[0] = fc_proc("vcruntime140.dll", "__CxxFrameHandler3");
+    s_fc_cxx[1] = fc_proc("vcruntime140.dll", "__CxxFrameHandler");
+    s_fc_cxx[2] = fc_proc("vcruntime140_1.dll", "__CxxFrameHandler4");
+    s_fc_cxx[3] = (DWORD64)&__GSHandlerCheck;
+    s_fc_cxx[4] = (DWORD64)&__GSHandlerCheck_EH4;
+    s_fc_cxx[5] = fc_thunk((DWORD64)&__CxxFrameHandler3);
+}
+/* An exe import thunk (jmp [__imp_x]) -> x */
+static DWORD64 fc_thunk(DWORD64 h)
+{
+    if (!h) return 0;
+    const BYTE* p = (const BYTE*)h;
+    if (fc_in(s_fc_exe, h) && p[0] == 0xFF && p[1] == 0x25) {
+        int32_t d; memcpy(&d, p + 2, 4);
+        return *(const DWORD64*)(h + 6 + (int64_t)d);
+    }
+    return h;
+}
+static int fc_listed(const DWORD64* l, int n, DWORD64 a)
+{
+    for (int i = 0; i < n; i++) if (l[i] && l[i] == a) return 1;
+    return 0;
+}
+
+static int fc_unhandled(const CONTEXT* in)
+{
+    struct Scope { DWORD begin, end, handler, target; };
+    static thread_local CONTEXT t_c;             /* ~1.2 KB: not on the faulting stack */
+    CONTEXT& c = t_c;
+    c = *in;
+    const NT_TIB* tib = (const NT_TIB*)NtCurrentTeb();
+    const DWORD64 lo = (DWORD64)tib->StackLimit, hi = (DWORD64)tib->StackBase;
+    const int main_thread = GetCurrentThreadId() == s_main_tid;
+    for (int i = 0; i < 2048; i++) {
+        const DWORD64 pc = c.Rip;
+        if (!pc) return 1;
+        if (c.Rsp < lo || c.Rsp >= hi || (c.Rsp & 7)) return 1;   /* off the stack: the OS dispatcher stops here too */
+        DWORD64 base = 0;
+        PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(pc, &base, NULL);
+        if (!f) {
+            c.Rip = *(const DWORD64*)c.Rsp;
+            c.Rsp += 8;
+            continue;
+        }
+        if (s_fc_uts && base + f->BeginAddress == s_fc_uts) return 1;   /* only the unhandled-exception filter left */
+        PVOID hd = NULL; DWORD64 est = 0;
+        const DWORD64 h = fc_thunk((DWORD64)RtlVirtualUnwind(UNW_FLAG_EHANDLER, base, pc, f, &c, &hd, &est, NULL));
+        if (!h) continue;
+        if (est < lo || est >= hi) return 1;
+        if (fc_listed(s_fc_cxx, 8, h)) continue;
+        /* the CRT's wrappers: ucrtbase thread_start, the exe's mainCRTStartup / __scrt_common_main_seh (next to the entry point) */
+        const DWORD64 fb = base + f->BeginAddress;
+        const int sys_wrapper = fc_in(s_fc_ucrt, pc) || fc_in(s_fc_k32, pc) ||
+            (main_thread && s_fc_entry && (fb > s_fc_entry ? fb - s_fc_entry : s_fc_entry - fb) < 0x2000);
+        if (!fc_listed(s_fc_seh, 6, h)) {
+            if (sys_wrapper) continue;
+            return 0;                           /* a handler we cannot read: may handle it */
+        }
+        if (!hd) return 0;
+        const DWORD n = *(const DWORD*)hd;
+        const Scope* s = (const Scope*)((const BYTE*)hd + 4);
+        const DWORD rva = (DWORD)(pc - base);
+        for (DWORD k = 0; k < n && k < 512; k++) {
+            if (!s[k].target) continue;         /* __finally */
+            if ((rva >= s[k].begin && rva < s[k].end) || (rva - 1 >= s[k].begin && rva - 1 < s[k].end)) {
+                if (sys_wrapper) break;
+                return 0;
+            }
+        }
+    }
+    return 0;                                    /* too deep to tell */
 }
 
 /* Registered last (AddVectoredExceptionHandler(0, ...)), so the runtime's
  * guest-fault handlers (page commit, write watches, guards) see every fault
  * first; and only codes nothing recovers from, whose filter chain may never
- * run (no stack left after an overflow). Everything else is left to filter(). */
+ * run (no stack left after an overflow). Everything else is left to filter(),
+ * except PORT_CRASH_FIRSTCHANCE (above): fatal faults in the exe / C runtime /
+ * system DLLs that no frame on the stack can handle. */
 static LONG WINAPI fatal_veh(EXCEPTION_POINTERS* ep)
 {
     const DWORD c = ep->ExceptionRecord->ExceptionCode;
-    if (c == EXCEPTION_STACK_OVERFLOW || c == 0xC0000374 /* heap corruption */)
+    if (c == EXCEPTION_STACK_OVERFLOW || c == 0xC0000374 /* heap corruption */) {
         crash(ep, "fatal exception");
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    if (!s_fc_on || s_crashed || GetCurrentThreadId() == s_thread_id) return EXCEPTION_CONTINUE_SEARCH;
+    if (c != EXCEPTION_ACCESS_VIOLATION && c != EXCEPTION_IN_PAGE_ERROR && c != EXCEPTION_ILLEGAL_INSTRUCTION &&
+        c != EXCEPTION_PRIV_INSTRUCTION && c != EXCEPTION_INT_DIVIDE_BY_ZERO)
+        return EXCEPTION_CONTINUE_SEARCH;
+    const EXCEPTION_RECORD* er = ep->ExceptionRecord;
+    if ((c == EXCEPTION_ACCESS_VIOLATION || c == EXCEPTION_IN_PAGE_ERROR) && er->NumberParameters >= 2) {
+        const DWORD64 a = er->ExceptionInformation[1];
+        uint8_t* const* const views[2] = { s_cfg.vm_base, s_cfg.vm_base2 };
+        for (int i = 0; i < 2; i++) {
+            const DWORD64 b = views[i] ? (DWORD64)*views[i] : 0;
+            if (b && a >= b && a - b < s_cfg.vm_size) return EXCEPTION_CONTINUE_SEARCH;   /* guest memory: never ours */
+        }
+    }
+    const DWORD64 pc = (DWORD64)er->ExceptionAddress;
+    if (!(fc_in(s_fc_exe, pc) || fc_in(s_fc_vcrt, pc) || fc_in(s_fc_vcrt1, pc) || fc_in(s_fc_ucrt, pc) ||
+          fc_in(s_fc_msvcp, pc) || fc_in(s_fc_ntdll, pc) || fc_in(s_fc_kbase, pc)))
+        return EXCEPTION_CONTINUE_SEARCH;       /* drivers / SDKs: their own handlers may follow ours */
+    if (IsDebuggerPresent()) return EXCEPTION_CONTINUE_SEARCH;
+    if (fc_unhandled(ep->ContextRecord)) crash(ep, "unhandled exception (first chance)");
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -1215,6 +1424,12 @@ static void init(const PortCrashConfig& cfg)
     }
     s_gtd = (gtd_t)GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetThreadDescription");
 
+    {
+        char fc[4] = "";
+        if (GetEnvironmentVariableA("PORT_CRASH_FIRSTCHANCE", fc, sizeof fc) >= sizeof fc) fc[0] = 0;
+        s_fc_on = fc[0] != '0';
+        fc_init();
+    }
     s_req_ev = CreateEventA(NULL, FALSE, FALSE, NULL);
     s_done_ev = CreateEventA(NULL, FALSE, FALSE, NULL);
     if (s_req_ev && s_done_ev) s_thread = CreateThread(NULL, 1024 * 1024, reporter, NULL, 0, &s_thread_id);
@@ -1245,8 +1460,9 @@ static void init(const PortCrashConfig& cfg)
         HANDLE w = CreateThread(NULL, 64 * 1024, watchdog, NULL, 0, &s_watch_id);
         if (w) CloseHandle(w);
     }
-    fprintf(stderr, "[crash] reporter on: reports in %s%s; hang watchdog %s\n", s_dir, s_full ? " (full memory)" : "",
-            !s_hang_mode ? "off" : s_hang_mode == 2 ? "strict (PORT_HANG_DUMP=1)" : "on");
+    fprintf(stderr, "[crash] reporter on: reports in %s%s; hang watchdog %s%s\n", s_dir, s_full ? " (full memory)" : "",
+            !s_hang_mode ? "off" : s_hang_mode == 2 ? "strict (PORT_HANG_DUMP=1)" : "on",
+            s_fc_on ? "; first-chance crash check on" : "");
     if (s_hang_mode) fprintf(stderr, "[crash] hang limit %d s\n", s_hang_s);
 }
 

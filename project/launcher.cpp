@@ -700,6 +700,13 @@ static void register_testing_options()
                "anisotropic filtering (Texture filtering: Anisotropic 2x-16x) also blurred that map, so squares got the "
                "wrong pattern. On: textures the game reads unfiltered keep the game's own filtering. Off: the old behaviour.",
                "R2_ANISO_POINT", { {"On", ""}, {"Off", "0"} }, 0);
+    // port_crash.h: PORT_CRASH_FIRSTCHANCE (filter re-assert + first-chance report of unhandleable crashes)
+    add_option(SEC_PC, "t_crash_firstchance", "Crash reports for every crash",
+               "A crash in Scotia left no report in logs\\crash: the crash reporter only saw crashes through a Windows "
+               "hook that a driver or upscaler DLL can take over. On: the reporter takes its hook back if something "
+               "replaced it, and a crash nothing in the program can catch is reported at once (game-memory faults the "
+               "port handles itself are never touched; the game still closes as before). Off: the old behaviour.",
+               "PORT_CRASH_FIRSTCHANCE", on_off0, 0);
     // FragmentProgramDecompiler.cpp (patch): R2_WATER_SSR_WAVES, see VKR2Gfx.h water_ssr_waves
     add_option(SEC_PC, "t_ssr_waves", "Water reflections follow the waves",
                "With Water shader: New, sets how wavy the new water surface is (On / Stronger / Off = flat). With the "
