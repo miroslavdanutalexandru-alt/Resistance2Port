@@ -1,8 +1,8 @@
 <#
 Writes tools\pipeline_seed.bin for a release: the shader-cache pipelines the game linked in play (cache misses on
-a first visit) that shaderscan does not create from the game files. The game copies them into
-shadercache\rpcs3\shaders_cache on start-up (ps3recomp\libs\video\rpcs3_bridge\r2rsx_pipeline_seed.h), so the
-start-up preload builds them before play instead of the game skipping those draws the first time.
+a first visit) that shaderscan does not create from the game files. The game merges them into the start-up preload
+(PORT_SHADER_SEED, third_party\rpcs3\rpcs3\Emu\RSX\port_r2seed.h), so it builds them before play instead of the game
+skipping those draws the first time. For recordings made with PORT_SHADER_RECORD=1 use scripts\make_shader_seed.ps1.
 
 No game data: only pipelines\vulkan\<ver>\*.bin records go in (shader hashes and render state, a fixed-size struct
 without microcode). raw\*.vp / *.fp (the RSX shader microcode) are never read or written; on the player's PC they
