@@ -542,6 +542,13 @@ static void register_testing_options()
                "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
                "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
                "R2_PUSH_DELTA", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+    // VKR2Upscaler.cpp r2_fxq_flush: effect-mask redraws recorded together in one side pass (R2_FX_MASK_BATCH)
+    add_option(SEC_PC, "t_fx_mask_batch", "Fewer render passes for effect masks  (performance, test)",
+               "For the DLSS effect mask, every smoke, spark or muzzle-flash draw was drawn a second time into the mask "
+               "right after itself, which split the scene drawing in two each time (about 30 effects per frame, two extra "
+               "render-pass breaks each). On: those mask draws are collected and drawn together just before the next draw "
+               "that changes the depth, or when the scene drawing ends. Same mask, same picture. Off: one by one (old).",
+               "R2_FX_MASK_BATCH", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
     // RSXFIFO.cpp run_FIFO + port_fifo_direct.h: settings-only command packets written straight into the renderer state (R2_FIFO_DIRECT)
     add_option(SEC_PC, "t_fifo_direct", "Direct renderer command path  (performance, test)",
                "Most of the game's graphics command packets only store a setting. On: such a packet is written "
