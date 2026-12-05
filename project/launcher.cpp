@@ -793,8 +793,9 @@ static void register_testing_options()
     add_option(SEC_PC, "t_tex_un3d", "Water ripples texture fix  (RPCS3 #19779)",
                "A fix from RPCS3 (not merged there yet). The water's ripple texture is a 3D texture the game reads by "
                "pixel position; RPCS3 got its depth wrong, so every point read the same layer and the water had no "
-               "ripples. On: RPCS3's current fix; the ripples are there, and two rarer cases are handled too (cube "
-               "maps read this way are left alone, and some flat textures no longer get their width corrected twice). "
+               "ripples. On: RPCS3's current fix; the ripples are there, and two rarer cases change too (cube maps "
+               "read this way are left alone, and flat textures read this way with a row length of 0 now get their "
+               "width scaled; before it stayed at 1). "
                "Earlier fix: the port's first version of this fix (ripples are there too). Off: the old behaviour, "
                "water without ripples.",
                "R2_TEX_UN3D_DEPTH", { {"On", ""}, {"Earlier fix", "2"}, {"Off", "0"} }, 0);
