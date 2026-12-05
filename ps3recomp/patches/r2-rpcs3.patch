@@ -18128,7 +18128,7 @@ index 4328522..d0aab23 100644
  	}
  }
 diff --git a/rpcs3/Emu/RSX/VK/VKQueryPool.cpp b/rpcs3/Emu/RSX/VK/VKQueryPool.cpp
-index 885e5ae..ac3dcd5 100644
+index 885e5ae..db05bf6 100644
 --- a/rpcs3/Emu/RSX/VK/VKQueryPool.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKQueryPool.cpp
 @@ -1,4 +1,5 @@
@@ -18348,7 +18348,23 @@ index 885e5ae..ac3dcd5 100644
  		{
  			// Pool is exhaused, create a new one
  			// This is basically a driver-level pool reset without synchronization
-@@ -236,6 +382,7 @@ namespace vk
+@@ -227,6 +373,15 @@ namespace vk
+ 				vk::end_renderpass(cmd);
+ 			}
+ 
++			// R2PORT: R2_QUERY_FRESH early rollover. The pool took size() references and only free_query releases
++			// them, so release the ones of the never-allocated slots; the pool is then disposed once its last
++			// outstanding query is freed (or right away in reallocate_pool).
++			if (m_pool_lifetime_counter)
++			{
++				m_current_query_pool->r2_release_unused(m_pool_lifetime_counter);
++				m_pool_lifetime_counter = 0;
++			}
++
+ 			reallocate_pool(cmd);
+ 		}
+ 
+@@ -236,6 +391,7 @@ namespace vk
  
  			const auto result = m_available_slots.front();
  			m_available_slots.pop_front();
@@ -56644,6 +56660,23 @@ index 834c777..b9e2682 100644
  
  	// Tracking for host memory objects. Allocated count is more important than actual memory amount.
  	void vmm_notify_object_allocated(vmm_allocation_pool pool);
+diff --git a/rpcs3/Emu/RSX/VK/vkutils/query_pool.hpp b/rpcs3/Emu/RSX/VK/vkutils/query_pool.hpp
+index a600a46..8c2403c 100644
+--- a/rpcs3/Emu/RSX/VK/vkutils/query_pool.hpp
++++ b/rpcs3/Emu/RSX/VK/vkutils/query_pool.hpp
+@@ -37,6 +37,12 @@ namespace vk
+ 			ref_count.release(static_cast<s32>(m_size));
+ 		}
+ 
++		// R2PORT: R2_QUERY_FRESH. Drop the references of slots that will never be handed out of this pool
++		void r2_release_unused(u32 count)
++		{
++			ref_count -= static_cast<s32>(count);
++		}
++
+ 		operator VkQueryPool()
+ 		{
+ 			return m_query_pool;
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/swapchain.cpp b/rpcs3/Emu/RSX/VK/vkutils/swapchain.cpp
 index 2fd2dc0..0def34b 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/swapchain.cpp
