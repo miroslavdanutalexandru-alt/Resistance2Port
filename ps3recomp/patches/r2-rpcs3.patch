@@ -18311,7 +18311,7 @@ index 4328522..d0aab23 100644
  	}
  }
 diff --git a/rpcs3/Emu/RSX/VK/VKQueryPool.cpp b/rpcs3/Emu/RSX/VK/VKQueryPool.cpp
-index 885e5ae..42f8432 100644
+index 885e5ae..db05bf6 100644
 --- a/rpcs3/Emu/RSX/VK/VKQueryPool.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKQueryPool.cpp
 @@ -1,4 +1,5 @@
@@ -18331,7 +18331,23 @@ index 885e5ae..42f8432 100644
  
  namespace vk
  {
-@@ -164,11 +169,95 @@ namespace vk
+@@ -68,6 +73,7 @@ namespace vk
+ 		{
+ 			m_available_slots.push_back(i);
+ 		}
++		m_r2_slot_gen.resize(num_entries, 0);
+ 	}
+ 
+ 	query_pool_manager::~query_pool_manager()
+@@ -101,6 +107,7 @@ namespace vk
+ 		// From spec: "After query pool creation, each query must be reset before it is used."
+ 		vkCmdResetQueryPool(cmd, *m_current_query_pool.get(), 0, m_current_query_pool->size());
+ 		m_pool_lifetime_counter = m_current_query_pool->size();
++		++m_r2_pool_gen; // R2PORT: R2_QUERY_FRESH
+ 	}
+ 
+ 	void query_pool_manager::reallocate_pool(vk::command_buffer& cmd)
+@@ -164,11 +171,95 @@ namespace vk
  	void query_pool_manager::end_query(vk::command_buffer& cmd, u32 index)
  	{
  		vkCmdEndQuery(cmd, *query_slot_status[index].pool, index);
@@ -18428,7 +18444,7 @@ index 885e5ae..42f8432 100644
  	}
  
  	u32 query_pool_manager::get_query_result(u32 index)
-@@ -176,13 +265,16 @@ namespace vk
+@@ -176,13 +267,16 @@ namespace vk
  		// Check for cached result
  		auto& query_info = query_slot_status[index];
  
@@ -18447,7 +18463,7 @@ index 885e5ae..42f8432 100644
  				poke_query(query_info, index, result_flags);
  			}
  		}
-@@ -190,6 +282,45 @@ namespace vk
+@@ -190,6 +284,45 @@ namespace vk
  		return query_info.data;
  	}
  
@@ -18493,8 +18509,54 @@ index 885e5ae..42f8432 100644
  	void query_pool_manager::get_query_result_indirect(vk::command_buffer& cmd, u32 index, u32 count, VkBuffer dst, VkDeviceSize dst_offset)
  	{
  		// We're technically supposed to stop any active renderpasses before streaming the results out, but that doesn't matter on IMR hw
+@@ -217,7 +350,20 @@ namespace vk
+ 
+ 	u32 query_pool_manager::allocate_query(vk::command_buffer& cmd)
+ 	{
+-		if (!m_pool_lifetime_counter)
++		// R2PORT: R2_QUERY_FRESH (default 1, 0 = old). The lifetime counter caps the allocations per pool, not the uses of
++		// one slot: a slot freed while other slots stay held comes back round the FIFO within the same pool, and is begun
++		// again without a reset. Until the GPU executes its new vkCmdEndQuery, vkGetQueryPoolResults sees the previous
++		// use's availability bit and count; poke_query_run reads ended slots of the unsubmitted command buffer and cached
++		// that old count as this report's final result. A zero there made the game (R2_ZCULL=sync) / the CPU-side
++		// conditional rendering skip visible draws for one frame (walkway undersides / ceilings flicking to another
++		// look). Start a fresh (reset) pool instead of handing out a slot already used in the current one.
++		static const bool r2_fresh = []
++		{
++			const char* e = std::getenv("R2_QUERY_FRESH");
++			return !(e && e[0] == '0');
++		}();
++		if (!m_pool_lifetime_counter ||
++			(r2_fresh && m_current_query_pool && !m_available_slots.empty() && m_r2_slot_gen[m_available_slots.front()] == m_r2_pool_gen))
+ 		{
+ 			// Pool is exhaused, create a new one
+ 			// This is basically a driver-level pool reset without synchronization
+@@ -227,6 +373,15 @@ namespace vk
+ 				vk::end_renderpass(cmd);
+ 			}
+ 
++			// R2PORT: R2_QUERY_FRESH early rollover. The pool took size() references and only free_query releases
++			// them, so release the ones of the never-allocated slots; the pool is then disposed once its last
++			// outstanding query is freed (or right away in reallocate_pool).
++			if (m_pool_lifetime_counter)
++			{
++				m_current_query_pool->r2_release_unused(m_pool_lifetime_counter);
++				m_pool_lifetime_counter = 0;
++			}
++
+ 			reallocate_pool(cmd);
+ 		}
+ 
+@@ -236,6 +391,7 @@ namespace vk
+ 
+ 			const auto result = m_available_slots.front();
+ 			m_available_slots.pop_front();
++			m_r2_slot_gen[result] = m_r2_pool_gen;
+ 			return result;
+ 		}
+ 
 diff --git a/rpcs3/Emu/RSX/VK/VKQueryPool.h b/rpcs3/Emu/RSX/VK/VKQueryPool.h
-index 3427f2c..6b72225 100644
+index 3427f2c..72149d0 100644
 --- a/rpcs3/Emu/RSX/VK/VKQueryPool.h
 +++ b/rpcs3/Emu/RSX/VK/VKQueryPool.h
 @@ -6,6 +6,10 @@
@@ -18517,19 +18579,21 @@ index 3427f2c..6b72225 100644
  			u32 data;
  		};
  
-@@ -49,8 +55,11 @@ namespace vk
+@@ -49,8 +55,13 @@ namespace vk
  
  		vk::render_device* owner = nullptr;
  		std::vector<query_slot_info> query_slot_status;
 +		std::vector<u32> m_r2_ended; // R2PORT: R2_COND_BATCH, slots ended since the last batched copy
 +		bool m_r2_track = false;
++		std::vector<u32> m_r2_slot_gen; // R2PORT: R2_QUERY_FRESH, pool generation each slot was last allocated in
++		u32 m_r2_pool_gen = 0;
  
  		bool poke_query(query_slot_info& query, u32 index, VkQueryResultFlags flags);
 +		bool poke_query_run(u32 index); // R2PORT: one vkGetQueryPoolResults for a run of ended slots
  		void allocate_new_pool(vk::command_buffer& cmd);
  		void reallocate_pool(vk::command_buffer& cmd);
  		void run_pool_cleanup();
-@@ -69,6 +78,13 @@ namespace vk
+@@ -69,6 +80,13 @@ namespace vk
  		void get_query_result_indirect(vk::command_buffer& cmd, u32 index, u32 count, VkBuffer dst, VkDeviceSize dst_offset);
  
  		u32 allocate_query(vk::command_buffer& cmd);
@@ -56837,6 +56901,23 @@ index 834c777..b9e2682 100644
  
  	// Tracking for host memory objects. Allocated count is more important than actual memory amount.
  	void vmm_notify_object_allocated(vmm_allocation_pool pool);
+diff --git a/rpcs3/Emu/RSX/VK/vkutils/query_pool.hpp b/rpcs3/Emu/RSX/VK/vkutils/query_pool.hpp
+index a600a46..8c2403c 100644
+--- a/rpcs3/Emu/RSX/VK/vkutils/query_pool.hpp
++++ b/rpcs3/Emu/RSX/VK/vkutils/query_pool.hpp
+@@ -37,6 +37,12 @@ namespace vk
+ 			ref_count.release(static_cast<s32>(m_size));
+ 		}
+ 
++		// R2PORT: R2_QUERY_FRESH. Drop the references of slots that will never be handed out of this pool
++		void r2_release_unused(u32 count)
++		{
++			ref_count -= static_cast<s32>(count);
++		}
++
+ 		operator VkQueryPool()
+ 		{
+ 			return m_query_pool;
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/swapchain.cpp b/rpcs3/Emu/RSX/VK/vkutils/swapchain.cpp
 index 2fd2dc0..0def34b 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/swapchain.cpp

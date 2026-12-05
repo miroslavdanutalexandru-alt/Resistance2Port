@@ -594,6 +594,13 @@ static void register_testing_options()
                "textures per draw' now keeps its own list of the textures changed since the last hand-over, so nothing "
                "else can clear it and leave a stale texture on a draw. Off: the old checks.",
                "R2_TEXFLICKER_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKQueryPool.cpp allocate_query: no occlusion-query slot is begun twice in one pool lifetime (R2_QUERY_FRESH)
+    add_option(SEC_PC, "t_query_fresh", "Flicker fix: fresh visibility-check slots",
+               "Visibility checks (which decide if lights and objects are drawn) reused a GPU result slot without "
+               "clearing it. A quick read could then return the slot's previous answer, so for one frame some lighting or "
+               "surfaces (walkway undersides, ceilings) were skipped or drawn wrong. On: a slot is never reused before it "
+               "is cleared. Off: the old slot reuse.",
+               "R2_QUERY_FRESH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp r2_fxq_flush: effect-mask redraws recorded together in one side pass (R2_FX_MASK_BATCH)
     add_option(SEC_PC, "t_fx_mask_batch", "Fewer render passes for effect masks  (performance, test)",
                "For the DLSS effect mask, every smoke, spark or muzzle-flash draw was drawn a second time into the mask "
