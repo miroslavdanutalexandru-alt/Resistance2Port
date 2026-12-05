@@ -630,6 +630,11 @@ static void register_testing_options()
                "Every frame over 25 ms writes a [hitch] line to logs\\run.log with where the time went, plus 5-second "
                "summaries (also the occlusion and SPU-wait lines). Off: no hitch lines.",
                "PORT_HITCH_LOG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    add_option(SEC_PC, "t_log_keep_prev", "Keep the previous game log",
+               "When the game starts, the last game's logs\\run.log is renamed to logs\\run_prev.log instead of being "
+               "overwritten, so two test runs in a row both keep their log (a bug report packs both). Writes no "
+               "extra log lines. Off: run.log is overwritten each start, as before.",
+               "PORT_LOG_KEEP_PREV", { {"On", ""}, {"Off", "0"} }, 0);
     add_option(SEC_PC, "t_gpu_time", "GPU timing (writes to the log)",
                "Measures how long the graphics card works on each frame and adds it as \"gpu-busy\" to the Hitch log "
                "lines, to tell whether a slow frame waited on the graphics card. Only shows up with Hitch log On. "
