@@ -652,6 +652,12 @@ static void register_testing_options()
                "logs\\run.log every 5 seconds with the most expensive passes, to find what keeps the graphics card "
                "busy. Changes nothing in the game. Off: not measured.",
                "RSX_GPU_PASS_TS", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    // port_rpend.h: why render passes end (call sites, per frame) (R2_PASS_END_DIAG)
+    add_option(SEC_PC, "t_pass_end", "Why render passes end (writes to the log)",
+               "Counts where in the renderer each render pass is ended and writes a [pass-end] line to "
+               "logs\\run.log every 5 seconds with the most frequent places (as code addresses), to find what "
+               "splits the scene drawing. Changes nothing in the game. Off: not counted.",
+               "R2_PASS_END_DIAG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
     add_option(SEC_PC, "t_vram_budget", "Video memory budget log",
                "Writes a [vram] line to logs\\run.log every 5 seconds: video memory in use against the budget "
                "Windows gives the game, flagged OVER BUDGET when Windows has to move video memory to system memory "
