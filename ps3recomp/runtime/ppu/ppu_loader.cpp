@@ -38,6 +38,7 @@
 #include "ps3emu/ps3_ftrace.h"   /* PS3_FTRACE timeline */
 #include "ps3emu/port_tracy.h"   /* PORT_TRACY build only */
 #include "ps3emu/milestone.h"   /* ps3_ms / ps3_msf -- boot milestone log */     /* ppu_context, func decls, ppu_recomp_register */
+#include "ps3emu/port_hitch.h"  /* R2_OFFCPU: frame-loop syscall spans */
 #include "../memory/vm.h"   /* vm_commit -- sys_mmapper_search_and_map maps for real */
 #include "../platform/win32_compat.h"      /* Win32 types, interlocked ops, Sleep/QPC on POSIX */
 #include "../platform/win32_backtrace.h"   /* RtlCaptureStackBackTrace / GetModuleHandleA on POSIX */
@@ -776,7 +777,9 @@ extern "C" int  spu_coh_is_reserved(uint32_t addr);
 extern "C" void spu_lockline_lock(void);
 extern "C" void spu_lockline_unlock(void);
 extern "C" void spu_coh_notify_write(uint32_t addr);
-
+extern "C" unsigned long g_spu_lr_raise;   /* spu_coherency.c: SPU reservations taken (under the lock-line lock) */
+extern "C" void spu_coh_stats(uint32_t* marked_lines, uint32_t* holders, uint32_t* live_resv);
+static const struct OcCohReg { OcCohReg() { g_port_offcpu.coh_stats = spu_coh_stats; } } s_oc_coh_reg;
 /* ---------------------------------------------------------------------------
  * lwarx/stwcx. cross-thread reservation invalidation.
  *
@@ -997,7 +1000,9 @@ extern "C" int ppu_stwcx32(uint64_t ea, uint32_t expected, uint32_t val)
             if ((++n % 100000) == 1)
                 fprintf(stderr, "[ppu-steals-resv] %llu: PPU CAS on reserved line 0x%08X\n",
                         n, (uint32_t)ea & ~127u); } }
+    const uint64_t oc0 = coh ? port_offcpu_coh_t0() : 0;   /* R2_OFFCPU */
     if (coh) spu_lockline_lock();
+    const uint64_t ocl = oc0 ? __rdtsc() : 0;
     /* Re-check under the lock-line lock (upstream #522, @rigaz29): an SPU
      * commit to this line between the check above and here has broken the
      * reservation (SPU commits call ppu_resv_break_line with this lock held). */
@@ -1019,8 +1024,11 @@ extern "C" int ppu_stwcx32(uint64_t ea, uint32_t expected, uint32_t val)
          * advanced slower. The first store that really sets the bit still
          * notifies. PPU_STWCX_SAME_NOTIFY=1 = old. */
         static int s_sn = -1; if (s_sn < 0) s_sn = getenv("PPU_STWCX_SAME_NOTIFY") ? 1 : 0;
+        const unsigned long ocr = g_spu_lr_raise;
         if (ok && (!same || s_sn)) spu_coh_notify_write((uint32_t)ea);
+        const int oclive = g_spu_lr_raise != ocr;
         spu_lockline_unlock();
+        port_offcpu_coh_end(oc0, ocl, oclive);
     }
     if (ok) ppu_resv_break(ea);
     resv_unlock(L);
@@ -1094,7 +1102,9 @@ extern "C" int ppu_stdcx64(uint64_t ea, uint64_t expected, uint64_t val)
     resv_lock(L);
     if (self && self->reserve_addr != (uint32_t)ea) { resv_unlock(L); return 0; }
     int coh = spu_coh_is_reserved((uint32_t)ea);
+    const uint64_t oc0 = coh ? port_offcpu_coh_t0() : 0;   /* R2_OFFCPU */
     if (coh) spu_lockline_lock();
+    const uint64_t ocl = oc0 ? __rdtsc() : 0;
     if (coh && self && self->reserve_addr != (uint32_t)ea) {   /* #522, as in ppu_stwcx32 */
         spu_lockline_unlock(); resv_unlock(L); return 0;
     }
@@ -1102,8 +1112,11 @@ extern "C" int ppu_stdcx64(uint64_t ea, uint64_t expected, uint64_t val)
     int ok = __atomic_compare_exchange_n((uint64_t*)(vm_base + ea), &exp_raw, new_raw, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ? 1 : 0;
     if (coh) {
         static int s_sn = -1; if (s_sn < 0) s_sn = getenv("PPU_STWCX_SAME_NOTIFY") ? 1 : 0;   /* v190h, see ppu_stwcx32 */
+        const unsigned long ocr = g_spu_lr_raise;
         if (ok && (!same || s_sn)) spu_coh_notify_write((uint32_t)ea);
+        const int oclive = g_spu_lr_raise != ocr;
         spu_lockline_unlock();
+        port_offcpu_coh_end(oc0, ocl, oclive);
     }
     if (ok) { ppu_resv_break(ea); ppu_resv_break(ea + 4); }  /* 8-byte store spans two words */
     resv_unlock(L);
@@ -1607,10 +1620,15 @@ extern "C" void ps3_ppu_dump_guest_stack(const char* tag) {
 #define VM_WRITE_COH(a, src, n)                                               \
     do {                                                                      \
         if (spu_coh_is_reserved((uint32_t)(a))) {                             \
+            const uint64_t _oc0 = port_offcpu_coh_t0();                       \
             spu_lockline_lock();                                              \
+            const uint64_t _ocl = _oc0 ? __rdtsc() : 0;                       \
+            const unsigned long _ocr = g_spu_lr_raise;                        \
             memcpy(vm_base + (uint32_t)(a), (src), (n));                      \
             spu_coh_notify_write((uint32_t)(a));                              \
+            const int _oclive = g_spu_lr_raise != _ocr;                       \
             spu_lockline_unlock();                                            \
+            port_offcpu_coh_end(_oc0, _ocl, _oclive);                         \
         } else {                                                              \
             memcpy(vm_base + (uint32_t)(a), (src), (n));                      \
         }                                                                     \
@@ -3551,6 +3569,10 @@ extern "C" void lv2_syscall(ppu_context* ctx)
                               ps3_ft_span(PS3_FT_SYSCALL, t, (uint32_t)num, lr, t0, t1);
                       } }
     } _sg{ ctx, num, PS3_FT_ON() ? ps3_ft_now() : 0, (uint32_t)ctx->lr };
+    /* R2_OFFCPU: frame-loop time in this syscall (port_hitch.h; one load and branch while off) */
+    struct _OcGuard { port_offcpu_span s; uint32_t n; ~_OcGuard() { port_offcpu_leave_sc(&s, n); } } _ocg;
+    _ocg.n = (uint32_t)num;
+    port_offcpu_enter(&_ocg.s);
 #ifdef PORT_TRACY
     struct _PtGuard { ~_PtGuard() { PT_END(); } } _ptg;
     PT_BEGIN(PT_SYSCALL, num);

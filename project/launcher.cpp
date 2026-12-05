@@ -689,6 +689,20 @@ static void register_testing_options()
                "logs\\run.log every 5 s (milliseconds per frame and water draws per frame). Turns GPU timing on for "
                "the run. Changes nothing in the game. Off: not measured.",
                "R2_WATER_DIAG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    // port_hitch.h R2_OFFCPU
+    add_option(SEC_PC, "t_offcpu", "Game-thread wait breakdown",
+               "Needs Hitch log On. Adds an [offcpu] line under each slow frame and every 5 s in logs\\run.log: how "
+               "much of the game thread's time went to memory faults, system calls and library calls (the 10 slowest "
+               "by name), and how often it wrote to memory the SPUs watch. Changes nothing in the game. Off: no lines.",
+               "R2_OFFCPU", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    // cpu_profile.inc port_pgo_start; build_cpu.bat pgo-gen
+    add_option(SEC_PC, "t_pgo_train", "PGO training run  (record a speed profile)",
+               "Plays the special measuring build build_pgo_gen\\Resistance2.exe instead of the normal game, which "
+               "records which code runs most into pgo\\raw\\ every 30 s. It runs 10-30% slower. Only for building a "
+               "faster game afterwards: play 15-20 minutes through heavy places (Chicxulub Crater, Holar Tower, "
+               "Chicago fights, a level load, a checkpoint reload), then set this back to Off. Needs that build "
+               "to exist (build_cpu.bat pgo-gen, with PORT_PGO_PPU=1 for the game code itself). Off: normal game.",
+               "PORT_GAME_EXE", { {"Off", ""}, {"On  (play the measuring build)", "build_pgo_gen\\Resistance2.exe"} }, 0);
 }
 static void register_pc_options()
 {
@@ -2377,6 +2391,11 @@ static std::string game_files_missing()
         if (!exists(abs ? std::string(exe) : path_of(exe)))
             return std::string("PORT_GAME_EXE is set to ") + exe + ", which does not exist. Build it or clear PORT_GAME_EXE.";
     }
+    for (const Setting& s : g_set)
+        if (s.env && !strcmp(s.key, "t_pgo_train") && s.sel > 0 && s.sel < (int)s.choices.size()
+            && !exists(path_of(s.choices[s.sel].value)))
+            return std::string("Advanced > Testing > PGO training run is On, but ") + s.choices[s.sel].value +
+                   " does not exist. Build it first (build_cpu.bat pgo-gen) or set that row back to Off.";
     if (!exists(path_of("game\\EBOOT.elf")))
         return "The game program game\\EBOOT.elf is missing. Run Setup.bat again to decrypt it from your copy.";
     int src = PORT_GF_DEFAULT;

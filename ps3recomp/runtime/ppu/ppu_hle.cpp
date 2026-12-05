@@ -24,6 +24,7 @@
 #include "ppu_recomp.h"   /* ppu_context */
 #include "ps3emu/nid.h"   /* ps3_nid_table, ps3_nid_entry */
 #include "ps3emu/milestone.h" /* ps3_msf -- boot milestone log */
+#include "ps3emu/port_hitch.h" /* R2_OFFCPU: frame-loop HLE spans */
 #include <stdlib.h>       /* getenv */
 #include <stdint.h>
 #include <stdio.h>
@@ -96,6 +97,16 @@ extern "C" int ps3_hle_has(uint32_t nid)
     if (!g_hle_inited) return 0;
     ps3_nid_entry* e = ps3_nid_table_find(&g_hle_nids, nid);
     return (e && e->handler) ? 1 : 0;
+}
+
+/* R2_OFFCPU report: NID -> import name (called on the frame-loop thread at report time). */
+static const char* hle_name_of(uint32_t nid)
+{
+    for (uint32_t i = 0; i < g_ctx_count; i++)
+        if (g_ctx[i].nid == nid) return g_ctx[i].name;
+    if (!g_hle_inited) return nullptr;
+    const ps3_nid_entry* e = ps3_nid_table_find(&g_hle_nids, nid);
+    return e ? e->name : nullptr;
 }
 
 /* Generic PPC integer/pointer ABI adapter. */
@@ -299,6 +310,11 @@ extern "C" void ps3_hle_call(uint32_t nid, ppu_context* ctx)
                         if (t1 - t0 >= ps3_ft_min_ns())
                             ps3_ft_span(PS3_FT_SYSCALL, (uint32_t)c->thread_id, 0x10000u | (nid & 0xFFFFu), lr, t0, t1); } }
     } _hft{ ctx, nid, (uint32_t)ctx->lr, PS3_FT_ON() ? ps3_ft_now() : 0 };
+    /* R2_OFFCPU: frame-loop time in this import (port_hitch.h; one load and branch while off) */
+    struct _OcGuard { port_offcpu_span s; uint32_t nid; ~_OcGuard() { port_offcpu_leave_hle(&s, nid); } } _ocg;
+    _ocg.nid = nid;
+    port_offcpu_enter(&_ocg.s);
+    if (_ocg.s.live && !g_port_offcpu.hle_name) g_port_offcpu.hle_name = hle_name_of;
 #ifdef PORT_TRACY
     struct _PtGuard { ~_PtGuard() { PT_END(); } } _ptg;
     PT_BEGIN(PT_HLE, nid);

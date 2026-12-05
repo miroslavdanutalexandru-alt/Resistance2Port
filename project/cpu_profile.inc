@@ -468,10 +468,13 @@ static DWORD WINAPI port_pgo_dumper(LPVOID p)
 static void port_pgo_atexit(void) { __llvm_profile_write_file(); }
 static void port_pgo_start(void)
 {
-    /* the profile runtime read the variable before main(): set the name directly */
-    if (!getenv("LLVM_PROFILE_FILE")) { _putenv_s("LLVM_PROFILE_FILE", "pgo\\game-%p.profraw");
-                                        __llvm_profile_set_filename("pgo\\game-%p.profraw"); }
+    /* the profile runtime read the variable before main(): set the name directly. Same place as
+     * tools\pgo_train.bat, so a training run started from the Launcher (Advanced > Testing > PGO training run)
+     * is merged by scripts\pgo_merge_and_build.ps1 too. */
     CreateDirectoryA("pgo", NULL);
+    CreateDirectoryA("pgo\\raw", NULL);
+    if (!getenv("LLVM_PROFILE_FILE")) { _putenv_s("LLVM_PROFILE_FILE", "pgo\\raw\\r2-%p.profraw");
+                                        __llvm_profile_set_filename("pgo\\raw\\r2-%p.profraw"); }
     const char* e = getenv("PORT_PGO_DUMP_S");
     const int s = e && atoi(e) > 0 ? atoi(e) : 30;
     atexit(port_pgo_atexit);

@@ -557,6 +557,13 @@ option(PORT_PPU_FIXED "Lifted PPU code: constant VM bounds + preserve_most slow 
 if(PORT_PPU_FIXED)
     set_source_files_properties(${RECOMP_SOURCES} PROPERTIES COMPILE_DEFINITIONS "PPU_FIXED_BOUNDS")
 endif()
+# R2 ppuhot: the hot VMX helpers (ppu_vmx.h) run as SSE4.1/FMA vector code
+# (ppu_vmx_sse.h, bit-exact: ps3recomp/runtime/ppu/tests/test_vmx_sse.c).
+# -DPORT_PPU_VMX_SSE=OFF keeps the scalar lane loops.
+option(PORT_PPU_VMX_SSE "Lifted PPU code: SSE versions of the hot VMX helpers" ON)
+if(NOT PORT_PPU_VMX_SSE)
+    set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS "PPU_VMX_SCALAR")
+endif()
 # The lifted TUs' only thread_local (g_trampoline_fn, constant-initialised in
 # ppu_loader.cpp) otherwise gets an on-demand TLS init guard at every trampoline
 # drain. -DPORT_PPU_TLS_NOGUARD=OFF restores the guards.
