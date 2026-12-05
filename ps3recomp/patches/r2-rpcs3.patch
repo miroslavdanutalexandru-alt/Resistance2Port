@@ -31198,10 +31198,10 @@ index 0000000..036817a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..dbf20bb
+index 0000000..b562fad
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12947 @@
+@@ -0,0 +1,12950 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -38371,13 +38371,16 @@ index 0000000..dbf20bb
 +			"texture at the address is smaller than the buffer" };
 +		static int last_kind = -1, changes = 0;
 +		static u32 last_w = 0, last_h = 0, flips = 0, mem_flips = 0;
-+		static bool warned = false;
++		static bool warned = false, surface_seen = false;
 +		static auto t0 = std::chrono::steady_clock::now();
 +		kind = std::clamp(kind, 0, 2);
 +		why = std::clamp(why, 0, 3);
 +		const u32 scale = static_cast<u32>(g_cfg.video.resolution_scale_percent);
 +		// The one-time warning is logged whatever R2_PRESENT_DIAG says; only the source lines are diagnostics.
-+		if (kind == 2 && !warned && scale > 100)
++		// Only after a scaled surface was presented: the first flips at boot (4 in every log so far) show display
++		// buffers the RSX has not drawn into yet, so there is no scaled image to show and the 1x copy is correct.
++		if (kind != 2) surface_seen = true;
++		if (kind == 2 && !warned && surface_seen && scale > 100)
 +		{
 +			warned = true;
 +			r2log("WARNING: the flip is presenting the %ux%u guest-memory copy although resolution scale is %u%% (%s) -- "
