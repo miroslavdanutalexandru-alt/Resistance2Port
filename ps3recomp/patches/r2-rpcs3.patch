@@ -6545,7 +6545,7 @@ index d110194..c4551a9 100644
  				return;
  			}
 diff --git a/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp b/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
-index f98afcd..e12f583 100644
+index f98afcd..1c9c3a2 100644
 --- a/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
 +++ b/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
 @@ -6,8 +6,12 @@
@@ -6576,7 +6576,7 @@ index f98afcd..e12f583 100644
  			properties.shadow_sampler_mask |= ref_mask;
  			swz_mask = ".xxxx";
  
-@@ -1329,12 +1335,408 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1329,12 +1335,425 @@ std::string FragmentProgramDecompiler::Decompile()
  		m_is_valid_ucode = m_is_valid_ucode && dependency_pass.run(graph);
  	}
  
@@ -6912,8 +6912,14 @@ index f98afcd..e12f583 100644
 +	};
 +	const auto r2_ssr_emit_march = [&]()
 +	{
-+		const int steps = r2_ssr_level >= 2 ? 32 : 16, refine = r2_ssr_level >= 2 ? 6 : 4;
-+		const char* dmax = r2_ssr_level >= 2 ? "150.0" : "60.0";
++		// Bay-scale march: buildings and ships across the water are hundreds of metres away, so the ray runs out to
++		// 2 km (high) / 800 m (low) with cubic step spacing (dense near the surface). A hit is a crossing: the scene
++		// depth at the sample lies between the previous and the current ray depth, so a ray passing behind a nearer
++		// object is not taken for a hit however long the step. Screen bounds and clamps are tested on the sampler's
++		// normalized coordinates (TEX_PARAM scale / bias), so they hold whether or not the game's projective matrix
++		// produces normalized coordinates for units 2 / 3.
++		const int steps = r2_ssr_level >= 2 ? 48 : 24, refine = r2_ssr_level >= 2 ? 6 : 4;
++		const char* dmax = r2_ssr_level >= 2 ? "2000.0" : "800.0";
 +		const std::string depth_tex = r2_ssr.tex2_depth ? "TEX2D_Z24X8_RGBA8(2, " : "TEX2D_LOD(2, ";
 +		const std::string depth_end = r2_ssr.tex2_depth ? ")" : ", 0.0)";
 +		const std::string ref_w = r2_ssr.tc1_2d ? "(1.0 / gl_FragCoord.w)" : "tc1.w";
@@ -6933,42 +6939,53 @@ index f98afcd..e12f583 100644
 +			"\tvec3 r2s_r = normalize(2.0 * r2s_g + r2s_v);",
 +			"\tvec3 r2s_c0 = r2s_m0 * r2s_p0.x + r2s_m1 * r2s_p0.y + r2s_m2 * r2s_p0.z + r2s_tr;",
 +			"\tfloat r2s_s = abs(r2s_c0.z) > 1e-6 ? " + ref_w + " / r2s_c0.z : 0.0;",
++			"\tfloat r2s_zs = r2s_c0.z < 0.0 ? -1.0 : 1.0; // sign of the projective divisor in front of the camera",
++			"\tvec2 r2s_sc2 = vec2(TEX_PARAM(2).scale_x, TEX_PARAM(2).scale_y), r2s_bi2 = vec2(TEX_PARAM(2).bias_x, TEX_PARAM(2).bias_y);",
++			"\tvec2 r2s_sc3 = vec2(TEX_PARAM(3).scale_x, TEX_PARAM(3).scale_y), r2s_bi3 = vec2(TEX_PARAM(3).bias_x, TEX_PARAM(3).bias_y);",
++			"\tr2s_sc2 = vec2(abs(r2s_sc2.x) > 1e-12 ? r2s_sc2.x : 1.0, abs(r2s_sc2.y) > 1e-12 ? r2s_sc2.y : 1.0);",
++			"\tr2s_sc3 = vec2(abs(r2s_sc3.x) > 1e-12 ? r2s_sc3.x : 1.0, abs(r2s_sc3.y) > 1e-12 ? r2s_sc3.y : 1.0);",
++			"\tvec2 r2s_lo2 = min(-r2s_bi2 / r2s_sc2, (1.0 - r2s_bi2) / r2s_sc2), r2s_hi2 = max(-r2s_bi2 / r2s_sc2, (1.0 - r2s_bi2) / r2s_sc2);",
++			"\tvec2 r2s_lo3 = min(-r2s_bi3 / r2s_sc3, (1.0 - r2s_bi3) / r2s_sc3), r2s_hi3 = max(-r2s_bi3 / r2s_sc3, (1.0 - r2s_bi3) / r2s_sc3);",
 +			std::string("\tfloat r2s_dmax = ") + dmax + ";",
 +			"\tfloat r2s_j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));",
-+			"\tfloat r2s_ta = 0.0, r2s_tb = 0.0, r2s_prev = 0.0;",
++			"\tfloat r2s_ta = 0.0, r2s_tb = 0.0, r2s_prev = 0.0, r2s_rdp = r2s_c0.z * r2s_s;",
 +			"\tbool r2s_hit = false;",
-+			"\tfor (int r2s_i = 0; r2s_i < " + std::to_string(steps) + "; r2s_i++)",
++			"\tfor (int r2s_i = 0; r2s_i < " + std::to_string(steps) + " && r2s_rdp > 0.0; r2s_i++)",
 +			"\t{",
 +			"\t\tfloat r2s_f = (float(r2s_i) + r2s_j) / " + std::to_string(steps) + ".0;",
-+			"\t\tfloat r2s_t = r2s_dmax * r2s_f * r2s_f;",
++			"\t\tfloat r2s_t = r2s_dmax * r2s_f * r2s_f * r2s_f;",
 +			"\t\tvec3 r2s_p = r2s_p0 + r2s_r * r2s_t;",
 +			"\t\tvec3 r2s_c = r2s_m0 * r2s_p.x + r2s_m1 * r2s_p.y + r2s_m2 * r2s_p.z + r2s_tr;",
-+			"\t\tvec2 r2s_uv = r2s_c.xy / max(r2s_c.z, 1e-4);",
-+			"\t\tfloat r2s_d = 1.0 / max(dot(" + depth_tex + "clamp(r2s_uv, 0.0, 1.0)" + depth_end + ", r2s_k), 1e-6);",
++			"\t\tif (r2s_c.z * r2s_zs <= 1e-4) break;",
++			"\t\tvec2 r2s_uv = r2s_c.xy / r2s_c.z;",
++			"\t\tvec2 r2s_n = r2s_uv * r2s_sc2 + r2s_bi2;",
++			"\t\tif (any(lessThan(r2s_n, vec2(0.0))) || any(greaterThan(r2s_n, vec2(1.0)))) break;",
++			"\t\tfloat r2s_d = 1.0 / max(dot(" + depth_tex + "r2s_uv" + depth_end + ", r2s_k), 1e-6);",
 +			"\t\tfloat r2s_rd = r2s_c.z * r2s_s;",
-+			"\t\tconst bool r2s_in = r2s_c.z > 1e-4 && all(greaterThanEqual(r2s_uv, vec2(0.0))) && all(lessThanEqual(r2s_uv, vec2(1.0)));",
-+			"\t\tif (!r2s_hit && r2s_in && r2s_rd > r2s_d && r2s_rd - r2s_d < max(0.6, 0.04 * r2s_rd)) { r2s_hit = true; r2s_ta = r2s_prev; r2s_tb = r2s_t; }",
++			"\t\tif (r2s_rd > r2s_d && r2s_d > r2s_rdp - max(0.6, 0.04 * r2s_rd)) { r2s_hit = true; r2s_ta = r2s_prev; r2s_tb = r2s_t; break; }",
 +			"\t\tr2s_prev = r2s_t;",
++			"\t\tr2s_rdp = r2s_rd;",
 +			"\t}",
-+			"\tfor (int r2s_i = 0; r2s_i < " + std::to_string(refine) + "; r2s_i++)",
++			"\tfor (int r2s_i = 0; r2s_hit && r2s_i < " + std::to_string(refine) + "; r2s_i++)",
 +			"\t{",
 +			"\t\tfloat r2s_t = 0.5 * (r2s_ta + r2s_tb);",
 +			"\t\tvec3 r2s_p = r2s_p0 + r2s_r * r2s_t;",
 +			"\t\tvec3 r2s_c = r2s_m0 * r2s_p.x + r2s_m1 * r2s_p.y + r2s_m2 * r2s_p.z + r2s_tr;",
-+			"\t\tvec2 r2s_uv = clamp(r2s_c.xy / max(r2s_c.z, 1e-4), 0.0, 1.0);",
++			"\t\tvec2 r2s_uv = clamp(r2s_c.xy / (r2s_zs * max(r2s_c.z * r2s_zs, 1e-4)), r2s_lo2, r2s_hi2);",
 +			"\t\tfloat r2s_d = 1.0 / max(dot(" + depth_tex + "r2s_uv" + depth_end + ", r2s_k), 1e-6);",
 +			"\t\tif (r2s_c.z * r2s_s > r2s_d) r2s_tb = r2s_t; else r2s_ta = r2s_t;",
 +			"\t}",
 +			"\tvec3 r2s_ph = r2s_p0 + r2s_r * r2s_tb;",
 +			"\tvec3 r2s_ch = r2s_m0 * r2s_ph.x + r2s_m1 * r2s_ph.y + r2s_m2 * r2s_ph.z + r2s_tr;",
-+			"\tvec2 r2s_uvh = r2s_ch.xy / max(r2s_ch.z, 1e-4);",
-+			"\tvec3 r2s_col = TEX2D_LOD(3, clamp(r2s_uvh, 0.0, 1.0), 0.0).rgb;",
-+			"\tvec2 r2s_e = min(r2s_uvh, 1.0 - r2s_uvh);",
-+			"\tfloat r2s_a = (r2s_hit && r2s_s > 0.0) ? 1.0 : 0.0;",
-+			"\tr2s_a *= smoothstep(0.0, 0.08, min(r2s_e.x, r2s_e.y));",
-+			"\tr2s_a *= 1.0 - smoothstep(0.6, 1.0, r2s_tb / r2s_dmax);",
++			"\tvec2 r2s_uvh = r2s_ch.xy / (r2s_zs * max(r2s_ch.z * r2s_zs, 1e-4));",
++			"\tvec2 r2s_nh = clamp(r2s_uvh * r2s_sc2 + r2s_bi2, 0.0, 1.0);",
++			"\tvec3 r2s_col = TEX2D_LOD(3, clamp(r2s_uvh, r2s_lo3, r2s_hi3), 0.0).rgb;",
++			"\tvec2 r2s_e = min(r2s_nh, 1.0 - r2s_nh);",
++			"\tfloat r2s_a = r2s_hit ? 1.0 : 0.0;",
++			"\tr2s_a *= smoothstep(0.0, 0.06, min(r2s_e.x, r2s_e.y));",
++			"\tr2s_a *= 1.0 - smoothstep(0.85, 1.0, r2s_tb / r2s_dmax);",
 +			"\tr2s_a *= smoothstep(-0.25, 0.1, dot(r2s_r, -r2s_v));",
-+			"\tr2s_a *= smoothstep(0.0, 0.05, r2s_r.y);",
++			"\tr2s_a *= smoothstep(0.0, 0.03, r2s_r.y);",
 +			"\tr2s_out = vec4(r2s_col, clamp(r2s_a, 0.0, 1.0));",
 +			"}",
 +		};
@@ -6985,7 +7002,7 @@ index f98afcd..e12f583 100644
  	// For GLSL scope wind/unwind. We store the min scope depth and loop count for each block and "unwind" to it.
  	// This should recover information lost when multiple nodes converge on a single merge node or even skip a merge node as is the case with "ELSE" nodes.
  	std::unordered_map<const BasicBlock*, std::pair<int, u32>> block_data;
-@@ -1438,12 +1840,15 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1438,12 +1857,15 @@ std::string FragmentProgramDecompiler::Decompile()
  
  			m_instruction = &inst;
  
@@ -7001,7 +7018,7 @@ index f98afcd..e12f583 100644
  
  			auto SIP = [&]()
  			{
-@@ -1501,10 +1906,12 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1501,10 +1923,12 @@ std::string FragmentProgramDecompiler::Decompile()
  				if (handle_tex_srb(m_instruction->opcode)) break;
  				if (handle_sct_scb(m_instruction->opcode)) break;
  				rsx_log.error("Unknown/illegal instruction: 0x%x", m_instruction->opcode);
