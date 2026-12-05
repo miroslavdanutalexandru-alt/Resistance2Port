@@ -789,6 +789,15 @@ static void register_testing_options()
                "built again and again. Also lets Shader interpreter while compiling run if/else blocks and loops. "
                "None of the game's known shaders is affected. Off: the old behaviour.",
                "RSX_FP_FLOWCTRL_20173", { {"On", ""}, {"Off", "0"} }, 0);
+    // texture_cache.h (patch): R2_TEX_UN3D_DEPTH (RPCS3 PR #19779)
+    add_option(SEC_PC, "t_tex_un3d", "Water ripples texture fix  (RPCS3 #19779)",
+               "A fix from RPCS3 (not merged there yet). The water's ripple texture is a 3D texture the game reads by "
+               "pixel position; RPCS3 got its depth wrong, so every point read the same layer and the water had no "
+               "ripples. On: RPCS3's current fix; the ripples are there, and two rarer cases are handled too (cube "
+               "maps read this way are left alone, and some flat textures no longer get their width corrected twice). "
+               "Earlier fix: the port's first version of this fix (ripples are there too). Off: the old behaviour, "
+               "water without ripples.",
+               "R2_TEX_UN3D_DEPTH", { {"On", ""}, {"Earlier fix", "2"}, {"Off", "0"} }, 0);
     // RSXDrawCommands.cpp / RSXROPEpilogue.glsl (patch): RSX_DEPTH_EQ_LSB, see rsx::r2_depth_eq_lsb
     add_option(SEC_PC, "t_depth_eq_lsb", "Same-depth pass tolerance  (black clothes / reeds test)",
                "Some surfaces are drawn twice: first their depth, then their lit colour only where the depth matches "
