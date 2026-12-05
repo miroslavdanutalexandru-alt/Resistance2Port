@@ -685,6 +685,14 @@ static void register_testing_options()
                "or below calm water is put back on calm water. Normal waves are much smaller and do not change. "
                "Off: the old behaviour.",
                "R2_WATER_SPIKE_GUARD", { {"On  (limit 6 m)", ""}, {"On, tighter  (limit 2 m)", "2"}, {"Off", "0"} }, 0);
+    // VKVertexProgram.cpp (patch): R2_WATER_SPIKE_NB, see VKR2Gfx.h water_spike_nb
+    add_option(SEC_PC, "t_water_spike_nb", "Water needle fix  (SRPA Station Igloo pond)",
+               "Thin dark needles several metres tall could rise from the pond water: single water points with a "
+               "wrong height that is still under the streak fix's limit. With this on, each water point is compared "
+               "with its neighbours; a point that sticks far out of an otherwise smooth row of water is put back "
+               "at their middle height. Real waves are smooth and do not change. Sensitive: catches smaller needles too. "
+               "Off: the old behaviour.",
+               "R2_WATER_SPIKE_NB", { {"On  (0.5 m)", ""}, {"Sensitive  (0.25 m)", "0.25"}, {"Off", "0"} }, 0);
     // VKVertexBuffers.cpp (patch): R2_VTX_CACHE_GUARD
     add_option(SEC_PC, "t_vtx_cache_guard", "Water tiles / spikes fix  (vertex cache)",
                "The water could break into a grid of square tiles at different heights, with thin dark spikes "

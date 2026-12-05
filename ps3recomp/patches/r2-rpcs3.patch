@@ -25439,10 +25439,10 @@ index 0000000..4cf37ad
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..8f3c6a1
+index 0000000..c3b4071
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3000 @@
+@@ -0,0 +1,3017 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -26264,6 +26264,23 @@ index 0000000..8f3c6a1
 +		return lim;
 +	}();
 +	return h;
++}
++
++// R2PORT: R2_WATER_SPIKE_NB (see VKR2Gfx.h)
++float r2gx::water_spike_nb()
++{
++	static const float t = []
++	{
++		const char* e = std::getenv("R2_WATER_SPIKE_NB");
++		if (!e || !*e) return 0.5f;
++		if (_stricmp(e, "off") == 0) return 0.f;
++		char* end = nullptr;
++		const float v = std::strtof(e, &end);
++		if (end == e) return 0.5f;
++		if (v <= 0.f) return 0.f;
++		return v == 1.f ? 0.5f : v;
++	}();
++	return t;
 +}
 +
 +// R2PORT: R2_VTX_CACHE_GUARD (see VKR2Gfx.h)
@@ -28445,10 +28462,10 @@ index 0000000..8f3c6a1
 +#include "Emu/RSX/NV47/HW/context_accessors.undef.h"
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.h b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
 new file mode 100644
-index 0000000..04bd55d
+index 0000000..0ccd977
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,144 @@
 +// R2PORT: optional graphics-quality upgrades (VKR2Gfx.cpp). Everything here is inert unless its switch is set:
 +//   RSX_SHADOW_SCALE=2|4   shadow maps (square depth-only targets) rendered at 2x/4x the resolution
 +//   RSX_FX_FULLRES=1|2     half-resolution (1) and also quarter-resolution (2) effect targets at scene resolution
@@ -28532,6 +28549,13 @@ index 0000000..04bd55d
 +	// Without it such vertices pull their triangles up off the top of
 +	// the screen (the tall see-through slivers at SRPA Station Igloo). Returns 0 when off, else the height limit.
 +	float water_spike_hmax();
++	// VKVertexProgram.cpp: R2_WATER_SPIKE_NB (default on; 0 = off, a number other than 1 = the threshold in metres,
++	// default 0.5). The water vertex programs also compare each vertex's height with the median of itself and its two
++	// neighbours on either side in the vertex stream (the grid's row; fetched from the same attribute stream): a vertex
++	// more than threshold + 2 x the neighbours' own spread away from that median is an isolated outlier (real waves are
++	// smooth over 5 grid points) and takes the median height. Catches the bounded bad heights under the 6 m limit
++	// above: the needles / cones rising from the SRPA Station Igloo pond. Returns 0 when off, else the threshold.
++	float water_spike_nb();
 +	// VKVertexBuffers.cpp: R2_VTX_CACHE_GUARD = water (default) | all | 0. RPCS3's weak vertex cache reuses an upload
 +	// for the same (address, size) within a frame when the first 8 bytes still match. Insomniac's water draws its
 +	// SPU-written patches from reused buffers whose first bytes (the grid x/z) are the same every time, so later
@@ -53424,7 +53448,7 @@ index 72342f9..ff265f8 100644
  		vk::clear_status_interrupt(vk::heap_changed);
  	}
 diff --git a/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp b/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
-index f0d9ebc..ed8f564 100644
+index f0d9ebc..2bc75d2 100644
 --- a/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
 @@ -6,6 +6,9 @@
@@ -53506,7 +53530,7 @@ index f0d9ebc..ed8f564 100644
  	glsl::insert_vertex_input_fetch(OS, glsl::glsl_rules_vulkan);
  
  	insertFSExport(OS);
-@@ -439,6 +488,36 @@ void VKVertexDecompilerThread::insertMainStart(std::stringstream& OS)
+@@ -439,6 +488,70 @@ void VKVertexDecompilerThread::insertMainStart(std::stringstream& OS)
  	}
  
  	OS << "\nuint xform_constants_offset = get_draw_params().xform_constants_offset;\n\n";
@@ -53528,22 +53552,56 @@ index f0d9ebc..ed8f564 100644
 +			return it == m_constant_ids.end() ? -1 : static_cast<int>(std::distance(m_constant_ids.begin(), it));
 +		};
 +		const int c399 = const_slot(399), c45 = const_slot(45);
-+		if (const float hmax = r2gx::water_spike_hmax(); hmax > 0.f && v0 && c399 >= 0 && c45 >= 0)
++		const float hmax = r2gx::water_spike_hmax(), nb = r2gx::water_spike_nb();
++		if ((hmax > 0.f || nb > 0.f) && v0 && c399 >= 0 && c45 >= 0)
 +		{
++			const std::string& V = v0->name;
++			const std::string hlim = std::to_string(hmax > 0.f ? hmax : 10000.f);
 +			// Bit tests: a plain !(x <= h) NaN check can be folded away by drivers
 +			OS <<
 +				"	{\n"
 +				"		const vec4 r2_wc = _fetch_constant(" << c399 << ");\n"
-+				"		const float r2_wh = (" << v0->name << ".z * r2_wc.x + " << v0->name << ".w - r2_wc.y) * _fetch_constant(" << c45 << ").y;\n"
-+				"		const uvec3 r2_wb = floatBitsToUint(vec3(" << v0->name << ".z, " << v0->name << ".w, r2_wh)) & 0x7f800000u;\n"
-+				"		if (any(equal(r2_wb, uvec3(0x7f800000u))) || abs(r2_wh) > " << std::to_string(hmax) << ") { " << v0->name << ".z = 0.; " << v0->name << ".w = r2_wc.y; }\n"
-+				"	}\n\n";
++				"		const float r2_ws = _fetch_constant(" << c45 << ").y;\n"
++				"		float r2_wh = (" << V << ".z * r2_wc.x + " << V << ".w - r2_wc.y) * r2_ws;\n";
++			if (hmax > 0.f)
++				OS <<
++				"		const uvec3 r2_wb = floatBitsToUint(vec3(" << V << ".z, " << V << ".w, r2_wh)) & 0x7f800000u;\n"
++				"		if (any(equal(r2_wb, uvec3(0x7f800000u))) || abs(r2_wh) > " << hlim << ") { " << V << ".z = 0.; " << V << ".w = r2_wc.y; r2_wh = 0.; }\n";
++			if (nb > 0.f)
++			{
++				// R2_WATER_SPIKE_NB (VKR2Gfx.h): median of this vertex and its two stream neighbours on either side.
++				// A neighbour that is not finite or beyond the limit counts as rest level (0).
++				OS <<
++				"		const attribute_desc r2_wd = fetch_desc(" << v0->location << ");\n"
++				"		if (r2_wd.frequency == 1u && !r2_wd.modulo && r2_ws != 0. && (floatBitsToUint(r2_wh) & 0x7f800000u) != 0x7f800000u)\n"
++				"		{\n"
++				"			const int r2_vi = _gl_VertexID - int(vertex_base_index);\n"
++				"			float r2_n[5];\n"
++				"			r2_n[0] = r2_wh;\n"
++				"			float r2_lo = 3.0e38, r2_hi = -3.0e38;\n"
++				"			for (int r2_k = 0; r2_k < 4; ++r2_k)\n"
++				"			{\n"
++				"				const int r2_id = max(r2_vi + (r2_k < 2 ? r2_k - 2 : r2_k - 1), 0);\n"
++				"				const vec4 r2_a = r2_wd.is_volatile ? fetch_attribute(r2_wd, r2_id, volatile_input_stream) : fetch_attribute(r2_wd, r2_id, persistent_input_stream);\n"
++				"				float r2_h = (r2_a.z * r2_wc.x + r2_a.w - r2_wc.y) * r2_ws;\n"
++				"				if ((floatBitsToUint(r2_h) & 0x7f800000u) == 0x7f800000u || abs(r2_h) > " << hlim << ") r2_h = 0.;\n"
++				"				r2_n[r2_k + 1] = r2_h;\n"
++				"				r2_lo = min(r2_lo, r2_h);\n"
++				"				r2_hi = max(r2_hi, r2_h);\n"
++				"			}\n"
++				"			for (int r2_i = 0; r2_i < 3; ++r2_i)\n"
++				"				for (int r2_j = r2_i + 1; r2_j < 5; ++r2_j)\n"
++				"					if (r2_n[r2_j] < r2_n[r2_i]) { const float r2_t = r2_n[r2_i]; r2_n[r2_i] = r2_n[r2_j]; r2_n[r2_j] = r2_t; }\n"
++				"			if (abs(r2_wh - r2_n[2]) > " << std::to_string(nb) << " + 2. * (r2_hi - r2_lo)) { " << V << ".z = 0.; " << V << ".w = r2_n[2] / r2_ws + r2_wc.y; }\n"
++				"		}\n";
++			}
++			OS << "	}\n\n";
 +		}
 +	}
  }
  
  void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
-@@ -462,12 +541,24 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
+@@ -462,12 +575,24 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
  	// FS payload
  	OS << "write_fs_payload();\n\n";
  
@@ -53568,7 +53626,7 @@ index f0d9ebc..ed8f564 100644
  				std::string condition = (!i.cond.empty()) ? "(" + i.cond + ") " : "";
  
  				if (condition.empty() || i.default_val.empty())
-@@ -498,9 +589,57 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
+@@ -498,9 +623,57 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
  		}
  	}
  
@@ -53627,7 +53685,7 @@ index f0d9ebc..ed8f564 100644
  	{
  		OS << "	gl_Position = apply_zclip_xform(gl_Position, z_near, z_far);\n";
  	}
-@@ -562,3 +701,15 @@ void VKVertexProgram::SetInputs(std::vector<vk::glsl::program_input>& inputs)
+@@ -562,3 +735,15 @@ void VKVertexProgram::SetInputs(std::vector<vk::glsl::program_input>& inputs)
  		uniforms.push_back(it);
  	}
  }
