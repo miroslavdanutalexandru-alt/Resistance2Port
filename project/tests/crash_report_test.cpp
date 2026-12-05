@@ -130,6 +130,20 @@ static void t_ip_stall(PortGuestState*)
 static unsigned __stdcall ip_thread_a(void*) { g_ipa_tid = GetCurrentThreadId(); return (unsigned)invparam_caller(NULL); }
 static unsigned __stdcall ip_thread_b(void*) { WaitForSingleObject(g_ipb_go, INFINITE); return (unsigned)invparam_other(NULL); }
 
+/* intruder: a DLL replaces the unhandled-exception filter after init with one
+ * that does not chain and ends the process (no report before
+ * PORT_CRASH_FIRSTCHANCE); the crash is a CRT memcpy from a bad pointer */
+static LONG WINAPI t_intruder(EXCEPTION_POINTERS*)
+{
+    if (FILE* f = fopen("..\\intruder.txt", "w")) { fputs("called", f); fclose(f); }
+    TerminateProcess(GetCurrentProcess(), 0xBAD);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+static const void* volatile g_badsrc = (const void*)0x10;
+static volatile size_t g_badlen = 1 << 16;
+static char g_cpydst[1 << 16];
+extern "C" __declspec(noinline) int copy_caller(void) { g_nop(7); memcpy(g_cpydst, (const void*)g_badsrc, g_badlen); return g_cpydst[1]; }
+
 static int child(const char* mode)
 {
     printf("child-log-marker: mode %s\n", mode);
@@ -158,6 +172,11 @@ static int child(const char* mode)
         return 0;
     }
     if (!strcmp(mode, "stackoverflow")) return recurse(0);
+    if (!strcmp(mode, "intruder") || !strcmp(mode, "intruder_late")) {
+        SetUnhandledExceptionFilter(t_intruder);
+        if (!strcmp(mode, "intruder_late")) Sleep(2600);   /* the reporter puts its filter back within 2 s */
+        return copy_caller();
+    }
     if (!strcmp(mode, "guestexit")) {   /* the game quit on its own: one report, a second call writes none */
         const int first = port_crash::guest_exit("the game called exit() -> sys_prx_exitspawn_with_level (guest exit code 1) test-detail");
         const int second = port_crash::guest_exit("second exit");
@@ -650,6 +669,22 @@ int main(int argc, char** argv)
     check_crash_common(ch, "chain", "0xC0000005");
     check(GetFileAttributesA((ch.root + "\\chain_before.txt").c_str()) != INVALID_FILE_ATTRIBUTES, "chain: the filter installed before is called");
     check(GetFileAttributesA((ch.root + "\\chain_after.txt").c_str()) != INVALID_FILE_ATTRIBUTES, "chain: a filter installed after (refresh switch) still runs");
+
+    {   /* PORT_CRASH_FIRSTCHANCE: a non-chaining filter installed after init (third-party DLL) */
+        Run in = run_child(work, "intruder");
+        check_crash_common(in, "intruder", "0xC0000005");
+        check(has(in.txt, "first chance"), "intruder: reported first-chance, before the replaced filter");
+        check(GetFileAttributesA((in.root + "\\intruder.txt").c_str()) != INVALID_FILE_ATTRIBUTES && in.code == 0xBAD,
+              "intruder: the replacing filter still runs after the report", port_report::fmt("exit 0x%08lX", in.code));
+        Run il = run_child(work, "intruder_late", "PORT_CRASH_FIRSTCHANCE=1\0");
+        check(has(il.log, "unhandled-exception filter had been replaced by crash_report_test.exe+0x"),
+              "intruder_late: the replaced filter is noticed and named in run.log");
+        check(il.dumps.size() == 1 && GetFileAttributesA((il.root + "\\intruder.txt").c_str()) != INVALID_FILE_ATTRIBUTES,
+              "intruder_late: report written, replacing filter chained");
+        Run io = run_child(work, "intruder", "PORT_CRASH_FIRSTCHANCE=0\0", "intruder_off");
+        check(io.dumps.empty() && io.txts.empty() && io.code == 0xBAD,
+              "intruder, PORT_CRASH_FIRSTCHANCE=0: old behaviour (no report)", port_report::fmt("exit 0x%08lX", io.code));
+    }
 
     Run so = run_child(work, "stackoverflow");
     check_crash_common(so, "stackoverflow", "0xC00000FD (stack overflow)");
