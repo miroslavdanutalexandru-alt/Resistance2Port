@@ -758,6 +758,14 @@ static void register_testing_options()
                "formats: 16-bit depth was handled as 32-bit and 32-bit as 16-bit, so that copy could have the wrong "
                "size or a scrambled layout. Off: the old behaviour.",
                "RSX_DEPTH_DMA_20181", { {"On", ""}, {"Off", "0"} }, 0);
+    // ProgramStateCache.cpp / ProgramStateCache512.h / RSXGraphEngine.cpp (patch): RSX_FP_FLOWCTRL_20173 (RPCS3 PR #20173)
+    add_option(SEC_PC, "t_fp_flowctrl_20173", "Shader flow-control fix  (RPCS3 #20173)",
+               "A fix from RPCS3. For pixel shaders with if/else blocks or loops, the renderer could mistake an if/else "
+               "or loop instruction for one followed by a constant and skip the next instruction when it measured, "
+               "identified and compared the shader: a wrong shader or wrong constants could be used, or the same shader "
+               "built again and again. Also lets Shader interpreter while compiling run if/else blocks and loops. "
+               "None of the game's known shaders is affected. Off: the old behaviour.",
+               "RSX_FP_FLOWCTRL_20173", { {"On", ""}, {"Off", "0"} }, 0);
     // RSXDrawCommands.cpp / RSXROPEpilogue.glsl (patch): RSX_DEPTH_EQ_LSB, see rsx::r2_depth_eq_lsb
     add_option(SEC_PC, "t_depth_eq_lsb", "Same-depth pass tolerance  (black clothes / reeds test)",
                "Some surfaces are drawn twice: first their depth, then their lit colour only where the depth matches "
