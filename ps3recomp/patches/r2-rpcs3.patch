@@ -30568,10 +30568,10 @@ index 0000000..41cee9c
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Preload.cpp b/rpcs3/Emu/RSX/VK/VKR2Preload.cpp
 new file mode 100644
-index 0000000..036817a
+index 0000000..8e3eb43
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Preload.cpp
-@@ -0,0 +1,624 @@
+@@ -0,0 +1,922 @@
 +// R2PORT (GitHub issue #10): breadcrumb, quarantine and SEH guard of the shader preload (see port_r2preload.h).
 +
 +#include "Emu/RSX/port_r2preload.h"
@@ -31059,6 +31059,7 @@ index 0000000..036817a
 +
 +// R2PORT (R2_PIPE_RECENT): recent pipeline working set (port_r2recent.h)
 +#include "Emu/RSX/port_r2recent.h"
++#include "Emu/RSX/port_r2seed.h"
 +#include "Utilities/File.h"
 +#include <chrono>
 +#include <mutex>
@@ -31163,24 +31164,27 @@ index 0000000..036817a
 +
 +	const std::vector<std::string>& previous() { return g_prev; }
 +
++	// R2PORT (PORT_SHADER_RECORD): the recorder needs the entry name of each bound pipeline as well
++	static bool active() { return g_limit || ::r2seed::recording(); }
++
 +	name_scope::name_scope(const std::string& name)
 +	{
-+		if (g_limit) t_name = name;
++		if (active()) t_name = name;
 +	}
 +
 +	name_scope::~name_scope()
 +	{
-+		if (g_limit) t_name.clear();
++		if (active()) t_name.clear();
 +	}
 +
 +	void set_stored(const std::string& name)
 +	{
-+		if (g_limit) t_name = name;
++		if (active()) t_name = name;
 +	}
 +
 +	uint32_t tag()
 +	{
-+		if (!g_limit || t_name.empty()) return 0;
++		if (!active() || t_name.empty()) return 0;
 +		std::lock_guard lock(g_lock);
 +		const auto [it, added] = g_ids.try_emplace(t_name, static_cast<uint32_t>(g_names.size()));
 +		if (added) g_names.push_back(t_name);
@@ -31191,11 +31195,306 @@ index 0000000..036817a
 +	void touch(uint32_t id)
 +	{
 +		if (!id) return;
-+		std::lock_guard lock(g_lock);
-+		g_used.push_back(id);
-+		g_dirty = true;
++		std::string name;
++		{
++			std::lock_guard lock(g_lock);
++			if (g_limit)
++			{
++				g_used.push_back(id);
++				g_dirty = true;
++			}
++			if (::r2seed::recording() && id < g_names.size()) name = g_names[id];
++		}
++		if (!name.empty()) ::r2seed::on_use(name);
 +	}
 +}
++
++// R2PORT (PORT_SHADER_SEED / PORT_SHADER_RECORD): shared shader list (port_r2seed.h)
++#include <condition_variable>
++#include <functional>
++
++namespace r2seed
++{
++	namespace
++	{
++		bool env_off(const char* v)
++		{
++			return *v == '0' || !_stricmp(v, "off") || !_stricmp(v, "false") || !_stricmp(v, "no");
++		}
++
++		std::string upper(std::string s)
++		{
++			for (char& c : s) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
++			return s;
++		}
++
++		struct level_count
++		{
++			uint32_t added = 0, play = 0, scan = 0;
++		};
++
++		struct pending_t
++		{
++			std::string name, level, flags;
++			int tries = 0;
++		};
++
++		// Never destroyed: the detached writer thread and the atexit flush may run while statics are torn down
++		struct state_t
++		{
++			std::mutex lock;
++			std::mutex io;                              // one flush at a time (writer thread / exit)
++			std::condition_variable cv;
++			std::string seed_file, record_file;         // set_files(), else derived from the cache folder
++			std::vector<record> seed;                   // shared list entries for this cache folder
++			std::unordered_set<std::string> baseline;   // upper-case names a new player's preload has (shaderscan + list)
++			std::unordered_set<std::string> scan_raw;   // upper-case "<hash>.VP" / "<hash>.FP" made by shaderscan
++			bool have_manifest = false;
++			// recorder, guarded by lock
++			bool on = false;
++			std::string dir;                            // <cache_root><subdir>/
++			size_t record_size = 0;
++			std::unordered_set<std::string> recorded;   // in the file (any session) or queued
++			std::unordered_set<std::string> stored;     // built in this session's play
++			std::vector<pending_t> pending;
++			std::string level;                          // "" = not known yet
++			level_count count;                          // since the current level started
++			uint32_t in_file = 0;                       // lines in the recording file
++			uint32_t dropped = 0;                       // entries whose cache file could not be read
++		};
++		state_t& g = *new state_t;
++
++		std::string level_name(const std::string& l) { return l.empty() ? std::string("startup") : l; }
++
++		// with g.lock held
++		void print_level_summary()
++		{
++			std::printf("[shaders] record: level %s: %u new pipelines recorded (%u built in play, %u from this PC's cache; "
++				"%u rebuildable from shader hashes alone), %u in total in shadercache\\recorded_pipelines.txt\n",
++				level_name(g.level).c_str(), g.count.added, g.count.play, g.count.added - g.count.play, g.count.scan,
++				g.in_file + static_cast<uint32_t>(g.pending.size()));
++			std::fflush(stdout);
++		}
++
++		void flush()
++		{
++			std::lock_guard io(g.io);
++			std::vector<pending_t> work;
++			std::string dir;
++			size_t size = 0;
++			{
++				std::lock_guard lock(g.lock);
++				work.swap(g.pending);
++				dir = g.dir;
++				size = g.record_size;
++			}
++			if (work.empty()) return;
++			std::string out;
++			std::vector<pending_t> retry;
++			uint32_t written = 0, dropped = 0;
++			for (auto& p : work)
++			{
++				std::string data;
++				if (fs::file f{ dir + p.name }; f && f.size() == size) data = f.to_string();
++				if (data.size() == size && size)
++				{
++					out += record_line(p.name, p.level, p.flags, data);
++					++written;
++				}
++				else if (++p.tries < 10)
++					retry.push_back(std::move(p)); // store() may not have written it yet
++				else
++					++dropped;
++			}
++			if (!out.empty())
++			{
++				fs::file f(g.record_file, fs::write + fs::create + fs::append);
++				if (!f || f.write(out.data(), out.size()) != out.size())
++				{
++					std::printf("[shaders] record: could not write %s\n", g.record_file.c_str());
++					std::fflush(stdout);
++					written = 0;
++					dropped += static_cast<uint32_t>(work.size() - retry.size());
++				}
++			}
++			std::lock_guard lock(g.lock);
++			g.in_file += written;
++			g.dropped += dropped;
++			for (auto& p : retry) g.pending.push_back(std::move(p));
++		}
++
++		void writer()
++		{
++#ifdef _WIN32
++			SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
++#endif
++			for (;;)
++			{
++				{
++					std::unique_lock lock(g.lock);
++					g.cv.wait_for(lock, std::chrono::seconds(3));
++				}
++				flush();
++			}
++		}
++
++		void at_exit()
++		{
++			flush();
++			std::lock_guard lock(g.lock);
++			if (g.on) print_level_summary();
++		}
++
++		void read_lines(const std::string& path, const std::function<void(std::string_view)>& fn)
++		{
++			fs::file f{ path };
++			if (!f) return;
++			const std::string text = f.to_string();
++			size_t pos = 0;
++			while (pos < text.size())
++			{
++				size_t end = text.find('\n', pos);
++				if (end == std::string::npos) end = text.size();
++				std::string_view line(text.data() + pos, end - pos);
++				while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.remove_suffix(1);
++				if (!line.empty()) fn(line);
++				pos = end + 1;
++			}
++		}
++	}
++
++	void set_files(const std::string& seed_file, const std::string& record_file)
++	{
++		std::lock_guard lock(g.lock);
++		g.seed_file = seed_file;
++		g.record_file = record_file;
++	}
++
++	bool recording()
++	{
++		static const bool on = [] { const char* e = std::getenv("PORT_SHADER_RECORD"); return e && *e && !env_off(e); }();
++		return on;
++	}
++
++	const std::vector<record>& load(const std::string& cache_root, const std::string& subdir, size_t record_size)
++	{
++		static std::once_flag once;
++		std::call_once(once, [&]
++		{
++			// <port>\shadercache\rpcs3\shaders_cache\ -> <port>\shadercache\, <port>\tools\ (when the bridge set nothing)
++			{
++				std::lock_guard lock(g.lock);
++				if (g.record_file.empty()) g.record_file = cache_root + "../../recorded_pipelines.txt";
++				if (g.seed_file.empty()) g.seed_file = cache_root + "../../../tools/pipeline_seed.bin";
++				if (const char* f = std::getenv("PORT_SHADER_SEED_FILE"); f && *f) g.seed_file = f;
++			}
++
++			read_lines(cache_root + "shaderscan_manifest.txt", [](std::string_view l)
++			{
++				g.have_manifest = true;
++				if (l.size() > 6 && l.substr(0, 6) == "R raw/") g.scan_raw.insert(upper(std::string(l.substr(6))));
++				else if (l.size() > 12 && l.substr(0, 12) == "P pipelines/")
++					g.baseline.insert(upper(std::string(l.substr(l.find_last_of('/') + 1))));
++			});
++
++			const char* e = std::getenv("PORT_SHADER_SEED");
++			if (!(e && *e)) e = std::getenv("PORT_PIPELINE_SEED"); // the earlier name of the switch
++			const bool seed_on = !(e && *e && env_off(e));
++			if (seed_on)
++			{
++				if (fs::file f{ g.seed_file })
++				{
++					seed_contents s = parse_seed(f.to_string());
++					if (!s.error.empty() && s.records.empty())
++						std::printf("[shaders] shared list: %s: %s; not used\n", g.seed_file.c_str(), s.error.c_str());
++					else if (s.subdir != subdir || s.record_size != record_size)
++						std::printf("[shaders] shared list: %s is for %s (%u-byte entries), this renderer uses %s (%u): not used\n",
++							g.seed_file.c_str(), s.subdir.c_str(), s.record_size, subdir.c_str(), static_cast<unsigned>(record_size));
++					else
++					{
++						std::unordered_set<std::string> seen;
++						for (auto& r : s.records)
++						{
++							if (!seen.insert(r.name).second) continue;
++							g.baseline.insert(upper(r.name));
++							g.seed.push_back(std::move(r));
++						}
++						std::printf("[shaders] shared list: %u pipelines other players recorded join the preload%s (%s; PORT_SHADER_SEED=0 turns it off)\n",
++							static_cast<unsigned>(g.seed.size()), s.error.empty() ? "" : " (file is truncated)", g.seed_file.c_str());
++					}
++					std::fflush(stdout);
++				}
++			}
++			else
++			{
++				std::printf("[shaders] shared list: off (PORT_SHADER_SEED=0)\n");
++				std::fflush(stdout);
++			}
++
++			if (!recording()) return;
++			std::lock_guard lock(g.lock);
++			g.on = true;
++			g.dir = cache_root + subdir + "/";
++			g.record_size = record_size;
++			read_lines(g.record_file, [](std::string_view l)
++			{
++				const size_t tab = l.find('\t');
++				if (tab == std::string_view::npos || !valid_name(l.substr(0, tab))) return;
++				if (g.recorded.insert(upper(std::string(l.substr(0, tab)))).second) ++g.in_file;
++			});
++			std::printf("[shaders] record: on (PORT_SHADER_RECORD=1): pipelines used in play that a new player's preload does not "
++				"have (%s) are added to %s; %u already there\n",
++				g.have_manifest ? "not made by shaderscan, not in the shared list" : "no shaderscan manifest: everything not in the shared list",
++				g.record_file.c_str(), g.in_file);
++			std::fflush(stdout);
++			std::thread(writer).detach(); // the game exits without shutting the renderer down; nothing to join
++			std::atexit(at_exit);
++		});
++		return g.seed;
++	}
++
++	void note_stored(const std::string& name)
++	{
++		if (!recording()) return;
++		std::lock_guard lock(g.lock);
++		if (g.on) g.stored.insert(upper(name));
++	}
++
++	void on_use(const std::string& name)
++	{
++		if (!recording() || !valid_name(name)) return;
++		const std::string key = upper(name);
++		std::lock_guard lock(g.lock);
++		if (!g.on || g.baseline.count(key) || !g.recorded.insert(key).second) return;
++		const bool play = g.stored.count(key) != 0;
++		std::string_view vp, fp;
++		const bool scan = shader_hashes(key, vp, fp) &&
++			g.scan_raw.count(std::string(vp) + ".VP") && g.scan_raw.count(std::string(fp) + ".FP");
++		std::string flags(1, play ? 'P' : 'C');
++		flags += !g.have_manifest ? '?' : scan ? 'S' : '-';
++		g.pending.push_back({ name, level_name(g.level), std::move(flags) });
++		++g.count.added;
++		if (play) ++g.count.play;
++		if (scan) ++g.count.scan;
++	}
++
++	void set_level(const char* level)
++	{
++		const std::string l = clean_level(level ? level : "");
++		std::lock_guard lock(g.lock);
++		if (l == g.level) return;
++		if (g.on && (!g.level.empty() || g.count.added)) print_level_summary();
++		g.level = l;
++		g.count = {};
++		g.cv.notify_one();
++	}
++}
++
++extern "C" void port_shader_record_level(const char* level)
++{
++	if (::r2seed::recording()) ::r2seed::set_level(level);
++}
+\ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
 index 0000000..dbf20bb
@@ -58478,6 +58777,252 @@ index 0000000..29b081f
 +	// Render thread: a tagged pipeline was bound for the first time this session
 +	void touch(uint32_t id);
 +}
+diff --git a/rpcs3/Emu/RSX/port_r2seed.h b/rpcs3/Emu/RSX/port_r2seed.h
+new file mode 100644
+index 0000000..a6698e9
+--- /dev/null
++++ b/rpcs3/Emu/RSX/port_r2seed.h
+@@ -0,0 +1,240 @@
++#pragma once
++
++// R2PORT: shared shader list (VK/VKR2Preload.cpp). No shader code is shipped or recorded: a shader-cache pipeline
++// entry (pipelines\vulkan\<ver>\<vp>+<fp>+<props>+<state>.bin) holds the two shader hashes and the render state only;
++// the shaders themselves (raw\<hash>.vp / .fp) come from the player's own game files through shaderscan.
++//  - PORT_SHADER_SEED (default on when the file exists, launcher "Shared shader list"): the entries in
++//    tools\pipeline_seed.bin (PORT_SHADER_SEED_FILE=<path> for another file; old switch PORT_PIPELINE_SEED=0 also
++//    turns it off) join the start-up preload in memory, after this PC's own entries; nothing is copied into the cache.
++//    An entry whose shaders are not on this PC (no shaderscan run) is skipped by the preload, as any cache entry.
++//  - PORT_SHADER_RECORD=1 (default off, launcher "Record shaders built during play"): every pipeline the game binds
++//    in play that a new player's preload would not have (not made by shaderscan, not in the shared list) is appended
++//    once to shadercache\recorded_pipelines.txt with the level it was first seen in; a one-line summary per level goes
++//    to run.log. scripts\make_shader_seed.ps1 merges recorded files into tools\pipeline_seed.bin.
++//
++// Seed file: "PORTPSD1", u32 record size, u32 count, char subdir[32] (e.g. "pipelines/vulkan/v1.95"),
++// then count x { char name[80]; u8 data[record size]; } (names and subdir zero-padded, little-endian).
++// Recorded line: <name> TAB <level> TAB <flags> TAB <record as upper-case hex>; flags = 'P' built in this session's
++// play / 'C' preloaded from this PC's cache, then 'S' both shaders come from shaderscan (rebuildable from the
++// hashes alone on any PC) / '-' not.
++
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace r2seed
++{
++	struct record
++	{
++		std::string name;
++		std::string data; // the pipeline entry bytes (no shader code)
++	};
++
++	// <hex>+<hex>+<hex>+<hex>.bin, each 1-16 upper-case hex digits
++	inline bool valid_name(std::string_view s)
++	{
++		int groups = 0, digits = 0;
++		for (size_t i = 0;; ++i)
++		{
++			const char c = i < s.size() ? s[i] : 0;
++			if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'))
++			{
++				if (++digits > 16) return false;
++				continue;
++			}
++			if (!digits) return false;
++			++groups;
++			digits = 0;
++			if (c == '+' && groups < 4) continue;
++			return groups == 4 && s.substr(i) == ".bin";
++		}
++	}
++
++	// pipelines/<lower-case class>/v<digits and dots>
++	inline bool valid_subdir(std::string_view s)
++	{
++		if (s.substr(0, 10) != "pipelines/") return false;
++		size_t i = 10;
++		const size_t cls = i;
++		while (i < s.size() && s[i] >= 'a' && s[i] <= 'z') ++i;
++		if (i == cls || i + 1 >= s.size() || s[i] != '/' || s[i + 1] != 'v') return false;
++		i += 2;
++		const size_t ver = i;
++		while (i < s.size() && ((s[i] >= '0' && s[i] <= '9') || s[i] == '.')) ++i;
++		return i != ver && i == s.size();
++	}
++
++	// "<vp>+<fp>+...": the two shader hashes of an entry name
++	inline bool shader_hashes(std::string_view name, std::string_view& vp, std::string_view& fp)
++	{
++		const size_t a = name.find('+');
++		if (a == std::string_view::npos) return false;
++		const size_t b = name.find('+', a + 1);
++		if (b == std::string_view::npos) return false;
++		vp = name.substr(0, a);
++		fp = name.substr(a + 1, b - a - 1);
++		return !vp.empty() && !fp.empty();
++	}
++
++	struct seed_contents
++	{
++		std::string subdir;
++		uint32_t record_size = 0;
++		std::vector<record> records; // valid names only, first of each name kept
++		uint32_t bad_names = 0;
++		std::string error;           // set when the file is not usable (records may hold what was read before)
++	};
++
++	inline uint32_t read_u32(const char* p)
++	{
++		const auto* u = reinterpret_cast<const unsigned char*>(p);
++		return u[0] | (u[1] << 8) | (u[2] << 16) | (static_cast<uint32_t>(u[3]) << 24);
++	}
++
++	inline seed_contents parse_seed(std::string_view bytes)
++	{
++		seed_contents r;
++		constexpr size_t header = 8 + 4 + 4 + 32;
++		if (bytes.size() < header || bytes.substr(0, 8) != "PORTPSD1")
++		{
++			r.error = "not a pipeline seed file";
++			return r;
++		}
++		r.record_size = read_u32(bytes.data() + 8);
++		const uint32_t count = read_u32(bytes.data() + 12);
++		const std::string_view sub = bytes.substr(16, 32);
++		if (!r.record_size || r.record_size > 4096 || count > 1000000 || sub[31] != 0)
++		{
++			r.error = "not a pipeline seed file";
++			return r;
++		}
++		r.subdir.assign(sub.data(), strnlen(sub.data(), 32));
++		if (!valid_subdir(r.subdir))
++		{
++			r.error = "not a pipeline seed file";
++			return r;
++		}
++		size_t pos = header;
++		const size_t stride = 80 + static_cast<size_t>(r.record_size);
++		r.records.reserve(std::min<size_t>(count, (bytes.size() - header) / stride));
++		for (uint32_t i = 0; i < count; ++i, pos += stride)
++		{
++			if (pos > bytes.size() || bytes.size() - pos < stride)
++			{
++				r.error = "file is truncated";
++				break;
++			}
++			const std::string_view name(bytes.data() + pos, strnlen(bytes.data() + pos, 80));
++			if (!valid_name(name))
++			{
++				++r.bad_names;
++				continue;
++			}
++			r.records.push_back({ std::string(name), std::string(bytes.substr(pos + 80, r.record_size)) });
++		}
++		return r;
++	}
++
++	inline std::string build_seed(const std::string& subdir, uint32_t record_size, const std::vector<record>& records)
++	{
++		std::string out("PORTPSD1");
++		const auto put_u32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) out += static_cast<char>((v >> (8 * i)) & 0xff); };
++		put_u32(record_size);
++		put_u32(static_cast<uint32_t>(records.size()));
++		std::string sub = subdir.substr(0, 31);
++		sub.resize(32, '\0');
++		out += sub;
++		for (const auto& r : records)
++		{
++			std::string n = r.name.substr(0, 79);
++			n.resize(80, '\0');
++			out += n;
++			std::string d = r.data;
++			d.resize(record_size, '\0');
++			out += d;
++		}
++		return out;
++	}
++
++	// Level names go into a tab-separated line: no tabs, line breaks or control characters; "" = "startup"
++	inline std::string clean_level(std::string_view level)
++	{
++		std::string s;
++		for (const char c : level) s += (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) ? '_' : c;
++		return s.empty() ? std::string("startup") : s;
++	}
++
++	inline std::string record_line(const std::string& name, std::string_view level, std::string_view flags, std::string_view data)
++	{
++		static const char hexd[] = "0123456789ABCDEF";
++		std::string line = name;
++		line += '\t';
++		line += clean_level(level);
++		line += '\t';
++		line += flags;
++		line += '\t';
++		for (const char c : data)
++		{
++			line += hexd[(static_cast<unsigned char>(c) >> 4) & 0xf];
++			line += hexd[static_cast<unsigned char>(c) & 0xf];
++		}
++		line += '\n';
++		return line;
++	}
++
++	// Reads one recorded line (trailing CR / LF allowed); false for a malformed line
++	inline bool parse_record_line(std::string_view line, record& out, std::string& level, std::string& flags)
++	{
++		while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.remove_suffix(1);
++		const size_t a = line.find('\t');
++		const size_t b = a == std::string_view::npos ? a : line.find('\t', a + 1);
++		const size_t c = b == std::string_view::npos ? b : line.find('\t', b + 1);
++		if (c == std::string_view::npos) return false;
++		const std::string_view name = line.substr(0, a), hex = line.substr(c + 1);
++		if (!valid_name(name) || hex.empty() || (hex.size() & 1)) return false;
++		std::string data;
++		data.reserve(hex.size() / 2);
++		const auto nib = [](char h) -> int
++		{
++			return h >= '0' && h <= '9' ? h - '0' : h >= 'A' && h <= 'F' ? h - 'A' + 10 : h >= 'a' && h <= 'f' ? h - 'a' + 10 : -1;
++		};
++		for (size_t i = 0; i < hex.size(); i += 2)
++		{
++			const int hi = nib(hex[i]), lo = nib(hex[i + 1]);
++			if (hi < 0 || lo < 0) return false;
++			data += static_cast<char>((hi << 4) | lo);
++		}
++		out.name = std::string(name);
++		out.data = std::move(data);
++		level = std::string(line.substr(a + 1, b - a - 1));
++		flags = std::string(line.substr(b + 1, c - b - 1));
++		return true;
++	}
++
++	// ---- run time (VKR2Preload.cpp) ----------------------------------------------------------------------------
++
++	// Renderer bridge, before the renderer starts: the shipped list and the recording file (absolute paths)
++	void set_files(const std::string& seed_file, const std::string& record_file);
++
++	// shaders_cache::load(): reads the shaderscan manifest (<cache_root>shaderscan_manifest.txt) and, with
++	// PORT_SHADER_SEED on, the shared list; returns its entries for <subdir> with <record_size>-byte records (else none).
++	// Starts the recorder with PORT_SHADER_RECORD=1.
++	const std::vector<record>& load(const std::string& cache_root, const std::string& subdir, size_t record_size);
++
++	bool recording();
++
++	// shaders_cache::store(): <name> was built in this session's play (PORT_SHADER_RECORD)
++	void note_stored(const std::string& name);
++
++	// Render thread, first bind of a pipeline from cache entry <name> this session (PORT_SHADER_RECORD)
++	void on_use(const std::string& name);
++
++	// The game: the level being played changed (run.log gets the previous level's summary)
++	void set_level(const char* level);
++}
++
++// Called by the game (r2_pcextra.cpp / r3 equivalent) when a new level is loaded
++extern "C" void port_shader_record_level(const char* level);
 diff --git a/rpcs3/Emu/RSX/port_rbattr.h b/rpcs3/Emu/RSX/port_rbattr.h
 new file mode 100644
 index 0000000..7500950
@@ -59013,10 +59558,10 @@ index 0000000..e4c59a4
 +	return exec_pos - published_get - 1u < 0x100000u ? exec_pos : 0u;
 +}
 diff --git a/rpcs3/Emu/RSX/rsx_cache.h b/rpcs3/Emu/RSX/rsx_cache.h
-index 18681e2..5fb8188 100644
+index 18681e2..76df8dc 100644
 --- a/rpcs3/Emu/RSX/rsx_cache.h
 +++ b/rpcs3/Emu/RSX/rsx_cache.h
-@@ -13,6 +13,15 @@
+@@ -13,6 +13,19 @@
  #include "Overlays/Shaders/shader_loading_dialog.h"
  
  #include <chrono>
@@ -59027,12 +59572,16 @@ index 18681e2..5fb8188 100644
 +#include "Emu/RSX/port_r2pipe.h" // R2PORT: R2_PRELOAD_ASYNC ordering
 +#include "Emu/RSX/port_r2preload.h" // R2PORT (issue #10): preload breadcrumb, quarantine, SEH guard
 +#include "Emu/RSX/port_r2recent.h" // R2PORT: R2_PIPE_RECENT
++#include "Emu/RSX/port_r2seed.h" // R2PORT: PORT_SHADER_SEED / PORT_SHADER_RECORD
++#include <cstring>
++#include <limits>
++#include <unordered_set>
 +#include <numeric>
 +#include <unordered_map>
  
  #include "util/sysinfo.hpp"
  #include "util/fnv_hash.hpp"
-@@ -74,13 +83,24 @@ namespace rsx
+@@ -74,13 +87,31 @@ namespace rsx
  
  		backend_storage& m_storage;
  
@@ -59046,6 +59595,13 @@ index 18681e2..5fb8188 100644
 +		std::atomic<u32> m_r2_bg_live{ 0 };
 +		u32 m_r2_bg_begin = 0;
 +		u32 m_r2_bg_end = 0;
++		std::unordered_map<std::string, const std::string*> m_r2_seed; // R2PORT (PORT_SHADER_SEED): name -> entry bytes
++
++		static const std::vector<r2seed::record>& r2_no_seed()
++		{
++			static const std::vector<r2seed::record> none;
++			return none;
++		}
 +
  		static std::string get_message(u32 index, u32 processed, u32 entry_count)
  		{
@@ -59058,7 +59614,7 @@ index 18681e2..5fb8188 100644
  		{
  			atomic_t<u32> processed(0);
  
-@@ -92,6 +112,17 @@ namespace rsx
+@@ -92,7 +123,28 @@ namespace rsx
  				{
  					fs::dir_entry tmp = entries[pos];
  
@@ -59074,12 +59630,27 @@ index 18681e2..5fb8188 100644
 +					const r2preload::link_scope scope(tmp.name, false);
 +
  					const auto filename = directory_path + "/" + tmp.name;
++					pipeline_data pdata{};
++
++					// R2PORT (PORT_SHADER_SEED): a shared-list entry is read from memory, it has no file here
++					if (const auto seed = m_r2_seed.find(tmp.name); seed != m_r2_seed.end())
++					{
++						if (seed->second->size() != sizeof(pipeline_data)) continue;
++						std::memcpy(&pdata, seed->second->data(), sizeof(pipeline_data));
++					}
++					else
++					{
  					fs::file f(filename);
  
-@@ -111,6 +142,14 @@ namespace rsx
- 					pipeline_data pdata{};
- 					f.read(&pdata, f.size());
+ 					if (!f)
+@@ -108,8 +160,16 @@ namespace rsx
+ 						continue;
+ 					}
  
+-					pipeline_data pdata{};
+ 					f.read(&pdata, f.size());
++					}
++
 +					// R2PORT (issue #10): pipelines the current settings can never bind (MSAA variants with MSAA off) or this GPU
 +					// cannot build (another GPU's depth format; remapped where possible, VKGSRender.cpp)
 +					if (r2_keep_entry && !r2_keep_entry(pdata.pipeline_properties))
@@ -59087,11 +59658,10 @@ index 18681e2..5fb8188 100644
 +						++r2_skipped_filter;
 +						continue;
 +					}
-+
+ 
  					auto entry = unpack(pdata);
  
- 					if (std::get<1>(entry).data.empty() || !std::get<2>(entry).ucode_length)
-@@ -120,7 +159,9 @@ namespace rsx
+@@ -120,7 +180,9 @@ namespace rsx
  
  					m_storage.preload_programs(nullptr, std::get<1>(entry), std::get<2>(entry));
  
@@ -59102,7 +59672,7 @@ index 18681e2..5fb8188 100644
  				}
  				// Do not account for an extra shader that was never processed
  				processed--;
-@@ -130,17 +171,22 @@ namespace rsx
+@@ -130,17 +192,22 @@ namespace rsx
  		}
  
  		template <typename... Args>
@@ -59127,7 +59697,7 @@ index 18681e2..5fb8188 100644
  					m_storage.add_pipeline_entry(std::get<1>(entry), std::get<2>(entry), std::get<0>(entry), std::forward<Args>(args)...);
  				}
  				// Do not account for an extra shader that was never processed
-@@ -148,6 +194,8 @@ namespace rsx
+@@ -148,6 +215,8 @@ namespace rsx
  			};
  
  			await_workers(nb_workers, 1, shader_comp_worker, processed, entry_count, dlg, skip_after);
@@ -59136,7 +59706,7 @@ index 18681e2..5fb8188 100644
  		}
  
  		void await_workers(uint nb_workers, u8 step, std::function<void(u32)>& worker, atomic_t<u32>& processed, u32 entry_count, shader_loading_dialog* dlg,
-@@ -185,7 +233,7 @@ namespace rsx
+@@ -185,7 +254,7 @@ namespace rsx
  					}
  
  					update_skip(now);
@@ -59145,7 +59715,7 @@ index 18681e2..5fb8188 100644
  			}
  			else
  			{
-@@ -196,7 +244,7 @@ namespace rsx
+@@ -196,7 +265,7 @@ namespace rsx
  
  				u32 current_progress = 0;
  				u32 last_update_progress = 0;
@@ -59154,7 +59724,7 @@ index 18681e2..5fb8188 100644
  				{
  					thread_ctrl::wait_for(16'000); // Around 60fps should be good enough
  
-@@ -215,13 +263,60 @@ namespace rsx
+@@ -215,13 +284,60 @@ namespace rsx
  				}
  			}
  
@@ -59216,7 +59786,7 @@ index 18681e2..5fb8188 100644
  
  		shaders_cache(backend_storage& storage, std::string pipeline_class, std::string version_prefix_str = "v1")
  			: version_prefix(std::move(version_prefix_str))
-@@ -247,6 +342,9 @@ namespace rsx
+@@ -247,13 +363,22 @@ namespace rsx
  
  			std::string directory_path = root_path + "/pipelines/" + pipeline_class_name + "/" + version_prefix;
  
@@ -59225,11 +59795,51 @@ index 18681e2..5fb8188 100644
 +
  			fs::dir root = fs::dir(directory_path);
  
++			// R2PORT (PORT_SHADER_SEED / PORT_SHADER_RECORD): the shared list's entries join the preload from memory
++			const auto& r2_seed = sizeof...(Args) == 0
++				? r2seed::load(root_path, "pipelines/" + pipeline_class_name + "/" + version_prefix, sizeof(pipeline_data))
++				: r2_no_seed();
++
  			if (!root)
-@@ -271,6 +369,35 @@ namespace rsx
+ 			{
+ 				fs::create_path(directory_path);
+ 				fs::create_path(root_path + "/raw");
+-				return;
++				if (r2_seed.empty()) return;
++				root = fs::dir(directory_path);
+ 			}
+ 
+ 			std::vector<fs::dir_entry> entries;
+@@ -266,12 +391,61 @@ namespace rsx
+ 				entries.push_back(tmp);
+ 			}
+ 
++			m_r2_seed.clear();
++			if (!r2_seed.empty())
++			{
++				std::unordered_set<std::string> have;
++				for (const auto& e : entries) have.insert(e.name);
++				u32 added = 0;
++				for (const auto& r : r2_seed)
++				{
++					if (have.count(r.name)) continue;
++					fs::dir_entry e{};
++					e.name = r.name;
++					e.size = r.data.size();
++					e.mtime = std::numeric_limits<s64>::max(); // after this PC's own entries in first-use order
++					entries.push_back(std::move(e));
++					m_r2_seed.emplace(r.name, &r.data);
++					++added;
++				}
++				rsx_log.notice("R2PORT: shared shader list: %u of %u entries are not in this PC's cache and join the preload", added, ::size32(r2_seed));
++			}
++
+ 			u32 entry_count = ::size32(entries);
+ 
  			if (!entry_count)
  				return;
  
+-			root.rewind();
 +			r2preload::init(root_path); // R2PORT (issue #10)
 +			r2_skipped_filter = 0;
 +			r2_skipped_quarantine = 0;
@@ -59259,10 +59869,11 @@ index 18681e2..5fb8188 100644
 +				entries = std::move(ordered);
 +			}
 +
- 			root.rewind();
++			if (root) root.rewind();
  
  			// Progress dialog
-@@ -293,20 +420,118 @@ namespace rsx
+ 			std::unique_ptr<shader_loading_dialog> fallback_dlg;
+@@ -293,20 +467,118 @@ namespace rsx
  				: steady_clock::time_point::max();
  
  			// Preload everything needed to compile the shaders
@@ -59384,15 +59995,16 @@ index 18681e2..5fb8188 100644
  		void store(const pipeline_storage_type &pipeline, const RSXVertexProgram &vp, const RSXFragmentProgram &fp)
  		{
  			if (root_path.empty())
-@@ -357,6 +582,7 @@ namespace rsx
+@@ -357,6 +629,8 @@ namespace rsx
  			const usz state_hash = rpcs3::hash_array(state_params);
  
  			const std::string pipeline_file_name = fmt::format("%llX+%llX+%llX+%llX.bin", data.vertex_program_hash, data.fragment_program_hash, data.pipeline_storage_hash, state_hash);
 +			r2recent::set_stored(pipeline_file_name); // R2PORT (R2_PIPE_RECENT): tags the pipeline the caller is about to store
++			r2seed::note_stored(pipeline_file_name); // R2PORT (PORT_SHADER_RECORD): built in play
  			const std::string pipeline_path = root_path + "/pipelines/" + pipeline_class_name + "/" + version_prefix + "/" + pipeline_file_name;
  			fs::write_file(pipeline_path, fs::rewrite, &data, sizeof(data));
  		}
-@@ -428,6 +654,7 @@ namespace rsx
+@@ -428,6 +702,7 @@ namespace rsx
  			fp.texture_state.multisampled_textures = data.fp_multisampled_textures;
  			fp.texcoord_control_mask = data.fp_texcoord_control;
  			fp.two_sided_lighting = !!(data.fp_lighting_flags & 0x1);
@@ -59400,7 +60012,7 @@ index 18681e2..5fb8188 100644
  			fp.mrt_buffers_count = data.fp_mrt_count;
  
  			return result;
-@@ -471,7 +698,7 @@ namespace rsx
+@@ -471,7 +746,7 @@ namespace rsx
  			data_block.fp_ctrl = fp.ctrl;
  			data_block.fp_texture_dimensions = fp.texture_state.texture_dimensions;
  			data_block.fp_texcoord_control = fp.texcoord_control_mask;

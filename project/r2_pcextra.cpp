@@ -304,6 +304,10 @@ static int movie_track(void)
 static std::mutex s_lvl_mu;
 static std::string s_level;                /* "" = not known yet */
 static volatile int s_level_gen = 0;
+/* PORT_SHADER_RECORD: tags recorded pipelines with the level (VKR2Preload.cpp; no-op without the Vulkan renderer) */
+extern "C" void port_shader_record_level(const char* level);
+extern "C" void port_shader_record_level_default(const char*) {}
+#pragma comment(linker, "/alternatename:port_shader_record_level=port_shader_record_level_default")
 static void file_open_cb(int slot, const char* path)
 {
     if (!path) return;
@@ -332,7 +336,7 @@ static void file_open_cb(int slot, const char* path)
     if (e == std::string::npos) return;
     std::string lv = p.substr(k + 8, e - (k + 8));
     std::lock_guard<std::mutex> g(s_lvl_mu);
-    if (lv != s_level) { s_level = lv; s_level_gen++; LOG("level: %s", lv.c_str()); }
+    if (lv != s_level) { s_level = lv; s_level_gen++; LOG("level: %s", lv.c_str()); port_shader_record_level(lv.c_str()); }
 }
 static void file_close_cb(int slot)
 {

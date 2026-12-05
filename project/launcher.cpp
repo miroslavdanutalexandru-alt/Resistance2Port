@@ -319,6 +319,14 @@ static void register_options()
                "for the frames until its shader is compiled. Pros of On: nothing pops in. Cons: slower frames while it is "
                "active and possible DLSS ghosting on those objects. Rarely needed with Compile shaders before playing on.",
                "R2_SHADER_INTERP", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
+    // VKR2Preload.cpp r2seed (port_r2seed.h): tools\pipeline_seed.bin joins the preload (identifiers only, no shader code)
+    add_option(SEC_SHADERS, "shaderseed", "Shared shader list (preload shaders other players recorded)",
+               "On: Compile shaders before playing also builds the graphics pipelines other players recorded in every "
+               "chapter (tools\\pipeline_seed.bin: shader hashes and render state only, no shader code or game data; "
+               "the shaders themselves come from your own game files), so the first visit to an area does not hitch "
+               "while they are built. Off: only the pipelines already built on this PC. On by default when the file is "
+               "there.",
+               "PORT_SHADER_SEED", { {"On", ""}, {"Off", "0"} }, 0, {}, "rpcs3");
     // VKRecordThread.cpp / VKSplit2.h / VKR2Upscaler.cpp pipe_split_mode: RSX_RECORD_THREAD, RSX_SPLIT2, RSX_PIPE_SPLIT
     // default to RSX_HELPER_THREADS (unset = on); each of them still wins when set in settings.bat by hand
     add_option(SEC_SHADERS, "helperthreads", "Renderer helper threads",
@@ -386,6 +394,14 @@ static void register_testing_options()
                "background during play, after a batch of new shaders and when no shader was built for 20 s (at most "
                "every 5 minutes). Off: the old behaviour.",
                "R2_PIPE_CACHE_AUTOSAVE", on_off0, 0);
+    // VKR2Preload.cpp r2seed (port_r2seed.h): PORT_SHADER_RECORD, for scripts\make_shader_seed.ps1
+    add_option(SEC_PC, "t_shader_record", "Record shaders built during play (for the shared list)",
+               "For building the shared shader list. On: every graphics pipeline the game uses in play that a new "
+               "player's start-up preload would not have is added once to shadercache\\recorded_pipelines.txt (shader "
+               "hashes, render state and the level; no shader code), and logs\\run.log gets a one-line summary per "
+               "level. Send that file to the developers, or merge it with scripts\\make_shader_seed.ps1. Off: nothing "
+               "is recorded.",
+               "PORT_SHADER_RECORD", { {"Off", ""}, {"On  (writes shadercache\\recorded_pipelines.txt)", "1"} }, 0, {}, "rpcs3");
     // VKPipelineCompiler.cpp / VKDraw.cpp R2_PIPE_DYN_STATE (VK_EXT_extended_dynamic_state)
     add_option(SEC_PC, "t_pipe_dyn", "Fewer shader freezes: dynamic state  (try)",
                "On: culling, depth test and stencil settings are set per draw instead of being part of each graphics "
