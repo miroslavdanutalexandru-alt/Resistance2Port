@@ -483,6 +483,13 @@ static void register_testing_options()
                "when its main loop has nothing else to do. Every other command takes the normal path. Off: every "
                "packet goes through the full command reader (old behaviour).",
                "R2_FIFO_DIRECT", { {"Off  (old behaviour)", ""}, {"On  (test)", "1"} }, 0);
+    // port_guest_kick.h: RSX label / REF / flip writes wake parked guest polls (R2_LABEL_KICK)
+    add_option(SEC_PC, "t_label_kick", "Wake the game when the renderer signals  (performance, test)",
+               "The game often waits for the renderer to reach a marker (for example the end of the previous frame) "
+               "by checking it in a loop, and after a short while it sleeps between checks. On: the renderer wakes "
+               "those waits as soon as it writes the marker, so the game does not sleep out its timer (up to ~0.5 ms "
+               "per wait). Off: the waits wake on their timer only (old behaviour).",
+               "R2_LABEL_KICK", { {"Off  (old behaviour)", ""}, {"On  (test)", "1"} }, 0);
     // RSXZCULL.cpp ZCULL_control::write: wake the guest's parked report poll (RSX_OCC_WAKE)
     add_option(SEC_PC, "t_occ_wake", "Wake the game when a visibility check is ready  (performance)",
                "When the game waits for a visibility (occlusion) result it sleeps in short naps and only looked again "
