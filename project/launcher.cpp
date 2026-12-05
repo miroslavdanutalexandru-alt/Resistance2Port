@@ -246,8 +246,9 @@ static void register_options()
     add_option(SEC_RENDER_QUALITY, "waterssr", "Water reflections (SSR)",
                "Adds real reflections of the scene (rocks, buildings, machines, characters) to the ocean and ponds, "
                "worked out from what is on screen (screen-space reflections). Where the reflected thing is off screen "
-               "the game's own sky reflection shows, as before. The game's own water shine (Fresnel) is kept. Low: 16 "
-               "steps, reflections up to about 60 m. High: 32 steps, up to about 150 m. Costs GPU time only on "
+               "the game's own sky reflection shows, as before. The game's own water shine (Fresnel) is kept. Low: 24 "
+               "steps, reflections up to about 800 m. High: 48 steps, up to about 2 km (far buildings and ships). "
+               "Costs GPU time only on "
                "screens with water. New and experimental.",
                "R2_WATER_SSR", { {"Off  (PS3 original)", ""}, {"Low", "low"}, {"High", "high"} }, 0, {}, "rpcs3");
     // VKFragmentProgram.cpp / RSXFragmentTextureOps.glsl (patch): R2_SHADOW_PCF, see VKR2Gfx.h shadow_pcf_level
@@ -672,6 +673,21 @@ static void register_testing_options()
                "R2_STREAK_AB", { {"Off  (normal)", ""}, {"Motion data off", "objmv"}, {"Caches off", "caches"},
                                  {"Native code off", "jobs"}, {"SPU waits as before", "spu"},
                                  {"Precise maths off", "dot"}, {"All of them off", "all"} }, 0);
+    // r2rsx_bridge.cpp: R2_ZCULL (unset = relaxed, the default since round 7)
+    add_option(SEC_PC, "t_zcull_mode", "Background object visibility checks",
+               "The game asks the graphics card which objects are hidden behind others and skips drawing those. Fast: "
+               "the answer it reads can be up to a frame old, so distant objects and machines (The Bay intro) can pop "
+               "in and out. Exact: the game waits for the current answer; stops that popping but costs frame rate in "
+               "busy scenes.",
+               "R2_ZCULL", { {"Fast (default)", ""}, {"Exact (stops popping, slower)", "sync"} }, 0);
+    // RSXDrawCommands.cpp / RSXROPEpilogue.glsl (patch): RSX_DEPTH_EQ_LSB, see rsx::r2_depth_eq_lsb
+    add_option(SEC_PC, "t_depth_eq_lsb", "Same-depth pass tolerance  (black clothes / reeds test)",
+               "Some surfaces are drawn twice: first their depth, then their lit colour only where the depth matches "
+               "exactly. The port allows a difference of 2 tiny depth steps; close to the camera two runs of the same "
+               "shape can differ by more, so the lit pass is lost and the surface stays black (dark clothes, black "
+               "reeds right in front of the camera). Wide: the original RPCS3 allowance (256 steps); thin layers like "
+               "decals on floors may flicker. Medium: 16 steps.",
+               "RSX_DEPTH_EQ_LSB", { {"Tight (default)", ""}, {"Wide  (RPCS3)", "off"}, {"Medium", "16"} }, 0);
     // diagnostics: logs only, all off by default
     add_option(SEC_PC, "t_ft_exclude", "Frame-time report: leave loading out",
                "With the frame-time report on, the shader preload screen, loading screens and menus are left out of "
