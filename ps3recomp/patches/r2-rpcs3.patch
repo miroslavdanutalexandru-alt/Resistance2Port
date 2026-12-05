@@ -15865,7 +15865,7 @@ index 2bfead6..e787050 100644
  		}
  	};
 diff --git a/rpcs3/Emu/RSX/VK/VKProgramPipeline.cpp b/rpcs3/Emu/RSX/VK/VKProgramPipeline.cpp
-index 8687a68..703eec8 100644
+index 8687a68..f9108c0 100644
 --- a/rpcs3/Emu/RSX/VK/VKProgramPipeline.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKProgramPipeline.cpp
 @@ -5,8 +5,11 @@
@@ -16069,7 +16069,7 @@ index 8687a68..703eec8 100644
  			cmd.bind_descriptor_sets({ bind_sets, count }, bind_point, m_pipeline_layout);
  			return *this;
  		}
-@@ -622,7 +707,223 @@ namespace vk
+@@ -622,7 +707,272 @@ namespace vk
  			return m_descriptor_set.value();
  		}
  
@@ -16217,10 +16217,32 @@ index 8687a68..703eec8 100644
 +			return set;
 +		}
 +
++		namespace
++		{
++			// R2PORT R2_PUSH_DELTA (default 0 = off): when the command buffer still holds this table's previous push (same
++			// layout, nothing bound or pushed in between), push only the slots written since then. Push descriptors are
++			// incremental (vkCmdPushDescriptorSet: the other bindings keep their pushed values until the set is disturbed),
++			// so the bound content equals a full push; the driver records 1-3 descriptors per draw instead of all of them.
++			bool r2_push_delta_on()
++			{
++				static const bool on = []
++				{
++					const char* v = std::getenv("R2_PUSH_DELTA");
++					return v && v[0] == '1';
++				}();
++				return on;
++			}
++		}
++
 +		void descriptor_table_t::r2_push(const vk::command_buffer& cmd, VkPipelineBindPoint bind_point, VkPipelineLayout pipe_layout)
 +		{
++			const u32 n = ::size32(m_descriptor_slots);
++			const bool delta_on = r2_push_delta_on();
++			bool delta = false;
 +			if (m_any_descriptors_dirty || !m_r2_push_seeded)
 +			{
++				// The command buffer must hold exactly the previous generation, pushed by this table with this layout
++				delta = delta_on && m_r2_push_seeded && m_r2_push_writes.size() == n && cmd.r2_push_current(this, m_r2_push_gen, pipe_layout);
 +				++m_r2_push_gen;
 +				m_any_descriptors_dirty = false;
 +				m_r2_push_seeded = true;
@@ -16230,15 +16252,23 @@ index 8687a68..703eec8 100644
 +				return;
 +			}
 +
-+			const u32 n = ::size32(m_descriptor_slots);
 +			if (m_r2_push_writes.size() != n)
 +			{
 +				m_r2_push_writes.resize(n);
 +				m_r2_push_arrays.resize(n);
 +			}
++			if (delta)
++			{
++				m_r2_push_delta.clear();
++			}
 +
 +			for (u32 i = 0; i < n; ++i)
 +			{
++				if (delta && !m_descriptors_dirty[i])
++				{
++					continue;
++				}
++
 +				const auto& slot = m_descriptor_slots[i];
 +				VkWriteDescriptorSet w{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
 +				w.dstBinding = i;
@@ -16271,9 +16301,28 @@ index 8687a68..703eec8 100644
 +					fmt::throw_exception("Unexpected descriptor structure at index %u", i);
 +				}
 +				m_r2_push_writes[i] = w;
++				if (delta)
++				{
++					m_r2_push_delta.push_back(w);
++				}
 +			}
 +
-+			_vkCmdPushDescriptorSetKHR(cmd, bind_point, pipe_layout, binding_set_index_fragment, n, m_r2_push_writes.data());
++			if (delta)
++			{
++				if (!m_r2_push_delta.empty())
++				{
++					_vkCmdPushDescriptorSetKHR(cmd, bind_point, pipe_layout, binding_set_index_fragment, ::size32(m_r2_push_delta), m_r2_push_delta.data());
++				}
++			}
++			else
++			{
++				_vkCmdPushDescriptorSetKHR(cmd, bind_point, pipe_layout, binding_set_index_fragment, n, m_r2_push_writes.data());
++			}
++			if (delta_on)
++			{
++				// The next delta is relative to this push
++				std::fill(m_descriptors_dirty.begin(), m_descriptors_dirty.end(), false);
++			}
 +			cmd.r2_note_push(this, m_r2_push_gen, pipe_layout);
 +		}
 +
@@ -16294,7 +16343,7 @@ index 8687a68..703eec8 100644
  		{
  			ensure(m_descriptor_set_layout == VK_NULL_HANDLE);
  
-@@ -692,7 +993,9 @@ namespace vk
+@@ -692,7 +1042,9 @@ namespace vk
  				m_descriptor_types[i] = descriptor_type_map[i];
  			}
  
@@ -16306,7 +16355,7 @@ index 8687a68..703eec8 100644
  
  		void descriptor_table_t::create_descriptor_pool()
 diff --git a/rpcs3/Emu/RSX/VK/VKProgramPipeline.h b/rpcs3/Emu/RSX/VK/VKProgramPipeline.h
-index 4328522..5270cdb 100644
+index 4328522..de63377 100644
 --- a/rpcs3/Emu/RSX/VK/VKProgramPipeline.h
 +++ b/rpcs3/Emu/RSX/VK/VKProgramPipeline.h
 @@ -6,6 +6,7 @@
@@ -16317,7 +16366,7 @@ index 4328522..5270cdb 100644
  #include <string>
  #include <vector>
  #include <variant>
-@@ -165,14 +166,37 @@ namespace vk
+@@ -165,14 +166,39 @@ namespace vk
  
  			void validate() const;
  
@@ -16340,6 +16389,8 @@ index 4328522..5270cdb 100644
 +			bool m_r2_push_seeded = false;
 +			rsx::simple_array<VkWriteDescriptorSet> m_r2_push_writes;
 +			std::vector<std::vector<VkDescriptorImageInfo>> m_r2_push_arrays;
++			// R2PORT R2_PUSH_DELTA: the writes of a push that only carries the slots changed since this table's previous push
++			rsx::simple_array<VkWriteDescriptorSet> m_r2_push_delta;
 +			void r2_push(const vk::command_buffer& cmd, VkPipelineBindPoint bind_point, VkPipelineLayout pipe_layout);
 +
 +			// R2PORT RSX_SET0_SHARE (default 1, 0 = off, 2 = count would-be reuses only): graphics set 0 of programs whose
@@ -16356,7 +16407,7 @@ index 4328522..5270cdb 100644
  			template <typename T>
  			inline void notify_descriptor_slot_updated(u32 slot, const T& data)
  			{
-@@ -199,8 +223,13 @@ namespace vk
+@@ -199,8 +225,13 @@ namespace vk
  		class program
  		{
  			VkDevice m_device = VK_NULL_HANDLE;
@@ -16371,7 +16422,7 @@ index 4328522..5270cdb 100644
  
  			std::variant<VkGraphicsPipelineCreateInfo, VkComputePipelineCreateInfo> m_info;
  			std::array<descriptor_table_t, binding_set_index_max_enum> m_sets;
-@@ -222,6 +251,30 @@ namespace vk
+@@ -222,6 +253,30 @@ namespace vk
  			program& link(VkPipelineCache pipeline_cache, bool separate_stages);
  			program& bind(const vk::command_buffer& cmd, VkPipelineBindPoint bind_point);
  
@@ -16402,7 +16453,7 @@ index 4328522..5270cdb 100644
  			bool has_uniform(program_input_type type, std::string_view uniform_name);
  			std::pair<u32, u32> get_uniform_location(::glsl::program_domain domain, program_input_type type, std::string_view uniform_name);
  
-@@ -232,7 +285,7 @@ namespace vk
+@@ -232,7 +287,7 @@ namespace vk
  			void bind_uniform_array(const std::span<const VkDescriptorImageInfoEx>& image_descriptors,u32 set_id, u32 binding_point);
  
  			inline VkPipelineLayout layout() const { return m_pipeline_layout; }

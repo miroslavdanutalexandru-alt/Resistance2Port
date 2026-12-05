@@ -536,6 +536,12 @@ static void register_testing_options()
                "Each buffer moves only while Windows reports room for it in video memory (with 768 MB or more to spare); "
                "otherwise, and without Resizable BAR, it stays where it was. Off: only the small constant buffers use it (old).",
                "RSX_REBAR_RINGS", { {"Off  (old)", ""}, {"On  (per-draw data)", "1"}, {"On  (also texture uploads)", "2"} }, 0);
+    // VKProgramPipeline.cpp descriptor_table_t::r2_push: push only the changed slots (R2_PUSH_DELTA, needs RSX_VK_PUSH_DESC on)
+    add_option(SEC_PC, "t_pushdelta", "Send only changed textures per draw  (performance, test)",
+               "With Cheaper texture binding per draw On, the renderer handed all of a draw's textures and buffers to "
+               "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
+               "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
+               "R2_PUSH_DELTA", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
     // RSXZCULL.cpp ZCULL_control::write: wake the guest's parked report poll (RSX_OCC_WAKE)
     add_option(SEC_PC, "t_occ_wake", "Wake the game when a visibility check is ready  (performance)",
                "When the game waits for a visibility (occlusion) result it sleeps in short naps and only looked again "
