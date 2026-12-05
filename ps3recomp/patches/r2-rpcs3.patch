@@ -12166,7 +12166,7 @@ index 439cd37..f33ec7d 100644
  	decompiler.device_props.has_low_precision_rounding = vk::is_NVIDIA(vk::get_driver_vendor());
  	decompiler.Task();
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.cpp b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
-index b101a27..d288464 100644
+index b101a27..ed3ec66 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 @@ -5,6 +5,7 @@
@@ -13029,21 +13029,23 @@ index b101a27..d288464 100644
  	vk::destroy_pipe_compiler(); // Ensure no pending shaders being compiled
  }
  
-@@ -1430,6 +2003,13 @@ void VKGSRender::clear()
+@@ -1430,6 +2003,15 @@ void VKGSRender::clear()
  	const auto& info = m_ctx->draw_state.clear;
  	const auto mask = info.mask;
  
 +	r2pd_note(2); // R2PORT: pass dump
 +
-+	if ((mask & RSX_GCM_CLEAR_DEPTH_STENCIL_MASK) && r2_fxq_pending()) [[unlikely]]
++	if (r2_fxq_pending()) [[unlikely]]
 +	{
-+		vk::g_r2_fxq_why = vk::fxq_why_clear; r2_fxq_flush(); // R2PORT: R2_FX_MASK_BATCH: the queued effect-mask redraws test the depth before this clear
++		// R2PORT: R2_FX_MASK_BATCH: the queued effect-mask redraws test the depth before a depth clear; any clear may
++		// also switch the pass or run an overlay pass that binds its state before beginning it
++		vk::g_r2_fxq_why = vk::fxq_why_clear; r2_fxq_flush();
 +	}
 +
  	set_scissor();
  
  	constexpr u32 stencil_clear = 0;
-@@ -1456,6 +2036,15 @@ void VKGSRender::clear()
+@@ -1456,6 +2038,15 @@ void VKGSRender::clear()
  
  	if (auto ds = std::get<1>(res()->surface_cache.m_bound_depth_stencil); ds && (mask & RSX_GCM_CLEAR_DEPTH_STENCIL_MASK))
  	{
@@ -13059,7 +13061,7 @@ index b101a27..d288464 100644
  		if (mask & RSX_GCM_CLEAR_DEPTH_BIT)
  		{
  			f32 depth_clear = info.depth_value;
-@@ -1513,7 +2102,7 @@ void VKGSRender::clear()
+@@ -1513,7 +2104,7 @@ void VKGSRender::clear()
  			else
  			{
  				// Barrier required before any writes
@@ -13068,7 +13070,7 @@ index b101a27..d288464 100644
  			}
  		}
  	}
-@@ -1598,10 +2187,35 @@ void VKGSRender::clear()
+@@ -1598,10 +2189,35 @@ void VKGSRender::clear()
  		begin_render_pass();
  		vkCmdClearAttachments(*m_current_command_buffer, ::size32(clear_descriptors), clear_descriptors.data(), 1, &region);
  	}
@@ -13104,7 +13106,7 @@ index b101a27..d288464 100644
  	close_and_submit_command_buffer();
  
  	if (hard_sync)
-@@ -1643,6 +2257,9 @@ void VKGSRender::flush_command_queue(bool hard_sync, bool do_not_switch)
+@@ -1643,6 +2259,9 @@ void VKGSRender::flush_command_queue(bool hard_sync, bool do_not_switch)
  	}
  
  	m_current_command_buffer->begin();
@@ -13114,7 +13116,7 @@ index b101a27..d288464 100644
  }
  
  std::pair<volatile vk::host_data_t*, VkBuffer> VKGSRender::map_host_object_data() const
-@@ -1686,6 +2303,7 @@ bool VKGSRender::release_GCM_label(u32 type, u32 address, u32 args)
+@@ -1686,6 +2305,7 @@ bool VKGSRender::release_GCM_label(u32 type, u32 address, u32 args)
  	if (host_ctx->has_unflushed_texture_loads())
  	{
  		vkCmdUpdateBuffer(*m_current_command_buffer, mapping.second->value, mapping.first, 4, &write_data);
@@ -13122,7 +13124,7 @@ index b101a27..d288464 100644
  		flush_command_queue();
  	}
  	else
-@@ -1758,6 +2376,7 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
+@@ -1758,6 +2378,7 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
  		if ((now - m_last_cond_render_eval_hint) > 50)
  		{
  			// Schedule a sync on the next loop iteration
@@ -13130,7 +13132,7 @@ index b101a27..d288464 100644
  			m_flush_requests.post(false);
  			m_flush_requests.remove_one();
  		}
-@@ -1779,7 +2398,9 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
+@@ -1779,7 +2400,9 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
  
  		// Unavoidable hard sync coming up, flush immediately
  		// This heavyweight hint should be used with caution
@@ -13140,7 +13142,7 @@ index b101a27..d288464 100644
  		flush_command_queue();
  
  		if (m_flush_requests.pending())
-@@ -1792,8 +2413,134 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
+@@ -1792,8 +2415,134 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
  	}
  }
  
@@ -13275,7 +13277,7 @@ index b101a27..d288464 100644
  	if (m_queue_status & flush_queue_state::deadlock)
  	{
  		// Clear offloader deadlock
-@@ -1813,6 +2560,8 @@ bool VKGSRender::on_local_task(rsx::FIFO::state state)
+@@ -1813,6 +2562,8 @@ bool VKGSRender::on_local_task(rsx::FIFO::state state)
  	{
  		if (m_flush_queue_mutex.try_lock())
  		{
@@ -13284,7 +13286,7 @@ index b101a27..d288464 100644
  			// TODO: Determine if a hard sync is necessary
  			// Pipeline barriers later may do a better job synchronizing than wholly stalling the pipeline
  			flush_command_queue();
-@@ -1834,6 +2583,8 @@ bool VKGSRender::on_local_task(rsx::FIFO::state state)
+@@ -1834,6 +2585,8 @@ bool VKGSRender::on_local_task(rsx::FIFO::state state)
  			}
  			m_ctx->graphics_state.clear(rsx::pipeline_state::framebuffer_reads_dirty);
  		}
@@ -13293,7 +13295,7 @@ index b101a27..d288464 100644
  	}
  
  	return true;
-@@ -1850,8 +2601,10 @@ bool VKGSRender::load_program()
+@@ -1850,8 +2603,10 @@ bool VKGSRender::load_program()
  	constexpr u32 pipeline_properties_invalidate_bits = (RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING | RSX_SHADER_CONTROL_EMULATE_DEPTH_RANGE);
  	const u32 pipeline_properties_ctrl = m_ctx->program.fragment_program.ctrl & pipeline_properties_invalidate_bits;
  
@@ -13304,7 +13306,7 @@ index b101a27..d288464 100644
  		pipeline_properties_ctrl != m_pipeline_properties_ctrl ||
  		vk::get_renderpass_format_key(m_pipeline_properties.renderpass_key) != vk::get_renderpass_format_key(m_current_renderpass_key) || // We only care about RP format mismatch
  		m_pipeline_properties.state.cs.attachmentCount != m_draw_buffers.size();
-@@ -1902,10 +2655,11 @@ bool VKGSRender::load_program()
+@@ -1902,10 +2657,11 @@ bool VKGSRender::load_program()
  			u8((m_current_renderpass_key >> 16) & 0xF),
  			m_device->get_depth_bounds_support(),
  			!!(m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING),
@@ -13317,7 +13319,7 @@ index b101a27..d288464 100644
  		m_pipeline_properties_ctrl = pipeline_properties_ctrl;
  
  		if (m_program &&
-@@ -1935,7 +2689,7 @@ bool VKGSRender::load_program()
+@@ -1935,7 +2691,7 @@ bool VKGSRender::load_program()
  	{
  		vk::enter_uninterruptible();
  
@@ -13326,7 +13328,7 @@ index b101a27..d288464 100644
  		{
  			m_ctx->stats.program_cache_lookups_total += 2;
  			if (m_ctx->program.cache_hint.has_fragment_program())
-@@ -1950,15 +2704,114 @@ bool VKGSRender::load_program()
+@@ -1950,15 +2706,114 @@ bool VKGSRender::load_program()
  
  		// Load current program from cache
  		// The shader interpreter does not emulate the depth range; compile those programs synchronously instead
@@ -13448,7 +13450,7 @@ index b101a27..d288464 100644
  
  		vk::leave_uninterruptible();
  
-@@ -2014,6 +2867,13 @@ bool VKGSRender::load_program()
+@@ -2014,6 +2869,13 @@ bool VKGSRender::load_program()
  
  	if (m_program)
  	{
@@ -13462,7 +13464,7 @@ index b101a27..d288464 100644
  		std::tie(m_vs_binding_table, m_fs_binding_table) = get_binding_table();
  	}
  	else
-@@ -2042,21 +2902,77 @@ void VKGSRender::load_program_env()
+@@ -2042,21 +2904,77 @@ void VKGSRender::load_program_env()
  
  	const bool update_transform_constants = m_stale_constants.test(rsx::draw_state_t::group::transform_constants);
  	const bool update_fragment_constants = m_stale_constants.test(rsx::draw_state_t::group::fragment_constants);
@@ -13543,7 +13545,7 @@ index b101a27..d288464 100644
  
  		m_vertex_env_ring_info.unmap();
  		m_vertex_env_dynamic_offset = mem;
-@@ -2067,6 +2983,7 @@ void VKGSRender::load_program_env()
+@@ -2067,6 +2985,7 @@ void VKGSRender::load_program_env()
  
  	if (update_instancing_data)
  	{
@@ -13551,7 +13553,7 @@ index b101a27..d288464 100644
  		// Combines transform load + instancing lookup table
  		const auto alignment = m_device->gpu().get_limits().minStorageBufferOffsetAlignment;
  		usz indirection_table_offset = 0;
-@@ -2093,6 +3010,22 @@ void VKGSRender::load_program_env()
+@@ -2093,6 +3012,22 @@ void VKGSRender::load_program_env()
  	}
  	else if (update_transform_constants)
  	{
@@ -13574,7 +13576,7 @@ index b101a27..d288464 100644
  		// Transform constants
  		usz mem_offset = 0;
  		auto alloc_storage = [&](usz size) -> std::pair<void*, usz>
-@@ -2102,15 +3035,44 @@ void VKGSRender::load_program_env()
+@@ -2102,15 +3037,44 @@ void VKGSRender::load_program_env()
  		};
  
  		auto io_buf = rsx::io_buffer(alloc_storage);
@@ -13620,7 +13622,7 @@ index b101a27..d288464 100644
  		}
  	}
  
-@@ -2119,6 +3081,7 @@ void VKGSRender::load_program_env()
+@@ -2119,6 +3083,7 @@ void VKGSRender::load_program_env()
  		// Fragment constants
  		if (fragment_constants_size)
  		{
@@ -13628,7 +13630,7 @@ index b101a27..d288464 100644
  			m_fragment_constants_dynamic_offset = m_fragment_constants_allocator->alloc_bytes(fragment_constants_size);
  			auto buf = m_fragment_constants_ring_info.map(m_fragment_constants_dynamic_offset, fragment_constants_size);
  
-@@ -2134,10 +3097,23 @@ void VKGSRender::load_program_env()
+@@ -2134,10 +3099,23 @@ void VKGSRender::load_program_env()
  
  	if (update_fragment_env)
  	{
@@ -13653,7 +13655,7 @@ index b101a27..d288464 100644
  		m_fragment_env_ring_info.unmap();
  
  		m_fragment_env_buffer_info = m_fragment_env_ring_info.window<32>(m_fragment_env_dynamic_offset, 32, gpu_limits.maxUniformBufferRange);
-@@ -2146,10 +3122,12 @@ void VKGSRender::load_program_env()
+@@ -2146,10 +3124,12 @@ void VKGSRender::load_program_env()
  
  	if (update_fragment_texture_env)
  	{
@@ -13666,7 +13668,7 @@ index b101a27..d288464 100644
  		m_fragment_texture_params_ring_info.unmap();
  
  		m_fragment_texture_params_buffer_info = m_fragment_texture_params_ring_info.window<768>(m_texture_parameters_dynamic_offset, 768, gpu_limits.maxUniformBufferRange);
-@@ -2198,6 +3176,7 @@ void VKGSRender::load_program_env()
+@@ -2198,6 +3178,7 @@ void VKGSRender::load_program_env()
  		}
  	}
  
@@ -13674,7 +13676,7 @@ index b101a27..d288464 100644
  	m_program->bind_uniform(m_vertex_env_buffer_info, vk::glsl::binding_set_index_vertex, m_vs_binding_table->context_buffer_location);
  	m_program->bind_uniform(m_vertex_layout_stream_info, vk::glsl::binding_set_index_vertex, m_vs_binding_table->vertex_buffers_location + 2);
  	m_program->bind_uniform(m_fragment_env_buffer_info, vk::glsl::binding_set_index_fragment, m_fs_binding_table->context_buffer_location);
-@@ -2420,6 +3399,7 @@ void VKGSRender::patch_transform_constants(rsx::context* /*ctx*/, u32 index, u32
+@@ -2420,6 +3401,7 @@ void VKGSRender::patch_transform_constants(rsx::context* /*ctx*/, u32 index, u32
  void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore wait_semaphore, VkSemaphore signal_semaphore, VkPipelineStageFlags pipeline_stage_flags)
  {
  	ensure(!m_queue_status.test_and_set(flush_queue_state::flushing));
@@ -13682,7 +13684,7 @@ index b101a27..d288464 100644
  
  	// Host MM sync before executing anything on the GPU
  	rsx::mm_flush();
-@@ -2484,8 +3464,13 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2484,8 +3466,13 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		m_host_dma_ctrl->host_ctx()->on_label_release();
  	}
  
@@ -13696,7 +13698,7 @@ index b101a27..d288464 100644
  
  	// Supporting concurrent access vastly simplifies this logic.
  	// Instead of doing CB slice injection, we can just chain these together logically with the async stream going first
-@@ -2518,7 +3503,14 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2518,7 +3505,14 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		primary_submit_info.queue_signal(signal_semaphore);
  	}
  
@@ -13711,7 +13713,7 @@ index b101a27..d288464 100644
  
  	m_queue_status.clear(flush_queue_state::flushing);
  }
-@@ -2533,9 +3525,45 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2533,9 +3527,45 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	if (m_draw_fbo && layout.ignore_change)
  	{
  		// Nothing has changed, we're still using the same framebuffer
@@ -13757,7 +13759,7 @@ index b101a27..d288464 100644
  	res()->surface_cache.prepare_render_target(*m_current_command_buffer,
  		m_ctx->fb.layout.color_format, m_ctx->fb.layout.depth_format,
  		m_ctx->fb.layout.width, m_ctx->fb.layout.height,
-@@ -2544,18 +3572,68 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2544,18 +3574,68 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		m_ctx->fb.layout.actual_color_pitch, m_ctx->fb.layout.actual_zeta_pitch,
  		RSX(m_ctx)->resolution_scaling_config);
  
@@ -13830,7 +13832,7 @@ index b101a27..d288464 100644
  		}
  
  		m_ctx->fb.surface_info[i].address = m_ctx->fb.surface_info[i].pitch = 0;
-@@ -2573,6 +3651,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2573,6 +3653,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  			const utils::address_range32 surface_range = m_ctx->fb.depth_surface_info.get_memory_range();
  			res()->texture_cache.set_memory_read_flags(surface_range, rsx::memory_read_flags::flush_once);
  			res()->texture_cache.flush_if_cache_miss_likely(*m_current_command_buffer, surface_range);
@@ -13838,7 +13840,7 @@ index b101a27..d288464 100644
  		}
  
  		m_ctx->fb.depth_surface_info.address = m_ctx->fb.depth_surface_info.pitch = 0;
-@@ -2583,6 +3662,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2583,6 +3664,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		m_ctx->fb.depth_surface_info.samples = samples;
  	}
  
@@ -13850,7 +13852,7 @@ index b101a27..d288464 100644
  	// Bind created rtts as current fbo...
  	const auto draw_buffers = rsx::utility::get_rtt_indexes(m_ctx->fb.layout.target);
  	m_draw_buffers.clear();
-@@ -2618,11 +3702,29 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2618,11 +3704,29 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	// Before messing with memory properties, flush command queue if there are dma transfers queued up
  	if (m_current_command_buffer->flags & vk::command_buffer::cb_has_dma_transfer)
  	{
@@ -13880,7 +13882,7 @@ index b101a27..d288464 100644
  		for (auto& surface : res()->surface_cache.superseded_surfaces)
  		{
  			res()->texture_cache.discard_framebuffer_memory_region(*m_current_command_buffer, surface->get_memory_range());
-@@ -2630,13 +3732,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2630,13 +3734,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.superseded_surfaces.clear();
  	}
@@ -13896,7 +13898,7 @@ index b101a27..d288464 100644
  
  			if (lock &&
  #ifdef TEXTURE_CACHE_DEBUG
-@@ -2666,13 +3769,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2666,13 +3771,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.orphaned_surfaces.clear();
  	}
@@ -13912,7 +13914,7 @@ index b101a27..d288464 100644
  		{
  			res()->texture_cache.lock_memory_region(
  				*m_current_command_buffer, res()->surface_cache.m_bound_render_targets[index].second, surface_range, true,
-@@ -2684,6 +3788,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2684,6 +3790,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  			res()->texture_cache.commit_framebuffer_memory_region(*m_current_command_buffer, surface_range);
  		}
  	}
@@ -13920,7 +13922,7 @@ index b101a27..d288464 100644
  
  	if (m_ctx->fb.depth_surface_info.address && m_ctx->fb.depth_surface_info.pitch)
  	{
-@@ -2701,6 +3806,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2701,6 +3808,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		}
  	}
  
@@ -13937,7 +13939,7 @@ index b101a27..d288464 100644
  	std::vector<u8> input_attachments{};
  	if ((m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING) &&
  		!m_ctx->draw_state.dirty.test(rsx::draw_state_t::group::fragment_program))
-@@ -2737,6 +3852,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2737,6 +3854,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	m_draw_fbo->add_ref();
  
  	set_viewport();
@@ -13945,7 +13947,7 @@ index b101a27..d288464 100644
  	return true;
  }
  
-@@ -2758,20 +3874,39 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
+@@ -2758,20 +3876,39 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
  
  bool VKGSRender::scaled_image_from_memory(const rsx::blit_src_info& src, const rsx::blit_dst_info& dst, bool interpolate)
  {
@@ -13985,7 +13987,7 @@ index b101a27..d288464 100644
  	return false;
  }
  
-@@ -2826,21 +3961,67 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
+@@ -2826,21 +3963,67 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
  	if (data.is_current(m_current_command_buffer))
  		return false;
  
@@ -14053,7 +14055,7 @@ index b101a27..d288464 100644
  			flush_command_queue();
  
  			if (m_flush_requests.pending())
-@@ -2852,7 +4033,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
+@@ -2852,7 +4035,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
  			busy_wait();
  		}
  
@@ -14303,7 +14305,7 @@ index 1283f5d..2b71ce9 100644
  
  	void destroy_global_resources()
 diff --git a/rpcs3/Emu/RSX/VK/VKOverlays.cpp b/rpcs3/Emu/RSX/VK/VKOverlays.cpp
-index 2a00549..fd6a450 100644
+index 2a00549..4f57115 100644
 --- a/rpcs3/Emu/RSX/VK/VKOverlays.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKOverlays.cpp
 @@ -4,6 +4,7 @@
@@ -14314,7 +14316,15 @@ index 2a00549..fd6a450 100644
  
  #include "vkutils/image.h"
  #include "vkutils/image_helpers.h"
-@@ -894,6 +895,7 @@ namespace vk
+@@ -258,6 +259,7 @@ namespace vk
+ 	{
+ 		// This call clobbers dynamic state
+ 		cmd.flags |= vk::command_buffer::cb_reload_dynamic_state;
++		vk::r2_pre_begin_flush(cmd, render_pass, fbo->value); // R2PORT: R2_FX_MASK_BATCH: queued redraws before the binds below
+ 
+ 		auto program = load_program(cmd, render_pass, src);
+ 		set_up_viewport(cmd, viewport.x1, viewport.y1, viewport.width(), viewport.height());
+@@ -894,6 +896,7 @@ namespace vk
  			{ "%set_decorator", "set=0" },
  		};
  		fs_src = fmt::replace_all(fs_src, repl_list);
@@ -14322,7 +14332,7 @@ index 2a00549..fd6a450 100644
  
  		renderpass_config.set_depth_mask(false);
  		renderpass_config.set_color_mask(0, true, true, true, true);
-@@ -943,6 +945,7 @@ namespace vk
+@@ -943,6 +946,7 @@ namespace vk
  			std::memcpy(config.left_anaglyph_matrix[i].rgba, matrices.left[i].rgb, sizeof(matrices.left[i].rgb));
  			std::memcpy(config.right_anaglyph_matrix[i].rgba, matrices.right[i].rgb, sizeof(matrices.right[i].rgb));
  		}
@@ -30236,10 +30246,10 @@ index 0000000..036817a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..b68d8d7
+index 0000000..d51f620
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12892 @@
+@@ -0,0 +1,12904 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -38225,10 +38235,10 @@ index 0000000..b68d8d7
 +		u64 fl = 0;
 +		for (u64 c : s.flushes) fl += c;
 +		const auto U = [](u64 v) { return static_cast<unsigned long long>(v); };
-+		r2log("R2_FX_MASK_BATCH: 300 frames: %llu queued draws in %llu passes (%.1f per pass) | flushed by pass end %llu, depth write %llu, pass switch %llu, depth clear %llu, incompatible %llu (not batchable %llu, other depth %llu, new frame %llu, target %llu), upscaler/flip %llu, other %llu | not queued: no set 0 %llu, no draw data %llu, no draw parameters %llu, push constants %llu, points/lines %llu",
++		r2log("R2_FX_MASK_BATCH: 300 frames: %llu queued draws in %llu passes (%.1f per pass) | flushed by pass end %llu, depth write %llu, pass switch %llu, depth clear %llu, incompatible %llu (not batchable %llu, other depth %llu, new frame %llu, target %llu), upscaler/flip %llu, other %llu, dropped draws %llu | not queued: no set 0 %llu, no draw data %llu, no draw parameters %llu, push constants %llu, points/lines %llu",
 +			U(s.recorded), U(fl), fl ? double(s.recorded) / fl : 0.0, U(s.flushes[vk::fxq_why_pass_end]), U(s.flushes[vk::fxq_why_depth_write]),
 +			U(s.flushes[vk::fxq_why_pass_switch]), U(s.flushes[vk::fxq_why_clear]), U(s.flushes[vk::fxq_why_incompatible]), U(s.incompat[0]), U(s.incompat[1]),
-+			U(s.incompat[2]), U(s.incompat[3]), U(s.flushes[vk::fxq_why_upscaler]), U(s.flushes[vk::fxq_why_other]),
++			U(s.incompat[2]), U(s.incompat[3]), U(s.flushes[vk::fxq_why_upscaler]), U(s.flushes[vk::fxq_why_other]), U(s.dropped),
 +			U(s.reject[0]), U(s.reject[1]), U(s.reject[2]), U(s.reject[3]), U(s.reject[4]));
 +		s = {};
 +	}
@@ -42127,6 +42137,17 @@ index 0000000..b68d8d7
 +			vk::g_r2_pre_end_hook = fxq_pre_end_hook; // another command buffer's pass
 +			return false;
 +		}
++		if (vk::g_r2_pre_end_unsafe) [[unlikely]]
++		{
++			// Inside a begin_renderpass whose caller may have bound its own state: never record here. The callers
++			// flush first (r2_pre_begin_flush / clear / emit_geometry), so this is a fallback: drop the queue, and the
++			// mask if these were its first draws this frame (fx_img not cleared yet)
++			vk::g_r2_fxq_stats.dropped += q.n;
++			if (q.need_clear) g_r2.fx_frame = ~0u;
++			q.n = 0;
++			q.need_clear = false;
++			return false;
++		}
 +		q.self->r2_fxq_flush();
 +		return true;
 +	}
@@ -43094,6 +43115,7 @@ index 0000000..b68d8d7
 +	e.om |= om_replayed;
 +	st.om_replays++;
 +
++	if (r2_fxq_pending()) { vk::g_r2_fxq_why = vk::fxq_why_other; r2_fxq_flush(true); } // R2_FX_MASK_BATCH: keeps this draw's set 0 bound for issue() below
 +	vk::end_renderpass(*cmd);
 +	if (cmd->flags & vk::command_buffer::cb_has_open_query)
 +	{
@@ -46172,7 +46194,7 @@ index 0000000..5103477
 +
 +#endif // R2REC_NO_REDIRECT
 diff --git a/rpcs3/Emu/RSX/VK/VKRenderPass.cpp b/rpcs3/Emu/RSX/VK/VKRenderPass.cpp
-index 1513d74..90a88aa 100644
+index 1513d74..08f6205 100644
 --- a/rpcs3/Emu/RSX/VK/VKRenderPass.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKRenderPass.cpp
 @@ -5,6 +5,10 @@
@@ -46259,10 +46281,20 @@ index 1513d74..90a88aa 100644
  	}
  
  	void begin_renderpass(const vk::command_buffer& cmd, VkRenderPass pass, VkFramebuffer target, const coordu& framebuffer_region)
-@@ -456,6 +510,18 @@ namespace vk
- 			end_renderpass(cmd);
+@@ -453,7 +507,25 @@ namespace vk
  		}
- 
+ 		else if (renderpass_info.pass != VK_NULL_HANDLE)
+ 		{
+-			end_renderpass(cmd);
++			if (g_r2_pre_end_hook) [[unlikely]] // R2PORT: R2_FX_MASK_BATCH: the caller may have bound its state already
++			{
++				g_r2_pre_end_unsafe = true;
++				end_renderpass(cmd);
++				g_r2_pre_end_unsafe = false;
++			}
++			else end_renderpass(cmd);
++		}
++
 +		if (g_port_gpu_pass.timing()) // PORT: RSX_GPU_PASS_TS
 +		{
 +			u64 key = pass == g_cached_renderpass ? g_cached_renderpass_key.load() : 0;
@@ -46273,12 +46305,10 @@ index 1513d74..90a88aa 100644
 +			}
 +			g_port_gpu_pass.pass_begin(cmd, key,
 +				framebuffer_region.width, framebuffer_region.height);
-+		}
-+
+ 		}
+ 
  		VkRenderPassBeginInfo rp_begin = {};
- 		rp_begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
- 		rp_begin.renderPass = pass;
-@@ -466,7 +532,9 @@ namespace vk
+@@ -466,7 +538,9 @@ namespace vk
  		rp_begin.renderArea.extent.height = framebuffer_region.height;
  
  		vkCmdBeginRenderPass(cmd, &rp_begin, VK_SUBPASS_CONTENTS_INLINE);
@@ -46288,11 +46318,21 @@ index 1513d74..90a88aa 100644
  	}
  
  	void begin_renderpass(VkDevice dev, const vk::command_buffer& cmd, u64 renderpass_key, VkFramebuffer target, const coordu& framebuffer_region)
-@@ -480,10 +548,24 @@ namespace vk
+@@ -480,10 +554,34 @@ namespace vk
  		begin_renderpass(cmd, g_cached_renderpass, target, framebuffer_region);
  	}
  
 +	r2_pre_end_hook_t g_r2_pre_end_hook = nullptr;
++	bool g_r2_pre_end_unsafe = false;
++
++	bool r2_pre_begin_flush(const vk::command_buffer& cmd, VkRenderPass pass, VkFramebuffer target)
++	{
++		if (!g_r2_pre_end_hook) return false;
++		const auto& cur = g_current_renderpass[cmd];
++		if (cur.pass == VK_NULL_HANDLE || (cur.pass == pass && cur.fbo == target)) return false; // begin_renderpass keeps it open
++		end_renderpass(cmd);
++		return true;
++	}
 +
  	void end_renderpass(const vk::command_buffer& cmd)
 +	{
@@ -46314,10 +46354,10 @@ index 1513d74..90a88aa 100644
  
  	bool is_renderpass_open(const vk::command_buffer& cmd)
 diff --git a/rpcs3/Emu/RSX/VK/VKRenderPass.h b/rpcs3/Emu/RSX/VK/VKRenderPass.h
-index 574efd1..0a5c65f 100644
+index 574efd1..10dd0d2 100644
 --- a/rpcs3/Emu/RSX/VK/VKRenderPass.h
 +++ b/rpcs3/Emu/RSX/VK/VKRenderPass.h
-@@ -30,6 +30,12 @@ namespace vk
+@@ -30,6 +30,18 @@ namespace vk
  	void end_renderpass(const vk::command_buffer& cmd);
  	bool is_renderpass_open(const vk::command_buffer& cmd);
  
@@ -46326,6 +46366,12 @@ index 574efd1..0a5c65f 100644
 +	using r2_pre_end_hook_t = bool (*)(const vk::command_buffer& cmd);
 +	extern r2_pre_end_hook_t g_r2_pre_end_hook;
 +	void end_renderpass_raw(const vk::command_buffer& cmd); // end_renderpass without the hook
++	// Callers that bind state (pipeline, sets, viewport) before begin_renderpass call this first: when the hook is
++	// armed and a different pass is open, it ends that pass (running the hook) before their binds. begin_renderpass
++	// switching passes with the hook still armed sets g_r2_pre_end_unsafe: the hook must not record commands then
++	// (they would replace the caller's bound state).
++	bool r2_pre_begin_flush(const vk::command_buffer& cmd, VkRenderPass pass, VkFramebuffer target);
++	extern bool g_r2_pre_end_unsafe;
 +
  	using renderpass_op_callback_t = std::function<void(const vk::command_buffer&, VkRenderPass, VkFramebuffer)>;
  	void renderpass_op(const vk::command_buffer& cmd, const renderpass_op_callback_t& op);
@@ -51781,7 +51827,7 @@ index dfa8ff6..5127aca 100644
 +#include "VKRecordThread.h" // R3PORT: RSX_RECORD_THREAD, vkCmd* capture for the record thread
 diff --git a/rpcs3/Emu/RSX/VK/port_fxq.h b/rpcs3/Emu/RSX/VK/port_fxq.h
 new file mode 100644
-index 0000000..522ded6
+index 0000000..86a7626
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/port_fxq.h
 @@ -0,0 +1,29 @@
@@ -51809,7 +51855,7 @@ index 0000000..522ded6
 +	// R2_FX_MASK_BATCH=2 statistics: why the next r2_fxq_flush happens (0 = a pass end)
 +	enum r2_fxq_why : int { fxq_why_pass_end, fxq_why_depth_write, fxq_why_pass_switch, fxq_why_clear, fxq_why_incompatible, fxq_why_upscaler, fxq_why_other, fxq_why_count };
 +	inline int g_r2_fxq_why = fxq_why_pass_end;
-+	struct r2_fxq_stats { u64 flushes[fxq_why_count] = {}; u64 recorded = 0, incompat[4] = {}, reject[6] = {}; };
++	struct r2_fxq_stats { u64 flushes[fxq_why_count] = {}; u64 recorded = 0, incompat[4] = {}, reject[6] = {}, dropped = 0; };
 +	inline r2_fxq_stats g_r2_fxq_stats;
 +	// the depth bias the current draw recorded (VKDraw.cpp update_draw_state): dynamic, so each queued redraw re-sets it
 +	inline float g_r2_draw_bias[3] = {};
