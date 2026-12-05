@@ -13,6 +13,8 @@
 #include "Emu/RSX/Core/RSXRendererFactory.h"
 #include "Emu/RSX/port_prof.h"
 #include "Emu/RSX/port_texdiag.h" // R2PORT: [texcache]
+#include "Emu/RSX/port_pfault.h" // PORT: [pfault]
+#include "Emu/RSX/port_diag.h"
 #include "Emu/RSX/port_rsx_stall.h" // R2PORT: RSX_STALL_DIAG
 #include "Emu/RSX/gcm_printing.h"
 #include "../../../include/ps3emu/port_hitch.h"
@@ -1066,7 +1068,24 @@ namespace
 		return (mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | (is_write ? 0 : (PAGE_READONLY | PAGE_EXECUTE_READ)))) != 0;
 	}
 
+	int access_violation_hook_inner(uint32_t addr, int is_write);
+
 	int access_violation_hook(uint32_t addr, int is_write)
+	{
+		if (!pfault::g_on) [[likely]]
+		{
+			return access_violation_hook_inner(addr, is_write);
+		}
+
+		// PORT: [pfault] per-phase split of this fault
+		pfault::begin();
+		const u64 t0 = r2prof::now_ns();
+		const int r = access_violation_hook_inner(addr, is_write);
+		pfault::end(addr, r2prof::now_ns() - t0);
+		return r;
+	}
+
+	int access_violation_hook_inner(uint32_t addr, int is_write)
 	{
 		// R3PORT: per-thread fault count and time (the PORT_HITCH_RSX_METH nv0039 split reads rsx::thread's)
 		const u64 r3_tf0 = port_hitch_t0();
@@ -1294,6 +1313,8 @@ extern "C" int r2rsx_context_allocate(uint32_t dma_control_ea, uint32_t label_ea
 	if (penv_bool("R2_RSX_PROF") == 1) std::thread(prof_thread_main).detach(); // R2PORT perf
 	rsx_host_sample::start_if_enabled(); // R3PORT perf r8: RSX_HOST_SAMPLE=1 (default off)
 	r2texdiag::start_reporter(); // R2PORT: [texcache] 10 s line (RSX_TEXDIAG=0 off)
+	pfault::g_on = penv_bool("R2_RSX_PROF") == 1 || port_diag(); // PORT: [pfault] 5 s fault cost split
+	pfault::start_reporter();
 
 	render->start_device();
 	s_up = true;

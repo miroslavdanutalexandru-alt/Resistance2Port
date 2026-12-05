@@ -528,6 +528,13 @@ static void register_testing_options()
                "question can take up to a millisecond for a large area, which slowed the renderer thread when render "
                "targets and textures change. Off: the old check first.",
                "RSX_MM_FAST_PROTECT", on_off0, 0);
+    // MM.cpp mm_flush(addr) / mm_protect(rw): apply only the queued protections a fault needs (RSX_AV_MM_EXACT)
+    add_option(SEC_PC, "t_avmmexact", "Fewer game pauses on renderer-watched memory  (performance, test)",
+               "When the game writes to memory the renderer watches, the game thread first applied every waiting "
+               "memory-protection change up to the one for that page, often dozens of unrelated ones. It now applies "
+               "only the changes for that page (and older ones that overlap them); the rest are still applied by the "
+               "renderer's helper thread, in order. Off: the old behaviour.",
+               "RSX_AV_MM_EXACT", { {"Off  (old behaviour)", ""}, {"On  (fewer pauses)", "1"} }, 0);
     // VKDraw.cpp load_texture_env: keep a render-target texture unit whose registers and surface are unchanged (R2_TEX_RT_REUSE)
     add_option(SEC_PC, "t_texrtreuse", "Reuse render-target textures between draws  (performance, test)",
                "When the game sets a texture that is one of its own rendered images (shadows, glow, blur) to the same "
