@@ -5114,7 +5114,7 @@ index 1945869..df5a1d7 100644
  		// wpos equation is now as follows (ignoring pixel center offset):
  		// wpos.y = (frag_coord / resolution_scale) * ((window_origin!=top)?-1.: 1.) + ((window_origin!=top)? window_height : 0)
 diff --git a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
-index af17bac..191b976 100644
+index af17bac..88877cb 100644
 --- a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 +++ b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 @@ -9,17 +9,149 @@
@@ -5441,7 +5441,7 @@ index af17bac..191b976 100644
  
  		if (u32 export_ctrl = get_fragment_program_export_config();
  			(m_ctx->program.fragment_program.ctrl & fs_export_config_mask) != export_ctrl)
-@@ -1069,8 +1332,76 @@ namespace rsx
+@@ -1069,8 +1332,78 @@ namespace rsx
  			m_ctx->graphics_state.set(rsx::pipeline_state::fragment_program_state_dirty);
  		}
  
@@ -5486,9 +5486,11 @@ index af17bac..191b976 100644
 +	bool graph_engine::null_fs_eligible(u32 guest_textures_mask, bool guest_has_kil) const
 +	{
 +		const auto regs = REGS(m_ctx);
-+		for (const auto& index : rsx::utility::get_rtt_indexes(regs->surface_color_target()))
++		// Attachment slot i, not the surface index: same test as the framebuffer setup (COLOR_MASK for slot 0, MRT nibbles after)
++		const auto rtt_indexes = rsx::utility::get_rtt_indexes(regs->surface_color_target());
++		for (uint i = 0; i < rtt_indexes.size(); ++i)
 +		{
-+			if (regs->color_write_enabled(index))
++			if (regs->color_write_enabled(i))
 +			{
 +				return false;
 +			}
@@ -5518,7 +5520,7 @@ index af17bac..191b976 100644
  	}
  
  	void graph_engine::get_current_vertex_program(const std::array<std::unique_ptr<rsx::sampled_image_descriptor_base>, rsx::limits::vertex_textures_count>& sampler_descriptors)
-@@ -1148,6 +1479,10 @@ namespace rsx
+@@ -1148,6 +1481,10 @@ namespace rsx
  		m_ctx->program.fragment_program.ctrl &= fs_export_config_mask;
  		m_ctx->program.fragment_program.ctrl |= REGS(m_ctx)->shader_control() & (CELL_GCM_SHADER_CONTROL_32_BITS_EXPORTS | CELL_GCM_SHADER_CONTROL_DEPTH_EXPORT | RSX_SHADER_CONTROL_USES_KIL);
  		m_ctx->program.fragment_program.texcoord_control_mask = REGS(m_ctx)->texcoord_control_mask();
@@ -5529,7 +5531,7 @@ index af17bac..191b976 100644
  		m_ctx->program.fragment_program.two_sided_lighting = REGS(m_ctx)->two_side_light_en();
  		m_ctx->program.fragment_program.mrt_buffers_count = rsx::utility::get_mrt_buffers_count(REGS(m_ctx)->surface_color_target());
  
-@@ -1447,7 +1782,9 @@ namespace rsx
+@@ -1447,7 +1784,9 @@ namespace rsx
  			return false;
  		}
  
