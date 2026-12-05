@@ -597,6 +597,14 @@ static void register_testing_options()
                "content. These answers are now remembered for the rest of the frame instead of being looked up again on "
                "every draw. Same answers, same picture. Only matters with an upscaler on. Off: looked up every draw, as before.",
                "R2_AA_HOOK_FAST", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+    // RSXGraphEngine.cpp null_fs_eligible: shared null fragment program for draws that write no colour (RSX_NULL_FS, RPCS3 PR #19786 idea)
+    add_option(SEC_PC, "t_nullfs", "Skip pixel shading in shadow and depth-only passes  (performance, test)",
+               "Shadow maps, the depth pre-pass and stencil light volumes are drawn with colour writes switched off, but "
+               "the GPU still ran the game's pixel shader for every pixel of them, textures included. On: such draws use "
+               "one shared empty pixel shader, so the GPU only computes depth. Draws whose shader can still cut pixels "
+               "(alpha test, cut-out foliage, depth written by the shader) keep their own shader. Same picture expected; "
+               "report missing or wrong shadows. Off: the game's shader always runs (old).",
+               "RSX_NULL_FS", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0);
     // RSXZCULL.cpp ZCULL_control::write: wake the guest's parked report poll (RSX_OCC_WAKE)
     add_option(SEC_PC, "t_occ_wake", "Wake the game when a visibility check is ready  (performance)",
                "When the game waits for a visibility (occlusion) result it sleeps in short naps and only looked again "
