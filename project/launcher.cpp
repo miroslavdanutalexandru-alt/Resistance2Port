@@ -693,6 +693,14 @@ static void register_testing_options()
                "patches got an earlier patch's wave heights. On: water always sends its current vertices. "
                "Full check: also every other re-used vertex block is compared in full (slower). Off: the old behaviour.",
                "R2_VTX_CACHE_GUARD", { {"On  (water)", ""}, {"Full check  (everything, slower)", "all"}, {"Off", "0"} }, 0);
+    // FragmentProgramDecompiler.cpp (patch): R2_WATER_SSR_WAVES, see VKR2Gfx.h water_ssr_waves
+    add_option(SEC_PC, "t_ssr_waves", "Water reflections follow the waves",
+               "Only matters with Water reflections (SSR) on. The first version reflected along the game's very gentle "
+               "water normal, which was made for its soft sky picture, so the Bay looked like a flat mirror. On: the "
+               "reflection follows the waves (the game's wave normal made stronger, plus the shape of the water surface), "
+               "is softened a little, and is strong only at low angles (Fresnel), so looking down you see the water. "
+               "Stronger: bigger ripples. Off: the flat mirror.",
+               "R2_WATER_SSR_WAVES", { {"On", ""}, {"Stronger", "strong"}, {"Off  (flat mirror)", "0"} }, 0);
     // main.cpp r2_visual_test_env
     add_option(SEC_PC, "t_streak_ab", "Grass streak test  (SRPA Station Igloo, test aid)",
                "For the tall dark streaks through the reeds at the start of the game: each choice turns one group of "
