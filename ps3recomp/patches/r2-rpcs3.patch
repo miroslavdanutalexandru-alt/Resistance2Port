@@ -6241,14 +6241,15 @@ index d110194..c4551a9 100644
  				return;
  			}
 diff --git a/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp b/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
-index f98afcd..a402280 100644
+index f98afcd..e12f583 100644
 --- a/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
 +++ b/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.cpp
-@@ -6,8 +6,11 @@
+@@ -6,8 +6,12 @@
  #include "Assembler/Passes/FP/RegisterDependencyPass.h"
  
  #include "Emu/system_config.h"
 +#include "../../../../../../libs/video/rsx_featcov.h" // R2PORT: [featcov] RSX feature coverage
++#include "../VK/VKR2Gfx.h" // R2PORT: R2_WATER_SSR
  
  #include <algorithm>
 +#include <array>
@@ -6256,7 +6257,7 @@ index f98afcd..a402280 100644
  
  namespace rsx
  {
-@@ -1161,12 +1164,14 @@ bool FragmentProgramDecompiler::handle_tex_srb(u32 opcode)
+@@ -1161,12 +1165,14 @@ bool FragmentProgramDecompiler::handle_tex_srb(u32 opcode)
  	{
  		const auto type = m_prog.get_texture_dimension(dst.tex_num);
  		const auto ref_mask = (1 << dst.tex_num);
@@ -6271,7 +6272,7 @@ index f98afcd..a402280 100644
  			properties.shadow_sampler_mask |= ref_mask;
  			swz_mask = ".xxxx";
  
-@@ -1329,6 +1334,123 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1329,12 +1335,408 @@ std::string FragmentProgramDecompiler::Decompile()
  		m_is_valid_ucode = m_is_valid_ucode && dependency_pass.run(graph);
  	}
  
@@ -6392,10 +6393,303 @@ index f98afcd..a402280 100644
 +		}
 +	}
 +
++	// R2PORT: R2_WATER_SSR (VKR2Gfx.h, water_ssr_level). Insomniac's refracting water fragment programs (R2 ocean /
++	// ponds) sample unit 2 = scene depth read as colour and unit 3 = scene colour copy through a projective matrix in
++	// constants (camera-relative world point -> texcoord, the TXP TEX2 chain: MUL/MAD/MAD/ADD), decode linear depth with
++	// DP4 + RCP, and project the reflection vector (N (N.V) - V) onto unit 4 (the TXP TEX4 chain). The analysis below finds
++	// those chains; the emission loop then marches the true reflection ray against the depth copy just before the
++	// TEX4 chain and blends the hit colour into the TEX4 result, so the game's own Fresnel lerp still applies.
++	struct r2_ssr_row { u32 addr = 0; u32 comp = 0; bool neg = false; std::string sw; };
++	struct r2_ssr_plan
++	{
++		bool ok = false;
++		r2_ssr_row m[3];   // m[c] multiplies p.<c> (x, y, z)
++		r2_ssr_row t;      // translation
++		u32 k_addr = 0; std::string k_sw; // depth decode constant
++		u32 cap_addr = 0;  // first instruction of the TEX4 chain (inject the march before it)
++		std::string g;     // the reflection-chain source register (N (N.V) - V)
++		u32 tex4_addr = 0; // the TXP TEX4 (blend after it)
++		std::string tex4_dst;
++		bool tex4_fp16 = false;
++		bool tex2_depth = false; // unit 2 is a redirected depth surface (sampled with the Z24X8 -> RGBA8 conversion)
++		bool tc1_2d = false;
++	} r2_ssr;
++	const int r2_ssr_level = r2gx::water_ssr_level();
++	if (r2_ssr_level > 0)
++	{
++		std::vector<const Instruction*> lin;
++		bool flow = false;
++		for (const auto& block : graph.blocks)
++			for (const auto& inst : block.instructions)
++			{
++				lin.push_back(&inst);
++				switch (inst.opcode)
++				{
++				case RSX_FP_OPCODE_BRK: case RSX_FP_OPCODE_CAL: case RSX_FP_OPCODE_IFE: case RSX_FP_OPCODE_LOOP:
++				case RSX_FP_OPCODE_REP: case RSX_FP_OPCODE_RET: case RSX_FP_OPCODE_KIL:
++					flow = true;
++					break;
++				default:
++					break;
++				}
++			}
++
++		const auto D = [](const Instruction* i) { return OPDEST{ .HEX = i->bytecode[0] }; };
++		const auto S = [](const Instruction* i, int n) { return SRC_Common{ .HEX = i->bytecode[1 + n] }; };
++		const auto abs_of = [](const Instruction* i, int n) -> bool { return n == 0 ? ((i->bytecode[1] >> 29) & 1) : ((i->bytecode[1 + n] >> 18) & 1); };
++		const auto uncond = [](const Instruction* i) { const SRC0 s{ .HEX = i->bytecode[1] }; return s.exec_if_lt && s.exec_if_eq && s.exec_if_gr; };
++		const auto plain = [&](const Instruction* i)
++		{
++			const SRC1 s1{ .HEX = i->bytecode[2] };
++			return uncond(i) && !D(i).saturate && !s1.scale && !D(i).set_cond;
++		};
++		// a write to components <mask> of temp R<reg> (fp32), or to one of its aliased halves H<2reg>, H<2reg+1> (any mask)
++		const auto writes_r = [&](const Instruction* i, u32 reg, u32 mask = 0xF)
++		{
++			const OPDEST d = D(i);
++			if (d.no_dest || i->opcode == RSX_FP_OPCODE_NOP) return false;
++			if (d.fp16) return d.dest_reg / 2 == reg;
++			const u32 m = (d.mask_x ? 1u : 0u) | (d.mask_y ? 2u : 0u) | (d.mask_z ? 4u : 0u) | (d.mask_w ? 8u : 0u);
++			return d.dest_reg == reg && (m & mask) != 0;
++		};
++		// the last instruction before lin[from] that writes any of R<reg>.xyz
++		const auto last_write = [&](int from, u32 reg) -> int
++		{
++			for (int j = from - 1; j >= 0; --j)
++				if (writes_r(lin[j], reg, 0x7)) return j;
++			return -1;
++		};
++		const auto is_temp32 = [](const SRC_Common& s) { return s.reg_type == RSX_FP_REGISTER_TYPE_TEMP && !s.fp16; };
++		const auto is_const = [](const SRC_Common& s) { return s.reg_type == RSX_FP_REGISTER_TYPE_CONSTANT; };
++		const auto sw3 = [](const SRC_Common& s) { return std::string{ "xyzw"[s.swizzle_x], "xyzw"[s.swizzle_y], "xyzw"[s.swizzle_z] }; };
++		const auto xyz_mask = [&](const Instruction* i) { const OPDEST d = D(i); return d.mask_x && d.mask_y && d.mask_z && !d.fp16; };
++		// the projective chain feeding the coordinate of the TXP at lin[it]: ADD A.xyz, X, C <- MAD X, P.c, C, Y <- MAD Y, P.c, C, Z <- MUL Z, P.c, C
++		const auto chain = [&](int it, r2_ssr_row (&m)[3], r2_ssr_row& t, int& first, SRC_Common& p) -> bool
++		{
++			const SRC_Common c = S(lin[it], 0);
++			if (!is_temp32(c) || c.swizzle_x != 0 || c.swizzle_y != 1 || c.swizzle_z != 2 || c.swizzle_w != 2 || c.neg || abs_of(lin[it], 0)) return false;
++			int j = last_write(it, c.tmp_reg_index);
++			if (j < 0 || lin[j]->opcode != RSX_FP_OPCODE_ADD || !xyz_mask(lin[j]) || D(lin[j]).dest_reg != c.tmp_reg_index || !plain(lin[j])) return false;
++			if (!is_temp32(S(lin[j], 0)) || !is_const(S(lin[j], 1)) || abs_of(lin[j], 0) || abs_of(lin[j], 1) || S(lin[j], 0).neg) return false;
++			t = { lin[j]->addr, 0, !!S(lin[j], 1).neg, sw3(S(lin[j], 1)) };
++			u32 cur = S(lin[j], 0).tmp_reg_index;
++			bool seen[3] = {};
++			int found = 0;
++			bool have_p = false;
++			while (found < 3)
++			{
++				j = last_write(j, cur);
++				if (j < 0 || !xyz_mask(lin[j]) || D(lin[j]).dest_reg != cur || !plain(lin[j])) return false;
++				const u32 op = lin[j]->opcode;
++				if (op != RSX_FP_OPCODE_MUL && op != RSX_FP_OPCODE_MAD) return false;
++				const SRC_Common a = S(lin[j], 0), b = S(lin[j], 1);
++				if (!is_temp32(a) || !is_const(b) || abs_of(lin[j], 0) || abs_of(lin[j], 1)) return false;
++				if (a.swizzle_x != a.swizzle_y || a.swizzle_y != a.swizzle_z || a.swizzle_x > 2 || seen[a.swizzle_x]) return false;
++				if (have_p && (a.tmp_reg_index != p.tmp_reg_index)) return false;
++				p = a; have_p = true;
++				seen[a.swizzle_x] = true;
++				m[a.swizzle_x] = { lin[j]->addr, a.swizzle_x, (a.neg != b.neg), sw3(b) };
++				++found;
++				if (op == RSX_FP_OPCODE_MUL) break;
++				const SRC_Common z = S(lin[j], 2);
++				if (!is_temp32(z) || z.neg || abs_of(lin[j], 2) || z.swizzle_x != 0 || z.swizzle_y != 1 || z.swizzle_z != 2) return false;
++				cur = z.tmp_reg_index;
++			}
++			if (found != 3 || lin[j]->opcode != RSX_FP_OPCODE_MUL) return false;
++			// the chain source must not change between its first and last use
++			const u32 last_row = std::max({ m[0].addr, m[1].addr, m[2].addr });
++			for (int k = j + 1; k < it && lin[k]->addr < last_row; ++k)
++				if (writes_r(lin[k], p.tmp_reg_index)) return false;
++			first = j;
++			return true;
++		};
++
++		const char* why = nullptr;
++		int i2 = -1, i3 = -1, i4 = -1, i5 = -1;
++		bool bad_in = false, tc1 = false;
++		for (int i = 0; i < static_cast<int>(lin.size()); ++i)
++		{
++			const OPDEST d = D(lin[i]);
++			const u32 op = lin[i]->opcode;
++			if (op == RSX_FP_OPCODE_TXP && d.tex_num == 2 && i2 < 0) i2 = i;
++			if (op == RSX_FP_OPCODE_TXP && d.tex_num == 3 && i3 < 0) i3 = i;
++			if (op == RSX_FP_OPCODE_TXP && d.tex_num == 4 && i4 < 0) i4 = i;
++			if ((op == RSX_FP_OPCODE_TEX || op == RSX_FP_OPCODE_TXP) && d.tex_num == 5) i5 = i;
++			for (int n = 0; n < 3; ++n)
++			{
++				const SRC_Common s = S(lin[i], n);
++				if (s.reg_type != RSX_FP_REGISTER_TYPE_INPUT) continue;
++				const SRC2 s2{ .HEX = lin[i]->bytecode[3] };
++				if (d.src_attr_reg_num == 4 || d.src_attr_reg_num == 5)
++				{
++					if (s2.perspective_corr || s2.use_index_reg) bad_in = true;
++					if (d.src_attr_reg_num == 5) tc1 = true;
++				}
++			}
++		}
++		const u32 bad_units = u32{m_prog.texture_state.shadow_textures} | m_prog.texture_state.multisampled_textures;
++		const bool is_2d = m_prog.get_texture_dimension(2) == rsx::texture_dimension_extended::texture_dimension_2d &&
++			m_prog.get_texture_dimension(3) == rsx::texture_dimension_extended::texture_dimension_2d;
++		if (i2 < 0 || i3 < 0 || i4 < 0 || i5 < 0) why = nullptr; // not a refracting water program: say nothing
++		else if (flow) why = "flow control";
++		else if (bad_in || !tc1 || m_prog.texcoord_is_point_coord(0) || m_prog.texcoord_is_point_coord(1) || m_prog.texcoord_is_2d(0)) why = "texcoord inputs";
++		else if (!is_2d || (bad_units & 0b1100) || (m_prog.texture_state.redirected_textures & 0b1000)) why = "texture units";
++		else if (D(lin[i2]).exp_tex || D(lin[i3]).exp_tex) why = "texture expand";
++		else
++		{
++			r2_ssr_row tm4[3], tt4;
++			int f2 = -1, f4 = -1;
++			SRC_Common p2{}, p4{};
++			if (!chain(i2, r2_ssr.m, r2_ssr.t, f2, p2)) why = "depth chain";
++			else if (!chain(i4, tm4, tt4, f4, p4)) why = "reflection chain";
++			else
++			{
++				// DP4 depth decode of the TEX2 result
++				const OPDEST d2 = D(lin[i2]);
++				int k = -1;
++				for (int i = i2 + 1; i < static_cast<int>(lin.size()); ++i)
++				{
++					if (lin[i]->opcode == RSX_FP_OPCODE_DP4 && is_temp32(S(lin[i], 0)) && S(lin[i], 0).tmp_reg_index == d2.dest_reg &&
++						is_const(S(lin[i], 1)))
++					{
++						k = i;
++						break;
++					}
++					if (writes_r(lin[i], d2.dest_reg)) break;
++				}
++				const SRC_Common k0 = k >= 0 ? S(lin[k], 0) : SRC_Common{}, k1 = k >= 0 ? S(lin[k], 1) : SRC_Common{};
++				if (d2.fp16 || k < 0 || k0.neg || k1.neg || abs_of(lin[k], 0) || abs_of(lin[k], 1) ||
++					k0.swizzle_x != 0 || k0.swizzle_y != 1 || k0.swizzle_z != 2 || k0.swizzle_w != 3)
++					why = "depth decode";
++				else if (!xyz_mask(lin[i4]) || !uncond(lin[i4]))
++					why = "reflection sample";
++				else
++				{
++					r2_ssr.k_addr = lin[k]->addr;
++					r2_ssr.k_sw = sw3(k1) + "xyzw"[k1.swizzle_w];
++					r2_ssr.cap_addr = lin[f4]->addr;
++					r2_ssr.g = "r" + std::to_string(p4.tmp_reg_index);
++					r2_ssr.tex4_addr = lin[i4]->addr;
++					r2_ssr.tex4_fp16 = D(lin[i4]).fp16;
++					r2_ssr.tex4_dst = (r2_ssr.tex4_fp16 ? "h" : "r") + std::to_string(D(lin[i4]).dest_reg);
++					r2_ssr.tex2_depth = !!(m_prog.texture_state.redirected_textures & 0b100);
++					r2_ssr.tc1_2d = m_prog.texcoord_is_2d(1);
++					r2_ssr.ok = true;
++				}
++			}
++		}
++		if (r2_ssr.ok || why) r2gx::water_ssr_note(r2_ssr.ok, why ? why : "", static_cast<u32>(lin.size()));
++	}
++
  	m_size = 0;
  	m_location = 0;
  	m_loop_count = 0;
-@@ -1444,6 +1566,7 @@ std::string FragmentProgramDecompiler::Decompile()
+ 	m_code_level = 1;
+ 	m_constant_offsets.clear();
+ 
++	// R2PORT: R2_WATER_SSR emission (see the analysis above). Constants are registered the way AddConst does.
++	const auto r2_ssr_const = [this](u32 addr) -> std::string
++	{
++		const u32 constant_id = addr + 16;
++		u32 index;
++		if (auto found = m_constant_offsets.find(constant_id); found != m_constant_offsets.end())
++			index = found->second;
++		else
++		{
++			index = ::size32(properties.constant_offsets);
++			properties.constant_offsets.push_back(constant_id);
++			m_constant_offsets[constant_id] = index;
++		}
++		return "_fetch_constant(" + std::to_string(index) + ")";
++	};
++	const auto r2_ssr_row_expr = [&](const r2_ssr_row& r)
++	{
++		return std::string(r.neg ? "-" : "") + r2_ssr_const(r.addr) + "." + r.sw;
++	};
++	const auto r2_ssr_emit_march = [&]()
++	{
++		const int steps = r2_ssr_level >= 2 ? 32 : 16, refine = r2_ssr_level >= 2 ? 6 : 4;
++		const char* dmax = r2_ssr_level >= 2 ? "150.0" : "60.0";
++		const std::string depth_tex = r2_ssr.tex2_depth ? "TEX2D_Z24X8_RGBA8(2, " : "TEX2D_LOD(2, ";
++		const std::string depth_end = r2_ssr.tex2_depth ? ")" : ", 0.0)";
++		const std::string ref_w = r2_ssr.tc1_2d ? "(1.0 / gl_FragCoord.w)" : "tc1.w";
++		const std::string lines[] =
++		{
++			"// R2PORT: R2_WATER_SSR screen-space reflection march",
++			"vec4 r2s_out = vec4(0.);",
++			"{",
++			"\tvec3 r2s_m0 = vec3(" + r2_ssr_row_expr(r2_ssr.m[0]) + ");",
++			"\tvec3 r2s_m1 = vec3(" + r2_ssr_row_expr(r2_ssr.m[1]) + ");",
++			"\tvec3 r2s_m2 = vec3(" + r2_ssr_row_expr(r2_ssr.m[2]) + ");",
++			"\tvec3 r2s_tr = vec3(" + r2_ssr_row_expr(r2_ssr.t) + ");",
++			"\tvec4 r2s_k = " + r2_ssr_const(r2_ssr.k_addr) + "." + r2_ssr.k_sw + ";",
++			"\tvec3 r2s_v = normalize(tc0.xyz);",
++			"\tvec3 r2s_p0 = -tc0.xyz;",
++			"\tvec3 r2s_g = vec3(" + r2_ssr.g + ".xyz);",
++			"\tvec3 r2s_r = normalize(2.0 * r2s_g + r2s_v);",
++			"\tvec3 r2s_c0 = r2s_m0 * r2s_p0.x + r2s_m1 * r2s_p0.y + r2s_m2 * r2s_p0.z + r2s_tr;",
++			"\tfloat r2s_s = abs(r2s_c0.z) > 1e-6 ? " + ref_w + " / r2s_c0.z : 0.0;",
++			std::string("\tfloat r2s_dmax = ") + dmax + ";",
++			"\tfloat r2s_j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));",
++			"\tfloat r2s_ta = 0.0, r2s_tb = 0.0, r2s_prev = 0.0;",
++			"\tbool r2s_hit = false;",
++			"\tfor (int r2s_i = 0; r2s_i < " + std::to_string(steps) + "; r2s_i++)",
++			"\t{",
++			"\t\tfloat r2s_f = (float(r2s_i) + r2s_j) / " + std::to_string(steps) + ".0;",
++			"\t\tfloat r2s_t = r2s_dmax * r2s_f * r2s_f;",
++			"\t\tvec3 r2s_p = r2s_p0 + r2s_r * r2s_t;",
++			"\t\tvec3 r2s_c = r2s_m0 * r2s_p.x + r2s_m1 * r2s_p.y + r2s_m2 * r2s_p.z + r2s_tr;",
++			"\t\tvec2 r2s_uv = r2s_c.xy / max(r2s_c.z, 1e-4);",
++			"\t\tfloat r2s_d = 1.0 / max(dot(" + depth_tex + "clamp(r2s_uv, 0.0, 1.0)" + depth_end + ", r2s_k), 1e-6);",
++			"\t\tfloat r2s_rd = r2s_c.z * r2s_s;",
++			"\t\tconst bool r2s_in = r2s_c.z > 1e-4 && all(greaterThanEqual(r2s_uv, vec2(0.0))) && all(lessThanEqual(r2s_uv, vec2(1.0)));",
++			"\t\tif (!r2s_hit && r2s_in && r2s_rd > r2s_d && r2s_rd - r2s_d < max(0.6, 0.04 * r2s_rd)) { r2s_hit = true; r2s_ta = r2s_prev; r2s_tb = r2s_t; }",
++			"\t\tr2s_prev = r2s_t;",
++			"\t}",
++			"\tfor (int r2s_i = 0; r2s_i < " + std::to_string(refine) + "; r2s_i++)",
++			"\t{",
++			"\t\tfloat r2s_t = 0.5 * (r2s_ta + r2s_tb);",
++			"\t\tvec3 r2s_p = r2s_p0 + r2s_r * r2s_t;",
++			"\t\tvec3 r2s_c = r2s_m0 * r2s_p.x + r2s_m1 * r2s_p.y + r2s_m2 * r2s_p.z + r2s_tr;",
++			"\t\tvec2 r2s_uv = clamp(r2s_c.xy / max(r2s_c.z, 1e-4), 0.0, 1.0);",
++			"\t\tfloat r2s_d = 1.0 / max(dot(" + depth_tex + "r2s_uv" + depth_end + ", r2s_k), 1e-6);",
++			"\t\tif (r2s_c.z * r2s_s > r2s_d) r2s_tb = r2s_t; else r2s_ta = r2s_t;",
++			"\t}",
++			"\tvec3 r2s_ph = r2s_p0 + r2s_r * r2s_tb;",
++			"\tvec3 r2s_ch = r2s_m0 * r2s_ph.x + r2s_m1 * r2s_ph.y + r2s_m2 * r2s_ph.z + r2s_tr;",
++			"\tvec2 r2s_uvh = r2s_ch.xy / max(r2s_ch.z, 1e-4);",
++			"\tvec3 r2s_col = TEX2D_LOD(3, clamp(r2s_uvh, 0.0, 1.0), 0.0).rgb;",
++			"\tvec2 r2s_e = min(r2s_uvh, 1.0 - r2s_uvh);",
++			"\tfloat r2s_a = (r2s_hit && r2s_s > 0.0) ? 1.0 : 0.0;",
++			"\tr2s_a *= smoothstep(0.0, 0.08, min(r2s_e.x, r2s_e.y));",
++			"\tr2s_a *= 1.0 - smoothstep(0.6, 1.0, r2s_tb / r2s_dmax);",
++			"\tr2s_a *= smoothstep(-0.25, 0.1, dot(r2s_r, -r2s_v));",
++			"\tr2s_a *= smoothstep(0.0, 0.05, r2s_r.y);",
++			"\tr2s_out = vec4(r2s_col, clamp(r2s_a, 0.0, 1.0));",
++			"}",
++		};
++		for (const auto& l : lines)
++			main.append(m_code_level, '\t') += l + "\n";
++	};
++	const auto r2_ssr_emit_blend = [&]()
++	{
++		const std::string& d = r2_ssr.tex4_dst;
++		const std::string t3 = (r2_ssr.tex4_fp16 && device_props.has_native_half_support) ? getHalfTypeName(3) : getFloatTypeName(3);
++		main.append(m_code_level, '\t') += d + ".xyz = " + t3 + "(mix(vec3(" + d + ".xyz), r2s_out.rgb, r2s_out.a)); // R2PORT: R2_WATER_SSR\n";
++	};
++
+ 	// For GLSL scope wind/unwind. We store the min scope depth and loop count for each block and "unwind" to it.
+ 	// This should recover information lost when multiple nodes converge on a single merge node or even skip a merge node as is the case with "ELSE" nodes.
+ 	std::unordered_map<const BasicBlock*, std::pair<int, u32>> block_data;
+@@ -1438,12 +1840,15 @@ std::string FragmentProgramDecompiler::Decompile()
+ 
+ 			m_instruction = &inst;
+ 
++			if (r2_ssr.ok && inst.addr == r2_ssr.cap_addr) r2_ssr_emit_march();
++
+ 			dst.HEX = inst.bytecode[0];
+ 			src0.HEX = inst.bytecode[1];
+ 			src1.HEX = inst.bytecode[2];
  			src2.HEX = inst.bytecode[3];
  
  			opflags = 0;
@@ -6403,13 +6697,18 @@ index f98afcd..a402280 100644
  
  			auto SIP = [&]()
  			{
-@@ -1501,6 +1624,7 @@ std::string FragmentProgramDecompiler::Decompile()
+@@ -1501,10 +1906,12 @@ std::string FragmentProgramDecompiler::Decompile()
  				if (handle_tex_srb(m_instruction->opcode)) break;
  				if (handle_sct_scb(m_instruction->opcode)) break;
  				rsx_log.error("Unknown/illegal instruction: 0x%x", m_instruction->opcode);
 +				rsx_featcov_shader(RSX_FC_PORT_RPCS3, RSX_FC_FP_OP, m_instruction->opcode, 0); // R2PORT: [featcov]
  				break;
  			}
+ 
+ 			m_size += m_instruction->length * 4;
++			if (r2_ssr.ok && inst.addr == r2_ssr.tex4_addr) r2_ssr_emit_blend();
+ 			if (dst.end) break;
+ 		}
  
 diff --git a/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.h b/rpcs3/Emu/RSX/Program/FragmentProgramDecompiler.h
 index 8044044..dd1ab5d 100644
@@ -6932,7 +7231,7 @@ index 04dd611..71a4879 100644
 +
 +)"
 diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentTextureOps.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentTextureOps.glsl
-index 0cabcf4..21d0802 100644
+index 0cabcf4..b29739c 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentTextureOps.glsl
 +++ b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentTextureOps.glsl
 @@ -95,8 +95,39 @@ vec4 _decode_depth_texel(const in vec4 texel, const in uint flags, const in uint
@@ -6976,6 +7275,41 @@ index 0cabcf4..21d0802 100644
  #ifdef _ENABLE_SHADOW
  #ifdef _EMULATED_TEXSHADOW
  	#define SHADOW_COORD(index, coord3) _texcoord_xform_shadow(coord3, TEX_PARAM(index))
+@@ -111,6 +142,34 @@ vec4 _decode_depth_texel(const in vec4 texel, const in uint flags, const in uint
+ 	#define TEX2D_SHADOW(index, coord3) texture(TEX_NAME(index), vec3(COORD_SCALE2(index, coord3.xy), coord3.z))
+ 	#define TEX3D_SHADOW(index, coord4) texture(TEX_NAME(index), vec4(COORD_SCALE3(index, coord4.xyz), coord4.w))
+ 	#define TEX2D_SHADOWPROJ(index, coord4) texture(TEX_NAME(index), COORD_PROJ3_SHADOW(index, coord4))
++)"
++// R2PORT: a second literal (MSVC caps one string literal at about 16 KB)
++R"(
++#ifdef _R2_SHADOW_PCF
++// R2PORT (R2_SHADOW_PCF / RSX_SHADOW_PCF, VK/VKR2Gfx.h shadow_pcf_level): wider percentage-closer filtering of 2D shadow
++// maps. Each tap is a hardware-compared bilinear (2x2) lookup; 1 = 3x3 taps one texel apart (smooth 4x4 footprint),
++// 2 = 4x4 taps (5x5 footprint). Softer, steadier shadow edges; the compare itself (and its bias) is the game's.
++float _r2_pcf(sampler2DShadow s, vec3 c)
++{
++	vec2 ts = 1. / vec2(textureSize(s, 0));
++	float sum = 0.;
++#if _R2_SHADOW_PCF >= 2
++	for (int y = 0; y < 4; y++)
++		for (int x = 0; x < 4; x++)
++			sum += texture(s, vec3(c.xy + (vec2(x, y) - 1.5) * ts, c.z));
++	return sum * (1. / 16.);
++#else
++	for (int y = -1; y <= 1; y++)
++		for (int x = -1; x <= 1; x++)
++			sum += texture(s, vec3(c.xy + vec2(x, y) * ts, c.z));
++	return sum * (1. / 9.);
++#endif
++}
++	#undef TEX2D_SHADOW
++	#undef TEX2D_SHADOWPROJ
++	#define TEX2D_SHADOW(index, coord3) _r2_pcf(TEX_NAME(index), vec3(COORD_SCALE2(index, coord3.xy), coord3.z))
++	#define TEX2D_SHADOWPROJ(index, coord4) _r2_pcf(TEX_NAME(index), COORD_PROJ3_SHADOW(index, coord4))
++#endif
+ #endif
+ #endif
+ 
 diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
 index e4b8cec..617a3c9 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
@@ -11967,21 +12301,22 @@ index 2c736de..dbbd39f 100644
  	return true;
  }
 diff --git a/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp b/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp
-index 439cd37..f33ec7d 100644
+index 439cd37..81ddd8a 100644
 --- a/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp
-@@ -5,6 +5,10 @@
+@@ -5,6 +5,11 @@
  #include "vkutils/device.h"
  #include "Emu/system_config.h"
  #include "../Program/GLSLCommon.h"
 +#include "VKR2Upscaler.h" // R2PORT: r2aa_a2c_program
 +#include "VKR2A2C.h" // R2PORT: RSX_AA_A2C=hashed, RSX_AA_A2C_MIPSCALE
++#include "VKR2Gfx.h" // R2PORT: shadow_pcf_level
 +#include <atomic>
 +#include <cstdio>
  
  std::string VKFragmentDecompilerThread::getFloatTypeName(usz elementCount)
  {
-@@ -449,6 +453,49 @@ void VKFragmentDecompilerThread::insertGlobalFunctions(std::stringstream &OS)
+@@ -449,6 +454,56 @@ void VKFragmentDecompilerThread::insertGlobalFunctions(std::stringstream &OS)
  		"#define texture_base_index _fs_texture_base_index\n"
  		"#define TEX_PARAM(index) texture_parameters_##index\n\n";
  
@@ -12028,10 +12363,17 @@ index 439cd37..f33ec7d 100644
 +		}
 +	}
 +
++	// R2PORT: soft shadows (VKR2Gfx.h shadow_pcf_level; RSXFragmentTextureOps.glsl _r2_pcf); hardware-compare path only
++	if (m_shader_props.require_tex_shadow_ops && !m_shader_props.emulate_shadow_compare)
++	{
++		if (const int pcf = r2gx::shadow_pcf_level())
++			OS << "#define _R2_SHADOW_PCF " << pcf << "\n\n";
++	}
++
  	glsl::insert_glsl_legacy_function(OS, m_shader_props);
  }
  
-@@ -557,9 +604,14 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -557,9 +612,14 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  		RSX_SHADER_CONTROL_EMULATE_DEPTH_COMPARE |
  		RSX_SHADER_CONTROL_ROP_OUTPUT_REMAP |
  		RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING |
@@ -12048,7 +12390,7 @@ index 439cd37..f33ec7d 100644
  	{
  		OS << "	const uint rop_control = fs_contexts[_fs_context_offset].rop_control;\n";
  
-@@ -573,6 +625,10 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -573,6 +633,10 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  
  	::glsl::insert_rop_init(OS, m_prog.mrt_buffers_count);
  
@@ -12059,7 +12401,7 @@ index 439cd37..f33ec7d 100644
  	OS << "\n" << "	fs_main();\n\n";
  
  	if (m_prog.ctrl & RSX_SHADER_CONTROL_DISABLE_EARLY_Z)
-@@ -594,6 +650,18 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -594,6 +658,18 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  			// https://www.khronos.org/registry/OpenGL/extensions/NV/NV_fragment_program.txt
  
  			// NOTE: Depth writes are unclamped. Targeted hardware tests disprove the theory that depth must be clamped.
@@ -12078,7 +12420,7 @@ index 439cd37..f33ec7d 100644
  			OS << "	gl_FragDepth = r1.z;\n";
  		}
  		else
-@@ -633,7 +701,15 @@ void VKFragmentProgram::Decompile(const RSXFragmentProgram& prog)
+@@ -633,7 +709,15 @@ void VKFragmentProgram::Decompile(const RSXFragmentProgram& prog)
  		decompiler.device_props.has_native_half_support = pdev->get_shader_types_support().allow_float16;
  	}
  
@@ -24090,10 +24432,10 @@ index 0000000..4cf37ad
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..95b0a90
+index 0000000..dd6dd7f
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,2875 @@
+@@ -0,0 +1,2918 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -24915,6 +25257,49 @@ index 0000000..95b0a90
 +		return lim;
 +	}();
 +	return h;
++}
++
++// R2PORT: R2_WATER_SSR (see VKR2Gfx.h)
++int r2gx::water_ssr_level()
++{
++	static const int lv = []
++	{
++		const char* e = std::getenv("R2_WATER_SSR");
++		int v = 0;
++		if (e && *e)
++		{
++			if (_stricmp(e, "low") == 0 || std::strcmp(e, "1") == 0) v = 1;
++			else if (_stricmp(e, "high") == 0 || std::strcmp(e, "2") == 0) v = 2;
++		}
++		if (v) gxlog("water reflections (SSR): %s (R2_WATER_SSR)", v == 1 ? "low" : "high");
++		return v;
++	}();
++	return lv;
++}
++
++int r2gx::shadow_pcf_level()
++{
++	static const int lv = []
++	{
++		const char* e = std::getenv("R2_SHADOW_PCF");
++		int v = 0;
++		if (e && *e)
++		{
++			if (_stricmp(e, "low") == 0 || std::strcmp(e, "1") == 0) v = 1;
++			else if (_stricmp(e, "high") == 0 || std::strcmp(e, "2") == 0) v = 2;
++		}
++		if (v) gxlog("soft shadows (PCF): %s (R2_SHADOW_PCF)", v == 1 ? "low 3x3" : "high 4x4");
++		return v;
++	}();
++	return lv;
++}
++
++void r2gx::water_ssr_note(bool ok, const char* why, u32 ninstr)
++{
++	static std::atomic<u32> s_n{0};
++	if (s_n.fetch_add(1) < 32)
++		gxlog("water SSR: refracting water program (%u instructions) %s%s", ninstr, ok ? "gets reflections" : "skipped: ",
++			ok ? "" : why);
 +}
 +
 +bool VKGSRender::r2gx_is_display(u32 addr) const
@@ -26971,10 +27356,10 @@ index 0000000..95b0a90
 +#include "Emu/RSX/NV47/HW/context_accessors.undef.h"
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.h b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
 new file mode 100644
-index 0000000..0893b43
+index 0000000..4b0659c
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,111 @@
 +// R2PORT: optional graphics-quality upgrades (VKR2Gfx.cpp). Everything here is inert unless its switch is set:
 +//   RSX_SHADOW_SCALE=2|4   shadow maps (square depth-only targets) rendered at 2x/4x the resolution
 +//   RSX_FX_FULLRES=1|2     half-resolution (1) and also quarter-resolution (2) effect targets at scene resolution
@@ -27058,6 +27443,16 @@ index 0000000..0893b43
 +	// Without it such vertices pull their triangles up off the top of
 +	// the screen (the tall see-through slivers at SRPA Station Igloo). Returns 0 when off, else the height limit.
 +	float water_spike_hmax();
++	// FragmentProgramDecompiler.cpp: R2_WATER_SSR = off (default) | low | high. Screen-space reflections on the
++	// refracting water fragment programs: the reflection ray is marched against the scene depth copy the water already
++	// samples (unit 2) and the hit is taken from the scene colour copy (unit 3), blended into the game's reflection
++	// sample so its Fresnel term still applies. Returns 0 = off, 1 = low (16 steps), 2 = high (32 steps).
++	int water_ssr_level();
++	// VKFragmentProgram.cpp / RSXFragmentTextureOps.glsl: R2_SHADOW_PCF = off (default) | low | high. Wider
++	// percentage-closer filtering of hardware-compared 2D shadow-map lookups (3x3 or 4x4 bilinear compare taps).
++	int shadow_pcf_level();
++	// one analysed refracting water program (ok: SSR injected; else why not); logs the first few when SSR is on
++	void water_ssr_note(bool ok, const char* why, u32 ninstr);
 +	// R2_WATER_DIAG=1 with RSX_GPU_TIME=1 (default off): GPU time of the water draws (port_gputime.h, r2_water_timer)
 +
 +	// VKTextureCache.cpp: texture packs. 'texpack_active' is a plain bool so the upload path costs one test
