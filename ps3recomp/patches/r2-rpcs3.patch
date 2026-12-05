@@ -2574,10 +2574,10 @@ index 28d765f..33c5f18 100644
  			hash = rpcs3::hash64(hash, data64[i]);
  		}
 diff --git a/rpcs3/Emu/RSX/Common/texture_cache.h b/rpcs3/Emu/RSX/Common/texture_cache.h
-index 2a88085..c14e2bf 100644
+index 2a88085..a78f670 100644
 --- a/rpcs3/Emu/RSX/Common/texture_cache.h
 +++ b/rpcs3/Emu/RSX/Common/texture_cache.h
-@@ -8,13 +8,95 @@
+@@ -8,13 +8,96 @@
  #include "texture_cache_predictor.h"
  #include "texture_cache_helpers.h"
  #include "texture_cache_blit_helpers.h"
@@ -2585,6 +2585,7 @@ index 2a88085..c14e2bf 100644
 +#include "Emu/RSX/port_prof.h" // R2PORT
 +#include "Emu/RSX/port_rbattr.h" // R3PORT: RSX_RB_ATTRIB, RSX_RT_GPU_REINTERPRET, RSX_ADS_RSX_LATE
 +#include "Emu/RSX/port_texdiag.h" // R2PORT: [texcache] lookups / search memo
++#include "Emu/RSX/port_pfault.h" // PORT: [pfault] fault cost split (R2_RSX_PROF / PORT_DIAG)
  
  #include <unordered_map>
 +#include <array>
@@ -2673,7 +2674,7 @@ index 2a88085..c14e2bf 100644
  	namespace helpers = rsx::texture_cache_helpers;
  
  	template <typename derived_type, typename _traits>
-@@ -587,7 +669,16 @@ namespace rsx
+@@ -587,7 +670,16 @@ namespace rsx
  
  				// Expired, but may still be valid. Check if the texture is still accessible
  				auto ref_image = image_handle ? image_handle->image() : external_subresource_desc.external_handle;
@@ -2691,7 +2692,7 @@ index 2a88085..c14e2bf 100644
  
  				// Try and grab a cache reference in case of MSAA resolve target or compositing op
  				if (!surface)
-@@ -657,6 +748,46 @@ namespace rsx
+@@ -657,6 +749,46 @@ namespace rsx
  
  		atomic_t<u64> m_cache_update_tag = {0};
  
@@ -2738,7 +2739,7 @@ index 2a88085..c14e2bf 100644
  		address_range32 read_only_range;
  		address_range32 no_access_range;
  
-@@ -708,6 +839,30 @@ namespace rsx
+@@ -708,6 +840,30 @@ namespace rsx
  		virtual void prepare_for_dma_transfers(commandbuffer_type&) = 0;
  		virtual void cleanup_after_dma_transfers(commandbuffer_type&) = 0;
  
@@ -2769,7 +2770,7 @@ index 2a88085..c14e2bf 100644
  	public:
  		void set_context(rsx::context* ctx) { m_ctx = ctx; }
  
-@@ -727,6 +882,45 @@ namespace rsx
+@@ -727,6 +883,45 @@ namespace rsx
  		inline void update_cache_tag()
  		{
  			m_cache_update_tag = rsx::get_shared_tag();
@@ -2815,7 +2816,7 @@ index 2a88085..c14e2bf 100644
  		}
  
  		template <typename CharT, usz N, typename... Args>
-@@ -787,6 +981,12 @@ namespace rsx
+@@ -787,6 +982,12 @@ namespace rsx
  			return true;
  		}
  
@@ -2828,7 +2829,7 @@ index 2a88085..c14e2bf 100644
  		/**
  		 * Section invalidation
  		 */
-@@ -834,6 +1034,39 @@ namespace rsx
+@@ -834,6 +1035,39 @@ namespace rsx
  				cleanup_after_dma_transfers(cmd);
  			}
  
@@ -2868,7 +2869,7 @@ index 2a88085..c14e2bf 100644
  			if (on_data_transfer_completed)
  			{
  				on_data_transfer_completed();
-@@ -893,7 +1126,9 @@ namespace rsx
+@@ -893,7 +1127,9 @@ namespace rsx
  			}
  
  			data.flushed = true;
@@ -2879,7 +2880,7 @@ index 2a88085..c14e2bf 100644
  		}
  
  
-@@ -917,6 +1152,7 @@ namespace rsx
+@@ -917,6 +1153,7 @@ namespace rsx
  		//       Otherwise the page protections will end up incorrect and things will break!
  		void unprotect_set(thrashed_set& data)
  		{
@@ -2887,7 +2888,7 @@ index 2a88085..c14e2bf 100644
  			auto protect_ranges = [](address_range_vector32& _set, utils::protection _prot)
  			{
  				//u32 count = 0;
-@@ -924,6 +1160,7 @@ namespace rsx
+@@ -924,6 +1161,7 @@ namespace rsx
  				{
  					if (range.valid())
  					{
@@ -2895,7 +2896,7 @@ index 2a88085..c14e2bf 100644
  						rsx::memory_protect(range, _prot);
  						//count++;
  					}
-@@ -1024,10 +1261,16 @@ namespace rsx
+@@ -1024,10 +1262,17 @@ namespace rsx
  			AUDIT(!ranges_to_protect_ro.overlaps(ranges_to_unprotect));
  
  			// Unprotect and discard
@@ -2905,6 +2906,7 @@ index 2a88085..c14e2bf 100644
 -			discard_set(data.sections_to_flush);
 +			{
 +				r2prof::scope_x r2_pr(r2prof::unp_protect_ns); // R2PORT: unprotect_set split
++				pfault::tl_scope pf_pr(pfault::ph_prot); // PORT: [pfault]
 +				protect_ranges(ranges_to_unprotect, utils::protection::rw);
 +				protect_ranges(ranges_to_protect_ro, utils::protection::ro);
 +			}
@@ -2916,7 +2918,7 @@ index 2a88085..c14e2bf 100644
  
  #ifdef TEXTURE_CACHE_DEBUG
  			// Check that the cache looks sane
-@@ -1138,6 +1381,7 @@ namespace rsx
+@@ -1138,6 +1383,7 @@ namespace rsx
  			std::function<void()> on_data_transfer_completed = {},
  			Args&&... extras)
  		{
@@ -2924,7 +2926,7 @@ index 2a88085..c14e2bf 100644
  #ifdef TEXTURE_CACHE_DEBUG
  			// Check that the cache has the correct protections
  			tex_cache_checker.verify();
-@@ -1146,8 +1390,14 @@ namespace rsx
+@@ -1146,8 +1392,14 @@ namespace rsx
  			AUDIT(cause.valid());
  			AUDIT(fault_range_in.valid());
  			address_range32 fault_range = fault_range_in.to_page_range();
@@ -2940,7 +2942,7 @@ index 2a88085..c14e2bf 100644
  
  			thrashed_set result = {};
  			result.cause = cause;
-@@ -1191,6 +1441,7 @@ namespace rsx
+@@ -1191,6 +1443,7 @@ namespace rsx
  						{
  							// Discard - this section won't be needed any more
  							tex.discard(/* set_dirty */ true);
@@ -2948,7 +2950,7 @@ index 2a88085..c14e2bf 100644
  							result.invalidate_samplers = true;
  							result.num_discarded++;
  						}
-@@ -1235,7 +1486,28 @@ namespace rsx
+@@ -1235,7 +1488,28 @@ namespace rsx
  
  
  			// Decide which sections to flush, unprotect, and exclude
@@ -2978,7 +2980,7 @@ index 2a88085..c14e2bf 100644
  
  			for (auto &obj : trampled_set.sections)
  			{
-@@ -1271,6 +1543,56 @@ namespace rsx
+@@ -1271,6 +1545,56 @@ namespace rsx
  
  				if (tex.is_flushable())
  				{
@@ -3035,7 +3037,7 @@ index 2a88085..c14e2bf 100644
  					// Write if and only if no one else has trashed section memory already
  					// TODO: Proper section management should prevent this from happening
  					// TODO: Blit engine section merge support and/or partial texture memory buffering
-@@ -1318,6 +1640,12 @@ namespace rsx
+@@ -1318,6 +1642,12 @@ namespace rsx
  				fmt::throw_exception("Unreachable");
  			}
  
@@ -3048,7 +3050,7 @@ index 2a88085..c14e2bf 100644
  			result.violation_handled = true;
  #ifdef TEXTURE_CACHE_DEBUG
  			// Check that result makes sense
-@@ -1326,6 +1654,7 @@ namespace rsx
+@@ -1326,6 +1656,7 @@ namespace rsx
  
  			const bool has_flushables = !result.sections_to_flush.empty();
  			const bool has_unprotectables = !result.sections_to_unprotect.empty();
@@ -3056,7 +3058,7 @@ index 2a88085..c14e2bf 100644
  
  			if (cause.deferred_flush() && has_flushables)
  			{
-@@ -1342,10 +1671,27 @@ namespace rsx
+@@ -1342,10 +1673,27 @@ namespace rsx
  				// or there is nothing to flush but we have something to unprotect
  				if (has_flushables && !cause.skip_flush())
  				{
@@ -3085,7 +3087,7 @@ index 2a88085..c14e2bf 100644
  
  				// Everything has been handled
  				result.clear_sections();
-@@ -1374,6 +1720,15 @@ namespace rsx
+@@ -1374,6 +1722,15 @@ namespace rsx
  		template <typename ...FlushArgs, typename ...Args>
  		section_storage_type* lock_memory_region_impl(commandbuffer_type& cmd, image_storage_type* image, const address_range32& rsx_range, bool is_active_surface, u16 width, u16 height, u32 pitch, Args&&... extras)
  		{
@@ -3101,7 +3103,7 @@ index 2a88085..c14e2bf 100644
  			// Find a cached section to use
  			image_section_attributes_t search_desc = { .gcm_format = RSX_GCM_FORMAT_IGNORED, .width = width, .height = height };
  			section_storage_type& region = *find_cached_texture(rsx_range, search_desc, true, true, false);
-@@ -1388,10 +1743,15 @@ namespace rsx
+@@ -1388,10 +1745,15 @@ namespace rsx
  
  			if (!region.is_locked() || region.get_context() != texture_upload_context::framebuffer_storage)
  			{
@@ -3117,7 +3119,7 @@ index 2a88085..c14e2bf 100644
  			if (!region.is_locked() || region.can_be_reused())
  			{
  				// New region, we must prepare it
-@@ -1408,8 +1768,11 @@ namespace rsx
+@@ -1408,8 +1770,11 @@ namespace rsx
  				ensure(region.get_image_type() == rsx::texture_dimension_extended::texture_dimension_2d);
  			}
  
@@ -3131,7 +3133,7 @@ index 2a88085..c14e2bf 100644
  
  			region.set_dirty(false);
  			region.touch(m_cache_update_tag);
-@@ -1428,7 +1791,7 @@ namespace rsx
+@@ -1428,7 +1793,7 @@ namespace rsx
  				}
  			}
  
@@ -3140,7 +3142,7 @@ index 2a88085..c14e2bf 100644
  
  #ifdef TEXTURE_CACHE_DEBUG
  			// Check that the cache makes sense
-@@ -1592,8 +1955,8 @@ namespace rsx
+@@ -1592,8 +1957,8 @@ namespace rsx
  						src_area.y2 += offset_y;
  					}
  
@@ -3151,7 +3153,7 @@ index 2a88085..c14e2bf 100644
  					{
  						cached_src = surface;
  						break;
-@@ -1676,7 +2039,7 @@ namespace rsx
+@@ -1676,7 +2041,7 @@ namespace rsx
  				u8 dst_bpp,
  				const address_range32& dst_range,
  				const GCM_tile_reference& dst_tile,
@@ -3160,7 +3162,7 @@ index 2a88085..c14e2bf 100644
  				u32 preferred_dst_format,
  				bool src_is_render_target,
  				bool dst_is_argb8,
-@@ -1692,6 +2055,7 @@ namespace rsx
+@@ -1692,6 +2057,7 @@ namespace rsx
  				Args&&... extras)
  			{
  				ensure(!dest_texture);
@@ -3168,7 +3170,7 @@ index 2a88085..c14e2bf 100644
  
  				// Need to calculate the minimum required size that will fit the data, anchored on the rsx_address
  				// If the application starts off with an 'inseted' section, the guessed dimensions may not fit!
-@@ -1725,6 +2089,33 @@ namespace rsx
+@@ -1725,6 +2091,33 @@ namespace rsx
  				const u32 usable_section_length = std::max(write_end, block_end) - dst_base_address;
  				dst_dimensions.height = align2(usable_section_length, dst.pitch) / dst.pitch;
  
@@ -3202,7 +3204,7 @@ index 2a88085..c14e2bf 100644
  				const u32 full_section_length = ((dst_dimensions.height - 1) * dst.pitch) + (dst_dimensions.width * dst_bpp);
  				const auto rsx_range = address_range32::start_length(dst_base_address, full_section_length);
  
-@@ -1846,12 +2237,14 @@ namespace rsx
+@@ -1846,12 +2239,14 @@ namespace rsx
  
  		void clear()
  		{
@@ -3217,7 +3219,7 @@ index 2a88085..c14e2bf 100644
  		}
  
  		virtual void on_frame_end()
-@@ -1865,6 +2258,330 @@ namespace rsx
+@@ -1865,6 +2260,330 @@ namespace rsx
  			m_temporary_subresource_cache.clear();
  			m_predictor.on_frame_end();
  			reset_frame_statistics();
@@ -3548,7 +3550,7 @@ index 2a88085..c14e2bf 100644
  		}
  
  		template <bool check_unlocked = false>
-@@ -2005,7 +2722,7 @@ namespace rsx
+@@ -2005,7 +2724,7 @@ namespace rsx
  			}
  
  			// Create and return a new section
@@ -3557,13 +3559,14 @@ index 2a88085..c14e2bf 100644
  			auto tex = &block.create_section();
  			return tex;
  		}
-@@ -2030,7 +2747,15 @@ namespace rsx
+@@ -2030,7 +2749,16 @@ namespace rsx
  		{
  			AUDIT(g_cfg.video.write_color_buffers || g_cfg.video.write_depth_buffer); // this method is only called when either WCB or WDB are enabled
  
 +			const u64 r2_t0 = r2prof::enabled ? r2prof::now_ns() : 0; // R2PORT: cache mutex wait
  			std::lock_guard lock(m_cache_mutex);
 +			if (r2_t0) r2prof::addx(r2prof::tc_mutex_wait_ns, r2prof::now_ns() - r2_t0);
++			pfault::hold_scope pf_hold(pfault::h_fb_lock); // PORT: [pfault]
 +
 +			if (!rsx_range.valid()) // R2PORT: degenerate surface range (e.g. zero pitch/height); nothing to lock
 +			{
@@ -3573,37 +3576,72 @@ index 2a88085..c14e2bf 100644
  
  			lock_memory_region_impl(cmd, image, rsx_range, is_active_surface, width, height, pitch, std::forward<Args>(extras)...);
  		}
-@@ -2043,7 +2768,9 @@ namespace rsx
+@@ -2043,7 +2771,10 @@ namespace rsx
  			if (!region_intersects_cache(rsx_range, true))
  				return;
  
 +			const u64 r2_t0 = r2prof::enabled ? r2prof::now_ns() : 0; // R2PORT: cache mutex wait
  			std::lock_guard lock(m_cache_mutex);
 +			if (r2_t0) r2prof::addx(r2prof::tc_mutex_wait_ns, r2prof::now_ns() - r2_t0);
++			pfault::hold_scope pf_hold(pfault::h_fb_commit); // PORT: [pfault]
  			invalidate_range_impl_base(cmd, rsx_range, invalidation_cause::committed_as_fbo, {}, std::forward<Args>(extras)...);
  		}
  
-@@ -2142,6 +2869,8 @@ namespace rsx
+@@ -2061,6 +2792,7 @@ namespace rsx
+ 		void set_memory_read_flags(const address_range32 &memory_range, memory_read_flags flags)
+ 		{
+ 			std::lock_guard lock(m_cache_mutex);
++			pfault::hold_scope pf_hold(pfault::h_read_flags); // PORT: [pfault]
+ 
+ 			auto* region_ptr = find_cached_texture(memory_range, { .gcm_format = RSX_GCM_FORMAT_IGNORED }, false, false, true);
+ 			if (region_ptr == nullptr)
+@@ -2141,7 +2873,15 @@ namespace rsx
+ 			if (!region_intersects_cache(range, !cause.is_read()))
  				return{};
  
- 			std::lock_guard lock(m_cache_mutex);
+-			std::lock_guard lock(m_cache_mutex);
++			std::unique_lock lock(m_cache_mutex, std::defer_lock);
++			{
++				pfault::wait_scope pf_wait; // PORT: [pfault] cache-lock wait of a fault
++				lock.lock();
++			}
++			pfault::hold_scope pf_hold(pfault::h_fault);
++			pfault::tl_scope pf_impl(pfault::ph_impl);
 +			m_r3_av_byte = address; // R3PORT RSX_AV_NEIGHBOUR_SKIP
 +			struct r3_av_byte_reset { u32& b; ~r3_av_byte_reset() { b = umax; } } r3_av_byte_guard{ m_r3_av_byte };
  			return invalidate_range_impl_base(cmd, range, cause, on_data_transfer_completed, std::forward<Args>(extras)...);
  		}
  
-@@ -2165,6 +2894,7 @@ namespace rsx
+@@ -2158,6 +2898,7 @@ namespace rsx
+ 				return {};
+ 
+ 			std::lock_guard lock(m_cache_mutex);
++			pfault::hold_scope pf_hold(pfault::h_inval_range); // PORT: [pfault]
+ 			return invalidate_range_impl_base(cmd, range, cause, on_data_transfer_completed, std::forward<Args>(extras)...);
+ 		}
+ 
+@@ -2165,6 +2906,8 @@ namespace rsx
  		bool flush_all(commandbuffer_type& cmd, thrashed_set& data, std::function<void()> on_data_transfer_completed = {}, Args&&... extras)
  		{
  			std::lock_guard lock(m_cache_mutex);
++			pfault::hold_scope pf_hold(pfault::h_flush_all); // PORT: [pfault]
 +			r3_slot_bump(); // RSX_TEX_SLOT_MEMO
  
  			AUDIT(data.cause.deferred_flush());
  			AUDIT(!data.flushed);
-@@ -2232,12 +2962,14 @@ namespace rsx
+@@ -2199,6 +2942,7 @@ namespace rsx
+ 				return false;
+ 
+ 			reader_lock lock(m_cache_mutex);
++			pfault::hold_scope pf_hold(pfault::h_predict); // PORT: [pfault]
+ 
+ 			// Try to find matching regions
+ 			bool result = false;
+@@ -2232,12 +2976,15 @@ namespace rsx
  		void purge_unreleased_sections()
  		{
  			std::lock_guard lock(m_cache_mutex);
++			pfault::hold_scope pf_hold(pfault::h_housekeep); // PORT: [pfault]
 +			r3_slot_bump(); // RSX_TEX_SLOT_MEMO
  
  			m_storage.purge_unreleased_sections();
@@ -3615,15 +3653,32 @@ index 2a88085..c14e2bf 100644
  			if (m_storage.m_unreleased_texture_objects)
  			{
  				m_storage.purge_unreleased_sections();
-@@ -2256,6 +2988,7 @@ namespace rsx
+@@ -2256,6 +3003,8 @@ namespace rsx
  		void trim_sections()
  		{
  			std::lock_guard lock(m_cache_mutex);
++			pfault::hold_scope pf_hold(pfault::h_housekeep); // PORT: [pfault]
 +			r3_slot_bump(); // RSX_TEX_SLOT_MEMO
  
  			m_storage.trim_sections();
  		}
-@@ -2508,6 +3241,59 @@ namespace rsx
+@@ -2271,6 +3020,7 @@ namespace rsx
+ 				rsx_log.warning("Unable to evict the texture cache because we're faulting from within in the texture cache!");
+ 				return false;
+ 			}
++			pfault::hold_scope pf_hold(pfault::h_housekeep); // PORT: [pfault]
+ 
+ 			rsx_log.warning("[PERFORMANCE WARNING] Texture cache is running eviction routine. This will affect performance.");
+ 
+@@ -2404,6 +3154,7 @@ namespace rsx
+ 			}
+ 
+ 			std::lock_guard lock(m_cache_mutex);
++			pfault::hold_scope pf_hold(pfault::h_temp_subres); // PORT: [pfault]
+ 			image_view_type result = 0;
+ 
+ 			switch (desc.op)
+@@ -2508,6 +3259,59 @@ namespace rsx
  			}
  		}
  
@@ -3683,7 +3738,7 @@ index 2a88085..c14e2bf 100644
  		template <typename SurfaceStoreType, typename... Args>
  		sampled_image_descriptor fast_texture_search(
  			commandbuffer_type& cmd,
-@@ -2524,6 +3310,7 @@ namespace rsx
+@@ -2524,6 +3328,7 @@ namespace rsx
  				// Most mesh textures are stored as compressed to make the most of the limited memory
  				if (auto cached_texture = find_texture_from_dimensions(attr.address, attr.gcm_format, attr.width, attr.height, attr.depth))
  				{
@@ -3691,7 +3746,7 @@ index 2a88085..c14e2bf 100644
  					return
  					{
  						cached_texture->get_view(remap),
-@@ -2542,7 +3329,9 @@ namespace rsx
+@@ -2542,7 +3347,9 @@ namespace rsx
  			if (m_rtts.address_is_bound(attr.address)) [[unlikely]]
  			{
  				if (auto texptr = m_rtts.get_surface_at(attr.address);
@@ -3702,7 +3757,7 @@ index 2a88085..c14e2bf 100644
  				{
  					const bool force_convert = !render_target_format_is_compatible(texptr, attr.gcm_format);
  
-@@ -2594,6 +3383,7 @@ namespace rsx
+@@ -2594,6 +3401,7 @@ namespace rsx
  			{
  				const u32 block_h = (attr.depth * attr.slice_h);
  				overlapping_fbos = m_rtts.get_merged_texture_memory_region(cmd, attr.address, attr.width, block_h, attr.pitch, attr.bpp, rsx::surface_access::shader_read);
@@ -3710,7 +3765,7 @@ index 2a88085..c14e2bf 100644
  
  				if (!overlapping_fbos.empty())
  				{
-@@ -2637,6 +3427,7 @@ namespace rsx
+@@ -2637,6 +3445,7 @@ namespace rsx
  						break;
  					}
  
@@ -3718,7 +3773,7 @@ index 2a88085..c14e2bf 100644
  					return
  					{
  						cached_texture->get_view(remap),
-@@ -2663,6 +3454,7 @@ namespace rsx
+@@ -2663,6 +3472,7 @@ namespace rsx
  				// Now check for surface cache hits
  				const u32 block_h = (attr.depth * attr.slice_h);
  				overlapping_fbos = m_rtts.get_merged_texture_memory_region(cmd, attr.address, attr.width, block_h, attr.pitch, attr.bpp, rsx::surface_access::shader_read);
@@ -3726,7 +3781,7 @@ index 2a88085..c14e2bf 100644
  			}
  
  			if (!overlapping_fbos.empty() || !overlapping_locals.empty())
-@@ -2880,6 +3672,12 @@ namespace rsx
+@@ -2880,6 +3690,12 @@ namespace rsx
  		template <typename surface_store_type, typename RsxTextureType>
  		bool test_if_descriptor_expired(commandbuffer_type& cmd, surface_store_type& surface_cache, sampled_image_descriptor* descriptor, const RsxTextureType& tex)
  		{
@@ -3739,7 +3794,7 @@ index 2a88085..c14e2bf 100644
  			auto result = descriptor->is_expired(surface_cache);
  			if (result.second && descriptor->is_cyclic_reference)
  			{
-@@ -3072,6 +3870,74 @@ namespace rsx
+@@ -3072,6 +3888,74 @@ namespace rsx
  		{
  			m_texture_upload_calls_this_frame++;
  
@@ -3814,7 +3869,7 @@ index 2a88085..c14e2bf 100644
  			image_section_attributes_t attributes{};
  			texture_cache_search_options options{};
  			attributes.address = rsx::get_address(m_ctx, tex.offset(), tex.location());
-@@ -3097,7 +3963,10 @@ namespace rsx
+@@ -3097,7 +3981,10 @@ namespace rsx
  				{
  				case rsx::texture_dimension_extended::texture_dimension_3d:
  				case rsx::texture_dimension_extended::texture_dimension_cubemap:
@@ -3826,13 +3881,12 @@ index 2a88085..c14e2bf 100644
  					[[ fallthrough ]];
  				case rsx::texture_dimension_extended::texture_dimension_2d:
  					scale.height /= attributes.height;
-@@ -3180,9 +4049,136 @@ namespace rsx
+@@ -3179,10 +4066,138 @@ namespace rsx
+ 
  			const auto lookup_range = utils::address_range32::start_length(attributes.address, attributes.pitch * required_surface_height);
  			reader_lock lock(m_cache_mutex);
- 
--			auto result = fast_texture_search(cmd, attributes, scale, tex.decoded_remap(),
--				options, lookup_range, extended_dimension, m_rtts,
--				std::forward<Args>(extras)...);
++			pfault::hold_scope pf_hold(pfault::h_tex_lookup); // PORT: [pfault]
++
 +			// R2PORT RSX_TEX_SEARCH_MEMO (default on; =0 off). Every draw re-resolves its dirty TIUs, and outdoor scenes
 +			// cycle hundreds of textures, each lookup scanning a whole 1 MB storage block (compressed) or a range of
 +			// sections plus the surface cache probes (linear). The memo remembers which section the local exact-match
@@ -3921,7 +3975,10 @@ index 2a88085..c14e2bf 100644
 +						options, lookup_range, extended_dimension, m_rtts,
 +						std::forward<Args>(extras)...);
 +				}
-+
+ 
+-			auto result = fast_texture_search(cmd, attributes, scale, tex.decoded_remap(),
+-				options, lookup_range, extended_dimension, m_rtts,
+-				std::forward<Args>(extras)...);
 +				if (r2_tsm_slot && m_r2_tsm_found && result.validate() && result.upload_context == m_r2_tsm_found->get_context())
 +				{
 +					std::memcpy(r2_tsm_slot->key, r2_tsm_key, sizeof(r2_tsm_key));
@@ -3966,7 +4023,11 @@ index 2a88085..c14e2bf 100644
  
  			if (result.validate())
  			{
-@@ -3328,11 +4324,66 @@ namespace rsx
+@@ -3325,14 +4340,70 @@ namespace rsx
+ 			}
+ 
+ 			lock.upgrade();
++			pf_hold.retag(pfault::h_tex_cpu_upload); // PORT: [pfault]
  
  			// Invalidate
  			const address_range32 tex_range = address_range32::start_length(attributes.address, tex_size);
@@ -4035,7 +4096,7 @@ index 2a88085..c14e2bf 100644
  
  			return
  			{
-@@ -3361,6 +4412,7 @@ namespace rsx
+@@ -3361,6 +4432,7 @@ namespace rsx
  			const u8 dst_bpp = dst_is_argb8 ? 4 : 2;
  
  			typeless_xfer typeless_info = {};
@@ -4043,7 +4104,7 @@ index 2a88085..c14e2bf 100644
  			image_resource_type vram_texture = 0;
  			image_resource_type dest_texture = 0;
  
-@@ -3382,6 +4434,14 @@ namespace rsx
+@@ -3382,6 +4454,14 @@ namespace rsx
  			u16 dst_w = dst.clip_width;
  			u16 dst_h = dst.clip_height;
  
@@ -4058,7 +4119,7 @@ index 2a88085..c14e2bf 100644
  			blit_engine_helpers::apply_pixel_transforms(src, dst, typeless_info, src_address, src_w, src_h, src_bpp);
  
  			const auto get_tiled_region = [&](const utils::address_range32& range)
-@@ -3409,6 +4469,21 @@ namespace rsx
+@@ -3409,6 +4489,21 @@ namespace rsx
  			dst_subres = blit_engine_internals::rtt_lookup(m_rtts, cmd, dst_address, dst_w, dst_h, dst.pitch, dst_bpp, surface_access::transfer_write, false, scale_x, scale_y);
  			dst_is_render_target = dst_subres.surface != nullptr;
  
@@ -4080,7 +4141,15 @@ index 2a88085..c14e2bf 100644
  			if (!dst_is_render_target && get_location(dst_address) != CELL_GCM_LOCATION_LOCAL)
  			{
  				// Surface only exists in main memory.
-@@ -3677,7 +4752,7 @@ namespace rsx
+@@ -3539,6 +4634,7 @@ namespace rsx
+ 			}
+ 
+ 			reader_lock lock(m_cache_mutex);
++			pfault::hold_scope pf_hold(pfault::h_blit); // PORT: [pfault]
+ 
+ 			if (dst_is_render_target)
+ 			{
+@@ -3677,7 +4773,7 @@ namespace rsx
  
  				cached_dest->reprotect(utils::protection::no, { mem_offset, dst_payload_length });
  				cached_dest->touch(m_cache_update_tag);
@@ -4089,7 +4158,7 @@ index 2a88085..c14e2bf 100644
  
  				// Set swizzle flag
  				cached_dest->set_swizzled(raster_type == rsx::surface_raster_type::swizzle || dst.swizzled);
-@@ -3714,7 +4789,7 @@ namespace rsx
+@@ -3714,7 +4810,7 @@ namespace rsx
  					if (section.matches(test_range))
  					{
  						section.touch(m_cache_update_tag);
@@ -4098,7 +4167,7 @@ index 2a88085..c14e2bf 100644
  
  						ensure(!dest_section, "More than one section matches our surface!");
  						dest_section = &section;
-@@ -3812,6 +4887,74 @@ namespace rsx
+@@ -3812,6 +4908,74 @@ namespace rsx
  				// Do preliminary analysis
  				typeless_info.analyse();
  
@@ -4173,15 +4242,17 @@ index 2a88085..c14e2bf 100644
  				blitter.scale_image(cmd, vram_texture, dest_texture, src_area, dst_area, interpolate, typeless_info);
  			}
  			else if (cached_dest)
-@@ -3858,6 +5001,7 @@ namespace rsx
+@@ -3857,7 +5021,9 @@ namespace rsx
+ 			}
  
  			std::lock_guard lock(m_cache_mutex);
++			pfault::hold_scope pf_hold(pfault::h_update); // PORT: [pfault]
  			bool update_tag = false;
 +			bool r2_non_fbo = false; // R2PORT RSX_TEX_SEARCH_MEMO
  
  			for (const auto &It : m_flush_always_cache)
  			{
-@@ -3873,11 +5017,13 @@ namespace rsx
+@@ -3873,11 +5039,13 @@ namespace rsx
  
  				section.reprotect(utils::protection::no);
  				update_tag = true;
@@ -5366,19 +5437,69 @@ index f4be5a6..4d5e1f0 100644
  	class reservation_lock
  	{
 diff --git a/rpcs3/Emu/RSX/Host/MM.cpp b/rpcs3/Emu/RSX/Host/MM.cpp
-index 2533f93..ee3544c 100644
+index 2533f93..4c7151b 100644
 --- a/rpcs3/Emu/RSX/Host/MM.cpp
 +++ b/rpcs3/Emu/RSX/Host/MM.cpp
-@@ -9,6 +9,8 @@
+@@ -9,6 +9,10 @@
  #include <Emu/system_config.h>
  #include <Utilities/address_range.h>
  #include <Utilities/mutex.h>
 +#include <Emu/RSX/port_prof.h> // R2PORT
 +#include <thread> // R2PORT
++#include <vector> // PORT: RSX_AV_MM_EXACT
++#include <cstdlib>
  
  namespace rsx
  {
-@@ -136,7 +138,9 @@ namespace rsx
+@@ -124,6 +128,47 @@ namespace rsx
+ 		g_deferred_mprotect_queue.push_back({ range, prot, rsx::get_shared_tag() });
+ 	}
+ 
++	// PORT: RSX_AV_MM_EXACT (default 0). A page fault applies every queued protection up to the last one touching the
++	// faulting address, and so does the unprotect that follows, so a fault on a page queued late runs most of the
++	// queue's VirtualProtects on the faulting (game) thread. Only blocks that match, or an earlier block overlapping
++	// one of those, need to go first: the others cover other pages and stay queued, in order, for the Offloader. The
++	// final protection of every page is the same.
++	static bool mm_av_exact()
++	{
++		static const bool on = [] { const char* e = std::getenv("RSX_AV_MM_EXACT"); return e && *e == '1'; }();
++		return on;
++	}
++
++	// Applies the blocks of the first `count` that match `predicate`, plus every earlier block overlapping one of them
++	// (newest-first closure), in queue order; the rest stay queued
++	template <typename F>
++	void mm_flush_exact_internal(u32 count, F&& predicate)
++	{
++		std::vector<u32> need;
++		need.reserve(8);
++		for (u32 i = count; i > 0; --i)
++		{
++			const auto& b = g_deferred_mprotect_queue[i - 1];
++			bool req = predicate(b);
++			for (u32 j = 0; !req && j < need.size(); ++j)
++			{
++				req = b.overlaps(g_deferred_mprotect_queue[need[j]].range);
++			}
++			if (req)
++			{
++				need.push_back(i - 1);
++			}
++		}
++
++		for (u32 k = static_cast<u32>(need.size()); k > 0; --k)
++		{
++			auto& block = g_deferred_mprotect_queue[need[k - 1]];
++			utils::memory_protect(reinterpret_cast<void*>(block.range.start), block.range.length(), block.prot);
++			block.range.invalidate();
++		}
++		mm_sanitize_queue_internal();
++	}
++
+ 	void mm_protect(void* ptr, u64 length, utils::protection prot)
+ 	{
+ 		if (g_cfg.video.disable_async_host_memory_manager)
+@@ -136,12 +181,18 @@ namespace rsx
  		const auto start = reinterpret_cast<u64>(ptr);
  		const auto range = utils::address_range64::start_length(start, length);
  
@@ -5388,7 +5509,38 @@ index 2533f93..ee3544c 100644
  
  		if (prot == utils::protection::rw || prot == utils::protection::wx)
  		{
-@@ -223,6 +227,38 @@ namespace rsx
+ 			// Basically an unlock op. Flush the conflicting prefix block if any overlap is detected.
+-			if (u32 count = mm_find_conflict_internal(FN(x.overlaps(range))))
++			if (u32 count = mm_find_conflict_internal(FN(x.overlaps(range))); count > 1 && mm_av_exact())
++			{
++				mm_flush_exact_internal(count, FN(x.overlaps(range))); // PORT: RSX_AV_MM_EXACT
++			}
++			else if (count)
+ 			{
+ 				// Check for degenerate ranges that we'll be crushing
+ 				for (auto pblock = &g_deferred_mprotect_queue[count - 1];
+@@ -184,10 +235,19 @@ namespace rsx
+ 		}
+ 
+ 		const auto addr = reinterpret_cast<u64>(vm::base(vm_address));
+-		if (const u32 count = mm_find_conflict_internal(FN(x.overlaps(addr))))
++		const u32 count = mm_find_conflict_internal(FN(x.overlaps(addr)));
++		if (!count)
++		{
++			return;
++		}
++
++		if (count == 1 || !mm_av_exact())
+ 		{
+ 			mm_flush_mprotect_queue_internal(count);
++			return;
+ 		}
++
++		mm_flush_exact_internal(count, FN(x.overlaps(addr)));
+ 	}
+ 
+ 	void mm_flush(const rsx::simple_array<utils::address_range64>& ranges)
+@@ -223,6 +283,38 @@ namespace rsx
  		rsxdma.backend_ctrl(mm_backend_ctrl::cmd_mm_flush, nullptr);
  	}
  
@@ -9257,14 +9409,15 @@ index 0de96bb..e600356 100644
  
  	template<typename T>
 diff --git a/rpcs3/Emu/RSX/RSXThread.cpp b/rpcs3/Emu/RSX/RSXThread.cpp
-index a572df4..ac2f30f 100644
+index a572df4..405e183 100644
 --- a/rpcs3/Emu/RSX/RSXThread.cpp
 +++ b/rpcs3/Emu/RSX/RSXThread.cpp
-@@ -12,6 +12,12 @@
+@@ -12,6 +12,13 @@
  #include "NV47/HW/context_accessors.define.h"
  #include "Program/GLSLCommon.h"
  #include "rsx_methods.h"
 +#include "port_prof.h" // R2PORT
++#include "port_pfault.h" // PORT: [pfault]
 +#include "port_guest_kick.h" // PORT R2_LABEL_KICK
 +#include "port_r2memo.h" // R2PORT: RSX_HK_ZCULL_FAST / RSX_HK_TICK / RSX_THREAD_AB
 +#include "../../../../../../project/port_native_summary.h" // R2PORT: RSX_ZCULL_IDLE_FLUSH switch rules
@@ -9273,7 +9426,7 @@ index a572df4..ac2f30f 100644
  
  #include "gcm_printing.h"
  #include "RSXDisAsm.h"
-@@ -49,6 +55,11 @@ rsx::frame_capture_data frame_capture;
+@@ -49,6 +56,11 @@ rsx::frame_capture_data frame_capture;
  
  extern CellGcmOffsetTable offsetTable;
  extern thread_local std::string(*g_tls_log_prefix)();
@@ -9285,7 +9438,29 @@ index a572df4..ac2f30f 100644
  
  namespace rsx
  {
-@@ -579,7 +590,8 @@ namespace rsx
+@@ -542,7 +554,10 @@ namespace rsx
+ 
+ 		g_access_violation_handler = [this](u32 address, bool is_writing)
+ 		{
+-			rsx::mm_flush(address);
++			{
++				pfault::tl_scope pf_mm(pfault::ph_mm); // PORT: [pfault]
++				rsx::mm_flush(address);
++			}
+ 
+ 			const auto handle_fault = [&]()
+ 			{
+@@ -565,7 +580,9 @@ namespace rsx
+ 			}
+ 			else
+ 			{
++				const u64 pf_t0 = pfault::tl_on ? r2prof::now_ns() : 0; // PORT: [pfault] renderer-lock wait
+ 				reader_lock lock(m_renderer_lock);
++				if (pf_t0) pfault::tl_ns[pfault::ph_rlock] += r2prof::now_ns() - pf_t0;
+ 				handled = handle_fault();
+ 			}
+ 
+@@ -579,7 +596,8 @@ namespace rsx
  		// The ZCULL unit belongs to the thread. The renderer only provides the host queries.
  		zcull_ctrl = std::make_unique<reports::ZCULL_control>();
  
@@ -9295,7 +9470,7 @@ index a572df4..ac2f30f 100644
  		{
  			m_overlay_manager = g_fxo->init<rsx::overlays::display_manager>(0);
  
-@@ -671,6 +683,8 @@ namespace rsx
+@@ -671,6 +689,8 @@ namespace rsx
  
  	void thread::clear_surface(u32 arg)
  	{
@@ -9304,7 +9479,7 @@ index a572df4..ac2f30f 100644
  		m_ctx->core.clear(arg);
  	}
  
-@@ -719,8 +733,15 @@ namespace rsx
+@@ -719,8 +739,15 @@ namespace rsx
  		}
  		else
  		{
@@ -9321,7 +9496,7 @@ index a572df4..ac2f30f 100644
  		}
  	}
  
-@@ -731,6 +752,9 @@ namespace rsx
+@@ -731,6 +758,9 @@ namespace rsx
  
  	void thread::on_task()
  	{
@@ -9331,7 +9506,7 @@ index a572df4..ac2f30f 100644
  		g_tls_log_prefix = []
  		{
  			const auto rsx = get_current_renderer();
-@@ -759,6 +783,7 @@ namespace rsx
+@@ -759,6 +789,7 @@ namespace rsx
  
  		is_initialized = true;
  		is_initialized.notify_all();
@@ -9339,7 +9514,7 @@ index a572df4..ac2f30f 100644
  
  		zcull_ctrl->set_provider(m_renderer->occlusion_queries());
  
-@@ -857,7 +882,8 @@ namespace rsx
+@@ -857,7 +888,8 @@ namespace rsx
  		} join_vblank_obj{ m_display };
  
  		// Raise priority above other threads
@@ -9349,7 +9524,7 @@ index a572df4..ac2f30f 100644
  
  		if (g_cfg.core.thread_scheduler != thread_scheduler_mode::os)
  		{
-@@ -893,12 +919,42 @@ namespace rsx
+@@ -893,12 +925,42 @@ namespace rsx
  			// Update sub-units every 64 cycles. The local handler is invoked for other functions externally on-demand anyway.
  			// This avoids expensive calls to check timestamps which involves reading some values from TLS storage on windows.
  			// If something is going on in the backend that requires an update, set the interrupt bit explicitly.
@@ -9395,7 +9570,7 @@ index a572df4..ac2f30f 100644
  
  				// Give other contexts their turn
  				if (m_context_count > 1) [[unlikely]]
-@@ -907,15 +963,50 @@ namespace rsx
+@@ -907,15 +969,50 @@ namespace rsx
  				}
  
  				// Update other sub-units
@@ -9447,7 +9622,7 @@ index a572df4..ac2f30f 100644
  			run_FIFO();
  		}
  	}
-@@ -929,6 +1020,7 @@ namespace rsx
+@@ -929,6 +1026,7 @@ namespace rsx
  
  		// Retire the queued reports, then stop calling into the renderer's host queries
  		zcull_ctrl->sync(this);
@@ -9455,7 +9630,7 @@ index a572df4..ac2f30f 100644
  		zcull_ctrl->set_provider(nullptr);
  
  		// Deregister violation handler
-@@ -987,6 +1079,7 @@ namespace rsx
+@@ -987,6 +1085,7 @@ namespace rsx
  
  		// Queries still in flight complete as "always visible"
  		zcull_ctrl->set_provider(nullptr);
@@ -9463,7 +9638,7 @@ index a572df4..ac2f30f 100644
  
  		// Pending evaluations use the old backend's queries and cannot be handed to the new one. They pass as well.
  		for_each_context([this](context* ctx)
-@@ -1141,7 +1234,7 @@ namespace rsx
+@@ -1141,7 +1240,7 @@ namespace rsx
  				fifo_ctrl->sync_get();
  			}
  
@@ -9472,7 +9647,7 @@ index a572df4..ac2f30f 100644
  			{
  				performance_counters.idle_time += now - performance_counters.FIFO_idle_timestamp;
  			}
-@@ -1173,6 +1266,7 @@ namespace rsx
+@@ -1173,6 +1272,7 @@ namespace rsx
  		m_ctx = ctx;
  		load_fifo_channel(ctx->fifo);
  
@@ -9480,7 +9655,7 @@ index a572df4..ac2f30f 100644
  		if (performance_counters.state != FIFO::state::running)
  		{
  			performance_counters.FIFO_idle_timestamp = now;
-@@ -1557,6 +1651,7 @@ namespace rsx
+@@ -1557,6 +1657,7 @@ namespace rsx
  			}
  		}
  
@@ -9488,7 +9663,7 @@ index a572df4..ac2f30f 100644
  		rsx::reservation_lock<true> lock(sink, 16);
  		vm::_ptr<atomic_t<CellGcmReportData>>(sink)->store({timestamp(), value, 0});
  	}
-@@ -1621,6 +1716,8 @@ namespace rsx
+@@ -1621,6 +1722,8 @@ namespace rsx
  			zcull_ctrl->sync(this);
  		}
  
@@ -9497,7 +9672,7 @@ index a572df4..ac2f30f 100644
  		// Fragment constants may have been updated
  		m_ctx->graphics_state |= rsx::pipeline_state::fragment_constants_dirty;
  
-@@ -1638,6 +1735,330 @@ namespace rsx
+@@ -1638,6 +1741,330 @@ namespace rsx
  		m_renderer->on_sync_hint(hint, payload);
  	}
  
@@ -9828,7 +10003,7 @@ index a572df4..ac2f30f 100644
  	bool thread::is_fifo_idle(const context* ctx) const
  	{
  		const auto channel = ctx->fifo.ctrl;
-@@ -1739,6 +2160,7 @@ namespace rsx
+@@ -1739,6 +2166,7 @@ namespace rsx
  
  	void thread::recover_fifo(std::source_location src_loc)
  	{
@@ -9836,7 +10011,7 @@ index a572df4..ac2f30f 100644
  		bool kill_itself = g_cfg.core.rsx_fifo_accuracy == rsx_fifo_mode::as_ps3;
  
  		const u64 current_time = get_system_time();
-@@ -1761,8 +2183,42 @@ namespace rsx
+@@ -1761,8 +2189,42 @@ namespace rsx
  
  		if (kill_itself)
  		{
@@ -9881,7 +10056,7 @@ index a572df4..ac2f30f 100644
  		}
  
  		// Error. Should reset the queue
-@@ -1770,6 +2226,7 @@ namespace rsx
+@@ -1770,6 +2232,7 @@ namespace rsx
  		fifo_ret_addr = saved_fifo_ret;
  		std::this_thread::sleep_for(2ms);
  		fifo_ctrl->abort();
@@ -9889,7 +10064,7 @@ index a572df4..ac2f30f 100644
  
  		if (std::exchange(m_ctx->in_begin_end, false) && !REGS(m_ctx)->current_draw_clause.empty())
  		{
-@@ -2095,7 +2552,7 @@ namespace rsx
+@@ -2095,7 +2558,7 @@ namespace rsx
  		switch (request_code)
  		{
  		case rsx::mm_backend_ctrl::cmd_mm_flush:
@@ -9898,7 +10073,7 @@ index a572df4..ac2f30f 100644
  			break;
  		default:
  			if (!m_renderer->on_renderctl(request_code, args))
-@@ -2168,6 +2625,7 @@ namespace rsx
+@@ -2168,6 +2631,7 @@ namespace rsx
  
  	void thread::on_frame_end(context* ctx, u32 buffer, bool forced)
  	{
@@ -9906,7 +10081,7 @@ index a572df4..ac2f30f 100644
  		bool pause_emulator = false;
  
  		// MM sync. This is a pre-emptive operation, so we can use a deferred request.
-@@ -2192,7 +2650,7 @@ namespace rsx
+@@ -2192,7 +2656,7 @@ namespace rsx
  			frame_capture.replay_commands.push_back(std::move(replay_cmd));
  			capture::capture_display_tile_state(this, frame_capture.replay_commands.back());
  		}
@@ -9915,7 +10090,7 @@ index a572df4..ac2f30f 100644
  		{
  			capture_current_frame = false;
  
-@@ -2226,13 +2684,33 @@ namespace rsx
+@@ -2226,13 +2690,33 @@ namespace rsx
  			}
  		}
  
@@ -9951,7 +10126,7 @@ index a572df4..ac2f30f 100644
  		}
  
  		// Save current state for the next flip
-@@ -2277,9 +2755,29 @@ namespace rsx
+@@ -2277,9 +2761,29 @@ namespace rsx
  			thread_ctrl::wait_for(30'000);
  		}
  
@@ -12438,7 +12613,7 @@ index 439cd37..81ddd8a 100644
  	decompiler.device_props.has_low_precision_rounding = vk::is_NVIDIA(vk::get_driver_vendor());
  	decompiler.Task();
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.cpp b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
-index b101a27..26da600 100644
+index b101a27..f9cc323 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 @@ -21,10 +21,27 @@
@@ -12736,17 +12911,18 @@ index b101a27..26da600 100644
  		? logical_id()
  		: "Vulkan | " + adapter;
  }
-@@ -951,6 +1119,9 @@ bool VKGSRender::on_access_violation(rsx::context* ctx, u32 address, bool is_wri
+@@ -951,6 +1119,10 @@ bool VKGSRender::on_access_violation(rsx::context* ctx, u32 address, bool is_wri
  
  	if (result.num_flushable > 0)
  	{
 +		if (r2prof::enabled) r2prof::add(r2prof::g.av_flushes, 1); // R2PORT: fault needs a GPU readback
++		pfault::tl_scope pf_flush(pfault::ph_flush); // PORT: [pfault]
 +		const u64 r2_av_t0 = r2prof::enabled ? r2prof::now_ns() : 0; // R2PORT: includes the flush-queue mutex wait
 +
  		if (g_fxo->get<rsx::dma_manager>().is_current_thread())
  		{
  			// The offloader thread cannot handle flush requests
-@@ -996,6 +1167,7 @@ bool VKGSRender::on_access_violation(rsx::context* ctx, u32 address, bool is_wri
+@@ -996,6 +1168,7 @@ bool VKGSRender::on_access_violation(rsx::context* ctx, u32 address, bool is_wri
  			}
  
  			// Flush primary cb queue to sync pending changes (e.g image transitions!)
@@ -12754,7 +12930,7 @@ index b101a27..26da600 100644
  			flush_command_queue();
  		}
  
-@@ -1011,7 +1183,23 @@ bool VKGSRender::on_access_violation(rsx::context* ctx, u32 address, bool is_wri
+@@ -1011,7 +1184,23 @@ bool VKGSRender::on_access_violation(rsx::context* ctx, u32 address, bool is_wri
  			};
  		}
  
@@ -12778,7 +12954,7 @@ index b101a27..26da600 100644
  
  		if (has_queue_ref)
  		{
-@@ -1054,6 +1242,27 @@ void VKGSRender::on_unmap_memory_range(const utils::address_range32& range)
+@@ -1054,6 +1243,27 @@ void VKGSRender::on_unmap_memory_range(const utils::address_range32& range)
  
  void VKGSRender::on_semaphore_acquire_wait()
  {
@@ -12806,7 +12982,7 @@ index b101a27..26da600 100644
  	if (m_flush_requests.pending() ||
  		RSX(m_ctx)->display_ctrl().has_flip_request(rsx::thread::flip_request::emu_requested) ||
  		(m_queue_status & flush_queue_state::deadlock))
-@@ -1062,12 +1271,33 @@ void VKGSRender::on_semaphore_acquire_wait()
+@@ -1062,12 +1272,33 @@ void VKGSRender::on_semaphore_acquire_wait()
  	}
  }
  
@@ -12840,7 +13016,7 @@ index b101a27..26da600 100644
  	if (severity >= rsx::problem_severity::fatal)
  	{
  		// Hard sync before trying to evict anything. This guarantees no UAF crashes in the driver.
-@@ -1075,7 +1305,7 @@ bool VKGSRender::on_vram_exhausted(rsx::problem_severity severity)
+@@ -1075,7 +1306,7 @@ bool VKGSRender::on_vram_exhausted(rsx::problem_severity severity)
  		flush_command_queue(true, true);
  		g_fxo->get<vk::driver_manager_thread>().drain();
  
@@ -12849,7 +13025,7 @@ index b101a27..26da600 100644
  		{
  			// Evict some unused textures. Do not evict any active references
  			std::set<u32> exclusion_list;
-@@ -1116,10 +1346,10 @@ bool VKGSRender::on_vram_exhausted(rsx::problem_severity severity)
+@@ -1116,10 +1347,10 @@ bool VKGSRender::on_vram_exhausted(rsx::problem_severity severity)
  	// Check if we need to spill
  	if (severity >= rsx::problem_severity::fatal &&                // Only spill for fatal errors
  		mem_info.device_local != mem_info.host_visible_coherent && // Do not spill if it is an IGP, there is nowhere to spill to
@@ -12862,7 +13038,7 @@ index b101a27..26da600 100644
  	}
  
  	// Moderate severity and higher also starts removing stale render target objects
-@@ -1236,6 +1466,7 @@ void VKGSRender::set_viewport()
+@@ -1236,6 +1467,7 @@ void VKGSRender::set_viewport()
  	{
  		m_viewport.minDepth = zclip_near;
  		m_viewport.maxDepth = zclip_far;
@@ -12870,7 +13046,7 @@ index b101a27..26da600 100644
  	}
  	else
  	{
-@@ -1269,17 +1500,51 @@ void VKGSRender::set_scissor()
+@@ -1269,17 +1501,51 @@ void VKGSRender::set_scissor()
  
  void VKGSRender::bind_viewport()
  {
@@ -12924,7 +13100,7 @@ index b101a27..26da600 100644
  void VKGSRender::on_init()
  {
  	// Disable automatic backend reset if we crash during initialization.
-@@ -1295,8 +1560,17 @@ void VKGSRender::on_init()
+@@ -1295,8 +1561,17 @@ void VKGSRender::on_init()
  	if (Emu.GetBootMode() == boot_mode::application)
  	{
  		preload_shaders();
@@ -12942,7 +13118,7 @@ index b101a27..26da600 100644
  	// Now we properly initialize the pipe compiler as per the user's configuration
  	if (!g_cfg.video.shader_compiler_threads_count)
  	{
-@@ -1305,14 +1579,301 @@ void VKGSRender::on_init()
+@@ -1305,14 +1580,301 @@ void VKGSRender::on_init()
  
  	// If we survived init - loading shaders, etc, then we can re-enable protection.
  	vk::arm_device_loss_protection();
@@ -13245,7 +13421,7 @@ index b101a27..26da600 100644
  			? std::make_unique<rsx::shader_loading_dialog_native>(RSX(m_ctx))
  			: std::make_unique<rsx::shader_loading_dialog>();
  		m_shader_interpreter.preload(dlg.get());
-@@ -1321,7 +1882,7 @@ void VKGSRender::preload_shaders()
+@@ -1321,7 +1883,7 @@ void VKGSRender::preload_shaders()
  
  	if (g_cfg.video.shadermode != shader_mode::interpreter_only)
  	{
@@ -13254,7 +13430,7 @@ index b101a27..26da600 100644
  		{
  			m_frame->hide();
  			m_shaders_cache->load(nullptr);
-@@ -1334,6 +1895,7 @@ void VKGSRender::preload_shaders()
+@@ -1334,6 +1896,7 @@ void VKGSRender::preload_shaders()
  			// TODO: Handle window resize messages during loading on GPUs without OUT_OF_DATE_KHR support
  			m_shaders_cache->load(&dlg);
  		}
@@ -13262,7 +13438,7 @@ index b101a27..26da600 100644
  	}
  }
  
-@@ -1350,6 +1912,13 @@ std::unique_ptr<rsx::context_resources> VKGSRender::create_context_resources(rsx
+@@ -1350,6 +1913,13 @@ std::unique_ptr<rsx::context_resources> VKGSRender::create_context_resources(rsx
  	resources->texture_cache.set_context(ctx);
  	resources->texture_cache.initialize(*m_device, m_device->get_graphics_queue(), m_texture_upload_buffer_ring_info);
  
@@ -13276,7 +13452,7 @@ index b101a27..26da600 100644
  	return resources;
  }
  
-@@ -1414,6 +1983,7 @@ void VKGSRender::on_unbind_context(rsx::context* ctx)
+@@ -1414,6 +1984,7 @@ void VKGSRender::on_unbind_context(rsx::context* ctx)
  
  void VKGSRender::on_shutdown()
  {
@@ -13284,7 +13460,7 @@ index b101a27..26da600 100644
  	// Flush DMA queue
  	while (!g_fxo->get<rsx::dma_manager>().sync())
  	{
-@@ -1421,6 +1991,8 @@ void VKGSRender::on_shutdown()
+@@ -1421,6 +1992,8 @@ void VKGSRender::on_shutdown()
  	}
  
  	destroy_frame_context();
@@ -13293,7 +13469,7 @@ index b101a27..26da600 100644
  	vk::destroy_pipe_compiler(); // Ensure no pending shaders being compiled
  }
  
-@@ -1430,6 +2002,8 @@ void VKGSRender::clear()
+@@ -1430,6 +2003,8 @@ void VKGSRender::clear()
  	const auto& info = m_ctx->draw_state.clear;
  	const auto mask = info.mask;
  
@@ -13302,7 +13478,7 @@ index b101a27..26da600 100644
  	set_scissor();
  
  	constexpr u32 stencil_clear = 0;
-@@ -1456,6 +2030,15 @@ void VKGSRender::clear()
+@@ -1456,6 +2031,15 @@ void VKGSRender::clear()
  
  	if (auto ds = std::get<1>(res()->surface_cache.m_bound_depth_stencil); ds && (mask & RSX_GCM_CLEAR_DEPTH_STENCIL_MASK))
  	{
@@ -13318,7 +13494,7 @@ index b101a27..26da600 100644
  		if (mask & RSX_GCM_CLEAR_DEPTH_BIT)
  		{
  			f32 depth_clear = info.depth_value;
-@@ -1513,7 +2096,7 @@ void VKGSRender::clear()
+@@ -1513,7 +2097,7 @@ void VKGSRender::clear()
  			else
  			{
  				// Barrier required before any writes
@@ -13327,7 +13503,7 @@ index b101a27..26da600 100644
  			}
  		}
  	}
-@@ -1598,10 +2181,35 @@ void VKGSRender::clear()
+@@ -1598,10 +2182,35 @@ void VKGSRender::clear()
  		begin_render_pass();
  		vkCmdClearAttachments(*m_current_command_buffer, ::size32(clear_descriptors), clear_descriptors.data(), 1, &region);
  	}
@@ -13363,7 +13539,7 @@ index b101a27..26da600 100644
  	close_and_submit_command_buffer();
  
  	if (hard_sync)
-@@ -1643,6 +2251,9 @@ void VKGSRender::flush_command_queue(bool hard_sync, bool do_not_switch)
+@@ -1643,6 +2252,9 @@ void VKGSRender::flush_command_queue(bool hard_sync, bool do_not_switch)
  	}
  
  	m_current_command_buffer->begin();
@@ -13373,7 +13549,7 @@ index b101a27..26da600 100644
  }
  
  std::pair<volatile vk::host_data_t*, VkBuffer> VKGSRender::map_host_object_data() const
-@@ -1686,6 +2297,7 @@ bool VKGSRender::release_GCM_label(u32 type, u32 address, u32 args)
+@@ -1686,6 +2298,7 @@ bool VKGSRender::release_GCM_label(u32 type, u32 address, u32 args)
  	if (host_ctx->has_unflushed_texture_loads())
  	{
  		vkCmdUpdateBuffer(*m_current_command_buffer, mapping.second->value, mapping.first, 4, &write_data);
@@ -13381,7 +13557,7 @@ index b101a27..26da600 100644
  		flush_command_queue();
  	}
  	else
-@@ -1758,6 +2370,7 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
+@@ -1758,6 +2371,7 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
  		if ((now - m_last_cond_render_eval_hint) > 50)
  		{
  			// Schedule a sync on the next loop iteration
@@ -13389,7 +13565,7 @@ index b101a27..26da600 100644
  			m_flush_requests.post(false);
  			m_flush_requests.remove_one();
  		}
-@@ -1779,7 +2392,9 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
+@@ -1779,7 +2393,9 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
  
  		// Unavoidable hard sync coming up, flush immediately
  		// This heavyweight hint should be used with caution
@@ -13399,7 +13575,7 @@ index b101a27..26da600 100644
  		flush_command_queue();
  
  		if (m_flush_requests.pending())
-@@ -1792,8 +2407,134 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
+@@ -1792,8 +2408,134 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
  	}
  }
  
@@ -13534,7 +13710,7 @@ index b101a27..26da600 100644
  	if (m_queue_status & flush_queue_state::deadlock)
  	{
  		// Clear offloader deadlock
-@@ -1813,6 +2554,8 @@ bool VKGSRender::on_local_task(rsx::FIFO::state state)
+@@ -1813,6 +2555,8 @@ bool VKGSRender::on_local_task(rsx::FIFO::state state)
  	{
  		if (m_flush_queue_mutex.try_lock())
  		{
@@ -13543,7 +13719,7 @@ index b101a27..26da600 100644
  			// TODO: Determine if a hard sync is necessary
  			// Pipeline barriers later may do a better job synchronizing than wholly stalling the pipeline
  			flush_command_queue();
-@@ -1834,6 +2577,8 @@ bool VKGSRender::on_local_task(rsx::FIFO::state state)
+@@ -1834,6 +2578,8 @@ bool VKGSRender::on_local_task(rsx::FIFO::state state)
  			}
  			m_ctx->graphics_state.clear(rsx::pipeline_state::framebuffer_reads_dirty);
  		}
@@ -13552,7 +13728,7 @@ index b101a27..26da600 100644
  	}
  
  	return true;
-@@ -1850,8 +2595,10 @@ bool VKGSRender::load_program()
+@@ -1850,8 +2596,10 @@ bool VKGSRender::load_program()
  	constexpr u32 pipeline_properties_invalidate_bits = (RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING | RSX_SHADER_CONTROL_EMULATE_DEPTH_RANGE);
  	const u32 pipeline_properties_ctrl = m_ctx->program.fragment_program.ctrl & pipeline_properties_invalidate_bits;
  
@@ -13563,7 +13739,7 @@ index b101a27..26da600 100644
  		pipeline_properties_ctrl != m_pipeline_properties_ctrl ||
  		vk::get_renderpass_format_key(m_pipeline_properties.renderpass_key) != vk::get_renderpass_format_key(m_current_renderpass_key) || // We only care about RP format mismatch
  		m_pipeline_properties.state.cs.attachmentCount != m_draw_buffers.size();
-@@ -1902,10 +2649,11 @@ bool VKGSRender::load_program()
+@@ -1902,10 +2650,11 @@ bool VKGSRender::load_program()
  			u8((m_current_renderpass_key >> 16) & 0xF),
  			m_device->get_depth_bounds_support(),
  			!!(m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING),
@@ -13576,7 +13752,7 @@ index b101a27..26da600 100644
  		m_pipeline_properties_ctrl = pipeline_properties_ctrl;
  
  		if (m_program &&
-@@ -1935,7 +2683,7 @@ bool VKGSRender::load_program()
+@@ -1935,7 +2684,7 @@ bool VKGSRender::load_program()
  	{
  		vk::enter_uninterruptible();
  
@@ -13585,7 +13761,7 @@ index b101a27..26da600 100644
  		{
  			m_ctx->stats.program_cache_lookups_total += 2;
  			if (m_ctx->program.cache_hint.has_fragment_program())
-@@ -1950,15 +2698,114 @@ bool VKGSRender::load_program()
+@@ -1950,15 +2699,114 @@ bool VKGSRender::load_program()
  
  		// Load current program from cache
  		// The shader interpreter does not emulate the depth range; compile those programs synchronously instead
@@ -13707,7 +13883,7 @@ index b101a27..26da600 100644
  
  		vk::leave_uninterruptible();
  
-@@ -2014,6 +2861,13 @@ bool VKGSRender::load_program()
+@@ -2014,6 +2862,13 @@ bool VKGSRender::load_program()
  
  	if (m_program)
  	{
@@ -13721,7 +13897,7 @@ index b101a27..26da600 100644
  		std::tie(m_vs_binding_table, m_fs_binding_table) = get_binding_table();
  	}
  	else
-@@ -2042,21 +2896,77 @@ void VKGSRender::load_program_env()
+@@ -2042,21 +2897,77 @@ void VKGSRender::load_program_env()
  
  	const bool update_transform_constants = m_stale_constants.test(rsx::draw_state_t::group::transform_constants);
  	const bool update_fragment_constants = m_stale_constants.test(rsx::draw_state_t::group::fragment_constants);
@@ -13802,7 +13978,7 @@ index b101a27..26da600 100644
  
  		m_vertex_env_ring_info.unmap();
  		m_vertex_env_dynamic_offset = mem;
-@@ -2067,6 +2977,7 @@ void VKGSRender::load_program_env()
+@@ -2067,6 +2978,7 @@ void VKGSRender::load_program_env()
  
  	if (update_instancing_data)
  	{
@@ -13810,7 +13986,7 @@ index b101a27..26da600 100644
  		// Combines transform load + instancing lookup table
  		const auto alignment = m_device->gpu().get_limits().minStorageBufferOffsetAlignment;
  		usz indirection_table_offset = 0;
-@@ -2093,6 +3004,22 @@ void VKGSRender::load_program_env()
+@@ -2093,6 +3005,22 @@ void VKGSRender::load_program_env()
  	}
  	else if (update_transform_constants)
  	{
@@ -13833,7 +14009,7 @@ index b101a27..26da600 100644
  		// Transform constants
  		usz mem_offset = 0;
  		auto alloc_storage = [&](usz size) -> std::pair<void*, usz>
-@@ -2102,15 +3029,44 @@ void VKGSRender::load_program_env()
+@@ -2102,15 +3030,44 @@ void VKGSRender::load_program_env()
  		};
  
  		auto io_buf = rsx::io_buffer(alloc_storage);
@@ -13879,7 +14055,7 @@ index b101a27..26da600 100644
  		}
  	}
  
-@@ -2119,6 +3075,7 @@ void VKGSRender::load_program_env()
+@@ -2119,6 +3076,7 @@ void VKGSRender::load_program_env()
  		// Fragment constants
  		if (fragment_constants_size)
  		{
@@ -13887,7 +14063,7 @@ index b101a27..26da600 100644
  			m_fragment_constants_dynamic_offset = m_fragment_constants_allocator->alloc_bytes(fragment_constants_size);
  			auto buf = m_fragment_constants_ring_info.map(m_fragment_constants_dynamic_offset, fragment_constants_size);
  
-@@ -2134,10 +3091,23 @@ void VKGSRender::load_program_env()
+@@ -2134,10 +3092,23 @@ void VKGSRender::load_program_env()
  
  	if (update_fragment_env)
  	{
@@ -13912,7 +14088,7 @@ index b101a27..26da600 100644
  		m_fragment_env_ring_info.unmap();
  
  		m_fragment_env_buffer_info = m_fragment_env_ring_info.window<32>(m_fragment_env_dynamic_offset, 32, gpu_limits.maxUniformBufferRange);
-@@ -2146,10 +3116,12 @@ void VKGSRender::load_program_env()
+@@ -2146,10 +3117,12 @@ void VKGSRender::load_program_env()
  
  	if (update_fragment_texture_env)
  	{
@@ -13925,7 +14101,7 @@ index b101a27..26da600 100644
  		m_fragment_texture_params_ring_info.unmap();
  
  		m_fragment_texture_params_buffer_info = m_fragment_texture_params_ring_info.window<768>(m_texture_parameters_dynamic_offset, 768, gpu_limits.maxUniformBufferRange);
-@@ -2198,6 +3170,7 @@ void VKGSRender::load_program_env()
+@@ -2198,6 +3171,7 @@ void VKGSRender::load_program_env()
  		}
  	}
  
@@ -13933,7 +14109,7 @@ index b101a27..26da600 100644
  	m_program->bind_uniform(m_vertex_env_buffer_info, vk::glsl::binding_set_index_vertex, m_vs_binding_table->context_buffer_location);
  	m_program->bind_uniform(m_vertex_layout_stream_info, vk::glsl::binding_set_index_vertex, m_vs_binding_table->vertex_buffers_location + 2);
  	m_program->bind_uniform(m_fragment_env_buffer_info, vk::glsl::binding_set_index_fragment, m_fs_binding_table->context_buffer_location);
-@@ -2420,6 +3393,7 @@ void VKGSRender::patch_transform_constants(rsx::context* /*ctx*/, u32 index, u32
+@@ -2420,6 +3394,7 @@ void VKGSRender::patch_transform_constants(rsx::context* /*ctx*/, u32 index, u32
  void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore wait_semaphore, VkSemaphore signal_semaphore, VkPipelineStageFlags pipeline_stage_flags)
  {
  	ensure(!m_queue_status.test_and_set(flush_queue_state::flushing));
@@ -13941,7 +14117,7 @@ index b101a27..26da600 100644
  
  	// Host MM sync before executing anything on the GPU
  	rsx::mm_flush();
-@@ -2484,8 +3458,13 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2484,8 +3459,13 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		m_host_dma_ctrl->host_ctx()->on_label_release();
  	}
  
@@ -13955,7 +14131,7 @@ index b101a27..26da600 100644
  
  	// Supporting concurrent access vastly simplifies this logic.
  	// Instead of doing CB slice injection, we can just chain these together logically with the async stream going first
-@@ -2518,7 +3497,14 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2518,7 +3498,14 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		primary_submit_info.queue_signal(signal_semaphore);
  	}
  
@@ -13970,7 +14146,7 @@ index b101a27..26da600 100644
  
  	m_queue_status.clear(flush_queue_state::flushing);
  }
-@@ -2533,9 +3519,45 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2533,9 +3520,45 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	if (m_draw_fbo && layout.ignore_change)
  	{
  		// Nothing has changed, we're still using the same framebuffer
@@ -14016,7 +14192,7 @@ index b101a27..26da600 100644
  	res()->surface_cache.prepare_render_target(*m_current_command_buffer,
  		m_ctx->fb.layout.color_format, m_ctx->fb.layout.depth_format,
  		m_ctx->fb.layout.width, m_ctx->fb.layout.height,
-@@ -2544,18 +3566,68 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2544,18 +3567,68 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		m_ctx->fb.layout.actual_color_pitch, m_ctx->fb.layout.actual_zeta_pitch,
  		RSX(m_ctx)->resolution_scaling_config);
  
@@ -14089,7 +14265,7 @@ index b101a27..26da600 100644
  		}
  
  		m_ctx->fb.surface_info[i].address = m_ctx->fb.surface_info[i].pitch = 0;
-@@ -2573,6 +3645,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2573,6 +3646,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  			const utils::address_range32 surface_range = m_ctx->fb.depth_surface_info.get_memory_range();
  			res()->texture_cache.set_memory_read_flags(surface_range, rsx::memory_read_flags::flush_once);
  			res()->texture_cache.flush_if_cache_miss_likely(*m_current_command_buffer, surface_range);
@@ -14097,7 +14273,7 @@ index b101a27..26da600 100644
  		}
  
  		m_ctx->fb.depth_surface_info.address = m_ctx->fb.depth_surface_info.pitch = 0;
-@@ -2583,6 +3656,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2583,6 +3657,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		m_ctx->fb.depth_surface_info.samples = samples;
  	}
  
@@ -14109,7 +14285,7 @@ index b101a27..26da600 100644
  	// Bind created rtts as current fbo...
  	const auto draw_buffers = rsx::utility::get_rtt_indexes(m_ctx->fb.layout.target);
  	m_draw_buffers.clear();
-@@ -2618,11 +3696,29 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2618,11 +3697,29 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	// Before messing with memory properties, flush command queue if there are dma transfers queued up
  	if (m_current_command_buffer->flags & vk::command_buffer::cb_has_dma_transfer)
  	{
@@ -14139,7 +14315,7 @@ index b101a27..26da600 100644
  		for (auto& surface : res()->surface_cache.superseded_surfaces)
  		{
  			res()->texture_cache.discard_framebuffer_memory_region(*m_current_command_buffer, surface->get_memory_range());
-@@ -2630,13 +3726,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2630,13 +3727,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.superseded_surfaces.clear();
  	}
@@ -14155,7 +14331,7 @@ index b101a27..26da600 100644
  
  			if (lock &&
  #ifdef TEXTURE_CACHE_DEBUG
-@@ -2666,13 +3763,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2666,13 +3764,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.orphaned_surfaces.clear();
  	}
@@ -14171,7 +14347,7 @@ index b101a27..26da600 100644
  		{
  			res()->texture_cache.lock_memory_region(
  				*m_current_command_buffer, res()->surface_cache.m_bound_render_targets[index].second, surface_range, true,
-@@ -2684,6 +3782,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2684,6 +3783,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  			res()->texture_cache.commit_framebuffer_memory_region(*m_current_command_buffer, surface_range);
  		}
  	}
@@ -14179,7 +14355,7 @@ index b101a27..26da600 100644
  
  	if (m_ctx->fb.depth_surface_info.address && m_ctx->fb.depth_surface_info.pitch)
  	{
-@@ -2701,6 +3800,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2701,6 +3801,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		}
  	}
  
@@ -14196,7 +14372,7 @@ index b101a27..26da600 100644
  	std::vector<u8> input_attachments{};
  	if ((m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING) &&
  		!m_ctx->draw_state.dirty.test(rsx::draw_state_t::group::fragment_program))
-@@ -2737,6 +3846,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2737,6 +3847,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	m_draw_fbo->add_ref();
  
  	set_viewport();
@@ -14204,7 +14380,7 @@ index b101a27..26da600 100644
  	return true;
  }
  
-@@ -2758,20 +3868,39 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
+@@ -2758,20 +3869,39 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
  
  bool VKGSRender::scaled_image_from_memory(const rsx::blit_src_info& src, const rsx::blit_dst_info& dst, bool interpolate)
  {
@@ -14244,7 +14420,7 @@ index b101a27..26da600 100644
  	return false;
  }
  
-@@ -2826,21 +3955,67 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
+@@ -2826,21 +3956,67 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
  	if (data.is_current(m_current_command_buffer))
  		return false;
  
@@ -14312,7 +14488,7 @@ index b101a27..26da600 100644
  			flush_command_queue();
  
  			if (m_flush_requests.pending())
-@@ -2852,7 +4027,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
+@@ -2852,7 +4028,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
  			busy_wait();
  		}
  
@@ -50587,7 +50763,7 @@ index ac91c2e..a6488ae 100644
 +	}
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKTextureCache.cpp b/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
-index 0ecf55d..5e2d5d0 100644
+index 0ecf55d..eade6db 100644
 --- a/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
 @@ -6,6 +6,10 @@
@@ -50786,6 +50962,14 @@ index 0ecf55d..5e2d5d0 100644
  	}
  
  	bool texture_cache::is_depth_texture(u32 rsx_address, u32 rsx_size)
+@@ -1565,6 +1626,7 @@ namespace vk
+ 			rsx_log.warning("Unable to remove temporary resources because we're already in the texture cache!");
+ 			return any_released;
+ 		}
++		pfault::hold_scope pf_hold(pfault::h_mem_pressure); // PORT: [pfault]
+ 
+ 		// Nuke temporary resources. They will still be visible to the GPU.
+ 		auto gc = vk::get_resource_manager();
 diff --git a/rpcs3/Emu/RSX/VK/VKTextureCache.h b/rpcs3/Emu/RSX/VK/VKTextureCache.h
 index 597de75..8e94beb 100644
 --- a/rpcs3/Emu/RSX/VK/VKTextureCache.h
@@ -55498,6 +55682,258 @@ index 0000000..73d9bdc
 +			std::atomic_thread_fence(std::memory_order_seq_cst);
 +			ps3_guest_mem_notify(ea);
 +		}
++	}
++}
+diff --git a/rpcs3/Emu/RSX/port_pfault.h b/rpcs3/Emu/RSX/port_pfault.h
+new file mode 100644
+index 0000000..62af424
+--- /dev/null
++++ b/rpcs3/Emu/RSX/port_pfault.h
+@@ -0,0 +1,246 @@
++#pragma once
++
++// PORT: [pfault] cost of the page faults the RSX caches take (a CPU/SPU write or read of memory a texture or surface
++// section has protected). Off by default; R2_RSX_PROF=1 or PORT_DIAG=1 turns it on. Every 5 s one line splits the time of
++// the faults handled in that window into their phases, so a slow fault shows what it waited on:
++//   mm      rsx::mm_flush(address): the deferred-mprotect queue lock and the queued VirtualProtects it applies
++//   rlock   the renderer reader lock
++//   wait    the texture cache lock (m_cache_mutex), held by rsx::thread or another fault; "held by" names the
++//           holder seen when a fault had to wait >= 0.5 ms, and "holds" lists the holders that kept it >= 1 ms
++//   inval   invalidate_range_impl_base under that lock, minus the VirtualProtects
++//   prot    the VirtualProtects of the unprotect
++//   flush   the GPU readback of a flushable section (wait for rsx::thread + copy)
++//   other   the rest (dispatch, zcull, ...)
++// plus a histogram, the faults that hit the same page again within 100 ms (protect/unprotect thrash) and the
++// 64 KB regions with the most slow (>= 1 ms) fault time.
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++#include <cstdio>
++#include <thread>
++#include "port_prof.h"
++#include "port_diag.h"
++
++namespace pfault
++{
++	enum phase : int { ph_mm, ph_rlock, ph_wait, ph_impl, ph_prot, ph_flush, ph_count };
++	enum holder : int
++	{
++		h_none, h_tex_lookup, h_tex_cpu_upload, h_blit, h_fb_lock, h_fb_commit, h_inval_range, h_flush_all, h_predict,
++		h_housekeep, h_temp_subres, h_update, h_mem_pressure, h_read_flags, h_fault, h_count
++	};
++	inline const char* const holder_name[h_count] = { "none", "tex-lookup", "tex-cpu-upload", "blit", "fb-lock", "fb-commit",
++		"inval-range", "flush_all", "predict-flush", "trim/evict/purge", "temp-subres", "update", "mem-pressure", "read-flags", "fault" };
++
++	// Set once by the bridge before the RSX thread starts: R2_RSX_PROF=1 or PORT_DIAG=1 (not the F3 overlay's counters)
++	inline bool g_on = false;
++	inline bool enabled()
++	{
++		return g_on;
++	}
++
++	// Per-fault phase times of the faulting thread (only while a timed fault runs on it)
++	inline thread_local bool tl_on = false;
++	inline thread_local uint64_t tl_ns[ph_count] = {};
++	inline thread_local int tl_waited_on = h_none;
++
++	inline std::atomic<int> g_holder{ h_none };
++
++	struct stats_t
++	{
++		std::atomic<uint64_t> n{ 0 }, total_ns{ 0 }, ph[ph_count]{}, hist[5]{}, slow_n{ 0 }, slow_ns{ 0 }, slow_ph[ph_count]{},
++			slow_other_ns{ 0 }, refault{ 0 }, max_ns{ 0 };
++		std::atomic<uint64_t> waited_on[h_count]{}, hold_n[h_count]{}, hold_ns[h_count]{}, hold_max[h_count]{};
++		std::atomic<uint64_t> reg_key[64]{}, reg_ns[64]{};
++	};
++	inline stats_t g_st;
++
++	inline void atomic_max(std::atomic<uint64_t>& a, uint64_t v)
++	{
++		uint64_t cur = a.load(std::memory_order_relaxed);
++		while (v > cur && !a.compare_exchange_weak(cur, v, std::memory_order_relaxed)) {}
++	}
++
++	// A phase of the current fault (no-op on threads that are not inside a timed fault)
++	struct tl_scope
++	{
++		phase p;
++		uint64_t t0;
++		explicit tl_scope(phase ph) : p(ph), t0(tl_on ? r2prof::now_ns() : 0) {}
++		~tl_scope() { if (t0) tl_ns[p] += r2prof::now_ns() - t0; }
++	};
++
++	// Marks who holds the texture cache lock (declare right after taking it) and how long holds of >= 1 ms took
++	struct hold_scope
++	{
++		int prev = h_none, tag = h_none;
++		uint64_t t0 = 0;
++		explicit hold_scope(int h)
++		{
++			if (!enabled()) [[likely]] return;
++			tag = h;
++			prev = g_holder.exchange(h, std::memory_order_relaxed);
++			t0 = r2prof::now_ns();
++		}
++		void retag(int h)
++		{
++			if (!t0) return;
++			finish();
++			tag = h;
++			g_holder.store(h, std::memory_order_relaxed);
++			t0 = r2prof::now_ns();
++		}
++		void finish()
++		{
++			const uint64_t d = r2prof::now_ns() - t0;
++			if (d >= 1000000)
++			{
++				g_st.hold_n[tag].fetch_add(1, std::memory_order_relaxed);
++				g_st.hold_ns[tag].fetch_add(d, std::memory_order_relaxed);
++				atomic_max(g_st.hold_max[tag], d);
++			}
++		}
++		~hold_scope()
++		{
++			if (!t0) return;
++			finish();
++			g_holder.store(prev, std::memory_order_relaxed);
++		}
++	};
++
++	// The cache-lock wait of a fault: records the holder when the wait is long
++	struct wait_scope
++	{
++		uint64_t t0;
++		int seen;
++		wait_scope() : t0(tl_on ? r2prof::now_ns() : 0), seen(tl_on ? g_holder.load(std::memory_order_relaxed) : h_none) {}
++		~wait_scope()
++		{
++			if (!t0) return;
++			const uint64_t d = r2prof::now_ns() - t0;
++			tl_ns[ph_wait] += d;
++			if (d >= 500000) tl_waited_on = seen;
++		}
++	};
++
++	inline void begin()
++	{
++		tl_on = true;
++		for (auto& v : tl_ns) v = 0;
++		tl_waited_on = h_none;
++	}
++
++	inline void end(uint32_t addr, uint64_t total)
++	{
++		tl_on = false;
++		auto& s = g_st;
++		s.n.fetch_add(1, std::memory_order_relaxed);
++		s.total_ns.fetch_add(total, std::memory_order_relaxed);
++		atomic_max(s.max_ns, total);
++		uint64_t known = 0;
++		for (int i = 0; i < ph_count; ++i)
++		{
++			s.ph[i].fetch_add(tl_ns[i], std::memory_order_relaxed);
++			known += tl_ns[i];
++		}
++		s.hist[total < 100000 ? 0 : total < 1000000 ? 1 : total < 5000000 ? 2 : total < 10000000 ? 3 : 4].fetch_add(1, std::memory_order_relaxed);
++		if (tl_waited_on != h_none) s.waited_on[tl_waited_on].fetch_add(1, std::memory_order_relaxed);
++
++		if (total >= 1000000)
++		{
++			s.slow_n.fetch_add(1, std::memory_order_relaxed);
++			s.slow_ns.fetch_add(total, std::memory_order_relaxed);
++			for (int i = 0; i < ph_count; ++i) s.slow_ph[i].fetch_add(tl_ns[i], std::memory_order_relaxed);
++			s.slow_other_ns.fetch_add(total > known ? total - known : 0, std::memory_order_relaxed);
++			const uint64_t key = (addr >> 16) + 1;
++			const uint32_t slot = static_cast<uint32_t>((key * 0x9E3779B1u) >> 26) & 63;
++			s.reg_key[slot].store(key, std::memory_order_relaxed);
++			s.reg_ns[slot].fetch_add(total, std::memory_order_relaxed);
++		}
++
++		// Same page again within 100 ms: protect/unprotect thrash
++		static std::atomic<uint64_t> s_page[4096];
++		const uint64_t now_ms = r2prof::now_ns() / 1000000;
++		const uint32_t page = addr >> 12;
++		auto& e = s_page[(page * 0x9E3779B1u) >> 20];
++		const uint64_t prev = e.exchange((static_cast<uint64_t>(page) << 32) | (now_ms & 0xFFFFFFFFu), std::memory_order_relaxed);
++		if ((prev >> 32) == page && prev && ((now_ms - prev) & 0xFFFFFFFFu) < 100) s.refault.fetch_add(1, std::memory_order_relaxed);
++	}
++
++	inline void report()
++	{
++		auto& s = g_st;
++		const auto x = [](std::atomic<uint64_t>& a) { return a.exchange(0, std::memory_order_relaxed); };
++		const uint64_t n = x(s.n);
++		if (!n) return;
++		const double tot = static_cast<double>(x(s.total_ns));
++		uint64_t ph[ph_count], sph[ph_count];
++		for (int i = 0; i < ph_count; ++i) { ph[i] = x(s.ph[i]); sph[i] = x(s.slow_ph[i]); }
++		uint64_t h[5];
++		for (int i = 0; i < 5; ++i) h[i] = x(s.hist[i]);
++		const uint64_t sn = x(s.slow_n), sns = x(s.slow_ns), sother = x(s.slow_other_ns), refault = x(s.refault), mx = x(s.max_ns);
++		uint64_t known = 0;
++		for (int i = 0; i < ph_count; ++i) known += ph[i];
++		const auto ms = [](uint64_t v) { return static_cast<double>(v) / 1e6; };
++		const auto inval = [](const uint64_t* p) { return p[ph_impl] > p[ph_prot] ? p[ph_impl] - p[ph_prot] : 0; };
++
++		char held[512] = "", holds[768] = "", regs[512] = "";
++		size_t o = 0;
++		for (int i = 1; i < h_count; ++i)
++			if (const uint64_t c = x(s.waited_on[i]))
++				o += std::snprintf(held + o, sizeof(held) - o, "%s%s %llu", o ? ", " : "", holder_name[i], static_cast<unsigned long long>(c));
++		o = 0;
++		for (int i = 1; i < h_count; ++i)
++		{
++			const uint64_t c = x(s.hold_n[i]), t = x(s.hold_ns[i]), m = x(s.hold_max[i]);
++			if (c && o < sizeof(holds) - 64)
++				o += std::snprintf(holds + o, sizeof(holds) - o, "%s%s %llux %.1f ms (max %.1f)", o ? ", " : "", holder_name[i],
++					static_cast<unsigned long long>(c), ms(t), ms(m));
++		}
++		// top 4 regions by slow time
++		uint64_t rk[64], rn[64];
++		for (int i = 0; i < 64; ++i) { rk[i] = x(s.reg_key[i]); rn[i] = x(s.reg_ns[i]); }
++		o = 0;
++		for (int k = 0; k < 4; ++k)
++		{
++			int best = -1;
++			for (int i = 0; i < 64; ++i) if (rk[i] && rn[i] && (best < 0 || rn[i] > rn[best])) best = i;
++			if (best < 0) break;
++			o += std::snprintf(regs + o, sizeof(regs) - o, "%s0x%08X %.1f ms", o ? ", " : "", static_cast<unsigned>((rk[best] - 1) << 16), ms(rn[best]));
++			rn[best] = 0;
++		}
++
++		std::fprintf(stderr,
++			"[pfault] 5s: %llu faults, %.2f ms (%.1f us avg, max %.2f ms) = mm %.2f + rlock %.2f + wait %.2f + inval %.2f + prot %.2f + flush %.2f + other %.2f ms"
++			" | <0.1ms %llu, <1 %llu, <5 %llu, <10 %llu, >=10 %llu | same page again <100ms %llu\n",
++			static_cast<unsigned long long>(n), ms(static_cast<uint64_t>(tot)), tot / 1000.0 / n, ms(mx), ms(ph[ph_mm]), ms(ph[ph_rlock]), ms(ph[ph_wait]),
++			ms(inval(ph)), ms(ph[ph_prot]), ms(ph[ph_flush]), ms(tot > known ? static_cast<uint64_t>(tot) - known : 0),
++			static_cast<unsigned long long>(h[0]), static_cast<unsigned long long>(h[1]), static_cast<unsigned long long>(h[2]),
++			static_cast<unsigned long long>(h[3]), static_cast<unsigned long long>(h[4]), static_cast<unsigned long long>(refault));
++		if (sn)
++		{
++			std::fprintf(stderr,
++				"[pfault]   slow (>=1ms) %llu, %.2f ms = mm %.2f + rlock %.2f + wait %.2f + inval %.2f + prot %.2f + flush %.2f + other %.2f"
++				" | waited on: %s | cache-lock holds >=1ms: %s | regions: %s\n",
++				static_cast<unsigned long long>(sn), ms(sns), ms(sph[ph_mm]), ms(sph[ph_rlock]), ms(sph[ph_wait]), ms(inval(sph)), ms(sph[ph_prot]),
++				ms(sph[ph_flush]), ms(sother), held[0] ? held : "-", holds[0] ? holds : "-", regs[0] ? regs : "-");
++		}
++		std::fflush(stderr);
++	}
++
++	// Detached printer, started once by the bridge when enabled
++	inline void start_reporter()
++	{
++		if (!enabled()) return;
++		static std::atomic<bool> started{ false };
++		if (started.exchange(true)) return;
++		std::thread([]
++		{
++			for (;;)
++			{
++				std::this_thread::sleep_for(std::chrono::seconds(5));
++				report();
++			}
++		}).detach();
 +	}
 +}
 diff --git a/rpcs3/Emu/RSX/port_prof.h b/rpcs3/Emu/RSX/port_prof.h
