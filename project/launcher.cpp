@@ -710,6 +710,15 @@ static void register_testing_options()
                "in and out. Exact: the game waits for the current answer; stops that popping but costs frame rate in "
                "busy scenes.",
                "R2_ZCULL", { {"Fast (default)", ""}, {"Exact (stops popping, slower)", "sync"} }, 0);
+    // RSXZCULL.cpp / VKShaderInterpreter.cpp / FragmentInterpreter.glsl (patch): RSX_ZCULL_20198 (RPCS3 PR #20198)
+    add_option(SEC_PC, "t_zcull_20198", "Visibility check and shader interpreter fixes  (RPCS3 #20198)",
+               "Two fixes from RPCS3. Visibility checks: when the game reads a result that is still on its way, the "
+               "renderer's count of results it must wait for could drop below zero, and from then on it kept stopping "
+               "to wait for nothing (lower frame rate). With Background object visibility checks: Exact this part "
+               "stays off, so Exact works as before. Shader interpreter "
+               "(only with Shader interpreter while compiling): shaders with if/else blocks or loops took the wrong "
+               "branch or ran the wrong number of times until the real shader was ready. Off: the old behaviour.",
+               "RSX_ZCULL_20198", { {"On", ""}, {"Off", "0"} }, 0);
     // RSXDrawCommands.cpp / RSXROPEpilogue.glsl (patch): RSX_DEPTH_EQ_LSB, see rsx::r2_depth_eq_lsb
     add_option(SEC_PC, "t_depth_eq_lsb", "Same-depth pass tolerance  (black clothes / reeds test)",
                "Some surfaces are drawn twice: first their depth, then their lit colour only where the depth matches "

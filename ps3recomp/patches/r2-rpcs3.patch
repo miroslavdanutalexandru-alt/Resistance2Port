@@ -7208,6 +7208,82 @@ index 5d929dc..3e6d84c 100644
  }
  
  namespace glsl
+diff --git a/rpcs3/Emu/RSX/Program/GLSLInterpreter/FragmentInterpreter.glsl b/rpcs3/Emu/RSX/Program/GLSLInterpreter/FragmentInterpreter.glsl
+index 8d76fd6..344e544 100644
+--- a/rpcs3/Emu/RSX/Program/GLSLInterpreter/FragmentInterpreter.glsl
++++ b/rpcs3/Emu/RSX/Program/GLSLInterpreter/FragmentInterpreter.glsl
+@@ -589,7 +589,13 @@ void main()
+ 			test_addr = -1;
+ 			jump_addr = -1;
+ 		}
++
++#ifdef RSX_FP_INTERP_20198
++		// PORT: RPCS3 #20198 (RSX_ZCULL_20198). The ENDIF we jumped to can also be the loop end.
++		if (ip == loop_end_addr)
++#else
+ 		else if (ip == loop_end_addr)
++#endif
+ 		{
+ 			if (counter > 0)
+ 			{
+@@ -625,13 +631,19 @@ void main()
+ 				if (check_cond()) inst.end = true;
+ 				continue;
+ 			case RSX_FP_OPCODE_IFE:
+-				ur0 = GET_INST_BITS(2, 0, 31); // ELSE addr
++#ifdef RSX_FP_INTERP_20198
++				// PORT: RPCS3 #20198. check_cond() overwrites ur0, so the ELSE address is kept in ur1.
++#define IFE_ELSE_ADDR ur1
++#else
++#define IFE_ELSE_ADDR ur0
++#endif
++				IFE_ELSE_ADDR = GET_INST_BITS(2, 0, 31); // ELSE addr
+ 				if (check_cond())
+ 				{
+ 					// We've entered the IF block. Set up an exit trap to skip the ELSE block.
+-					if (ur0 < inst.words.w)                  // If ELSE address is before ENDIF address..
++					if (IFE_ELSE_ADDR < inst.words.w)                  // If ELSE address is before ENDIF address..
+ 					{
+-						test_addr = int(ur0 >> 2u);           // When we reach ELSE block...
++						test_addr = int(IFE_ELSE_ADDR >> 2u);           // When we reach ELSE block...
+ 						jump_addr = int(inst.words.w >> 2u);  // Jump to ENDIF
+ 					}
+ 					// If simple IF..ENDIF, do nothing
+@@ -639,7 +651,7 @@ void main()
+ 				else
+ 				{
+ 					// Go to ELSE path. If ELSE is not provided, it matches ENDIF address.
+-					ip = int(ur0 >> 2u);
++					ip = int(IFE_ELSE_ADDR >> 2u);
+ 					inst_length = 0;
+ 				}
+ 				continue;
+@@ -647,6 +659,17 @@ void main()
+ 			case RSX_FP_OPCODE_REP:
+ 				if (check_cond())
+ 				{
++#ifdef RSX_FP_INTERP_20198
++					// PORT: RPCS3 #20198. Iteration count (as the decompiler). Init and increment only drive the loop index register.
++					ur0 = GET_INST_BITS(2, 2, 8);
++					if (ur0 > 0u)
++					{
++						counter = int(ur0) - 1;   // Remaining iterations after the first pass
++						loop_start_addr = ip + 1;
++						loop_end_addr = int(inst.words.w >> 2);
++						continue;
++					}
++#else
+ 					ur0 = GET_INST_BITS(2, 10, 8);                // Start
+ 					ur1 = GET_INST_BITS(2, 2, 8);                 // End
+ 					if (ur1 > ur0)
+@@ -659,6 +682,7 @@ void main()
+ 						loop_end_addr = int(inst.words.w >> 2);
+ 						continue;
+ 					}
++#endif
+ 				}
+ 
+ 				// Failed cond check or 0 iterations encoded
 diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/GPUDeswizzle.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/GPUDeswizzle.glsl
 index 1e0b66c..183499e 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLSnippets/GPUDeswizzle.glsl
@@ -10397,10 +10473,10 @@ index 7f134af..2beab19 100644
  		std::string_view renderer_info() const { return m_renderer_info; }
  
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.cpp b/rpcs3/Emu/RSX/RSXZCULL.cpp
-index 8f61814..8b77835 100644
+index 8f61814..cc03654 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.cpp
 +++ b/rpcs3/Emu/RSX/RSXZCULL.cpp
-@@ -3,6 +3,51 @@
+@@ -3,6 +3,60 @@
  #include "Core/RSXReservationLock.hpp"
  #include "Host/MM.h"
  #include "RSXThread.h"
@@ -10432,6 +10508,15 @@ index 8f61814..8b77835 100644
 +		return on;
 +	}
 +
++	// PORT: RSX_ZCULL_20198 (default on, 0 = old): RPCS3 #20198 report page-lock fixes (no in-flight counter underflow,
++	// the "pages accessed" flag is raised only after the pages are unlocked). R2: off with R2_ZCULL=sync (strict ZCULL,
++	// "Exact" in the Launcher), which keeps its confirmed behaviour unchanged.
++	bool r2_zcull_20198()
++	{
++		static const bool on = r2_env_on("RSX_ZCULL_20198") && g_cfg.video.relaxed_zcull_sync;
++		return on;
++	}
++
 +	// R2PORT: RSX_QUERY_DRAW_SCALE=0 restores upstream. With "Accurate ZCULL stats", pixel counts are normalised to the
 +	// native resolution with the resolution scale active when the report is WRITTEN. The upscaler (RSX_FSR) switches the
 +	// scale per pass, so a count taken at the reduced scale and written later at full scale (or the reverse) came out
@@ -10452,7 +10537,7 @@ index 8f61814..8b77835 100644
  
  namespace rsx
  {
-@@ -86,6 +131,8 @@ namespace rsx
+@@ -86,6 +140,8 @@ namespace rsx
  				return;
  			}
  
@@ -10461,7 +10546,7 @@ index 8f61814..8b77835 100644
  			m_provider->get_occlusion_query_result(query);
  		}
  
-@@ -117,6 +164,7 @@ namespace rsx
+@@ -117,6 +173,7 @@ namespace rsx
  
  		void ZCULL_control::set_active(class ::rsx::thread* ptimer, bool state, bool flush_queue)
  		{
@@ -10469,7 +10554,7 @@ index 8f61814..8b77835 100644
  			if (state != host_queries_active)
  			{
  				host_queries_active = state;
-@@ -219,6 +267,7 @@ namespace rsx
+@@ -219,6 +276,7 @@ namespace rsx
  
  		void ZCULL_control::read_report(::rsx::thread* ptimer, vm::addr_t sink, u32 type)
  		{
@@ -10477,7 +10562,7 @@ index 8f61814..8b77835 100644
  			if (m_current_task && type == CELL_GCM_ZPASS_PIXEL_CNT)
  			{
  				m_current_task->owned = true;
-@@ -255,12 +304,15 @@ namespace rsx
+@@ -255,12 +313,15 @@ namespace rsx
  			auto forwarder = &m_pending_writes.back();
  			m_statistics_map[m_statistics_tag_id].flags |= 1;
  
@@ -10493,7 +10578,7 @@ index 8f61814..8b77835 100644
  					It->type = type;
  					It->sync_tag = rsx::get_shared_tag();
  
-@@ -282,8 +334,18 @@ namespace rsx
+@@ -282,8 +343,18 @@ namespace rsx
  
  			on_report_enqueued(sink);
  
@@ -10512,7 +10597,7 @@ index 8f61814..8b77835 100644
  			if (m_statistics_map[m_statistics_tag_id].result != 0)
  			{
  				// Flush guaranteed results; only one positive is needed
-@@ -304,12 +366,14 @@ namespace rsx
+@@ -304,12 +375,14 @@ namespace rsx
  					m_current_task->ctx_id = ptimer->get_context()->id();
  					m_current_task->data_type = 0;
  					m_current_task->num_draws = 0;
@@ -10527,13 +10612,13 @@ index 8f61814..8b77835 100644
  
  					// Flags determine what kind of payload is carried by queries in the 'report'
  					if (zpass_count_enabled) m_current_task->data_type |= CELL_GCM_ZPASS_PIXEL_CNT;
-@@ -344,16 +408,68 @@ namespace rsx
+@@ -344,16 +417,68 @@ namespace rsx
  			m_free_occlusion_pool.push(query);
  		}
  
 -		void ZCULL_control::clear(class ::rsx::thread* ptimer, u32 type)
 +		void ZCULL_control::r2_pop_retired(usz processed)
-+		{
+ 		{
 +			for (usz i = 0; i < processed; ++i)
 +			{
 +				r2_sink_unref(m_pending_writes[i].sink); // PORT: RSX_ZCULL_FIND_FAST
@@ -10568,7 +10653,7 @@ index 8f61814..8b77835 100644
 +		}
 +
 +		void ZCULL_control::clear(class ::rsx::thread* ptimer, u32 type, bool discard_active, bool r2_flip)
- 		{
++		{
 +			port_rcpu_scope r2_rc(RC_ZCULL); // R2PORT: PORT_RSX_CPU_PROF
  			if (!(type & CELL_GCM_ZPASS_PIXEL_CNT))
  			{
@@ -10598,7 +10683,7 @@ index 8f61814..8b77835 100644
  			{
  				discard_host_query(m_current_task);
  				free_query(m_current_task);
-@@ -404,13 +520,55 @@ namespace rsx
+@@ -404,13 +529,55 @@ namespace rsx
  			}
  
  			// Clear value before use
@@ -10655,7 +10740,7 @@ index 8f61814..8b77835 100644
  				m_current_task->num_draws++;
  				m_current_task->sync_tag = m_timer++;
  			}
-@@ -427,6 +585,7 @@ namespace rsx
+@@ -427,6 +594,7 @@ namespace rsx
  
  			auto scale_result = [](u32 value)
  			{
@@ -10663,7 +10748,7 @@ index 8f61814..8b77835 100644
  				const auto scale = get_current_renderer()->resolution_scaling_config.scale_percent;
  				const auto result = (value * 10000ull) / (scale * scale);
  				return std::max(1u, static_cast<u32>(result));
-@@ -454,9 +613,21 @@ namespace rsx
+@@ -454,9 +622,21 @@ namespace rsx
  				break;
  			}
  
@@ -10685,7 +10770,7 @@ index 8f61814..8b77835 100644
  		}
  
  		void ZCULL_control::write(queued_report_write* writer, u64 timestamp, u32 value)
-@@ -466,11 +637,24 @@ namespace rsx
+@@ -466,11 +646,24 @@ namespace rsx
  
  			write(writer->sink, timestamp, writer->type, value);
  			on_report_completed(writer->sink);
@@ -10710,7 +10795,7 @@ index 8f61814..8b77835 100644
  		}
  
  		void ZCULL_control::retire(::rsx::thread* ptimer, queued_report_write* writer, u32 result)
-@@ -518,6 +702,7 @@ namespace rsx
+@@ -518,6 +711,7 @@ namespace rsx
  
  		void ZCULL_control::sync(::rsx::thread* ptimer)
  		{
@@ -10718,7 +10803,7 @@ index 8f61814..8b77835 100644
  			if (m_pending_writes.empty())
  			{
  				// Nothing to do
-@@ -530,6 +715,9 @@ namespace rsx
+@@ -530,6 +724,9 @@ namespace rsx
  				return;
  			}
  
@@ -10728,7 +10813,7 @@ index 8f61814..8b77835 100644
  			if (g_cfg.video.relaxed_zcull_sync)
  			{
  				update(ptimer, 0, true);
-@@ -572,8 +760,9 @@ namespace rsx
+@@ -572,8 +769,9 @@ namespace rsx
  
  					if (implemented && !have_result && query->num_draws)
  					{
@@ -10739,7 +10824,7 @@ index 8f61814..8b77835 100644
  					}
  					else
  					{
-@@ -591,23 +780,15 @@ namespace rsx
+@@ -591,23 +789,15 @@ namespace rsx
  			if (!has_unclaimed)
  			{
  				ensure(processed == m_pending_writes.size());
@@ -10766,7 +10851,7 @@ index 8f61814..8b77835 100644
  			}
  
  			// Delete all statistics caches but leave the current one
-@@ -626,10 +807,12 @@ namespace rsx
+@@ -626,10 +816,12 @@ namespace rsx
  
  			//Decrement jobs counter
  			ptimer->async_tasks_pending -= processed;
@@ -10779,7 +10864,7 @@ index 8f61814..8b77835 100644
  			if (m_pending_writes.empty())
  			{
  				return;
-@@ -662,7 +845,11 @@ namespace rsx
+@@ -662,7 +854,11 @@ namespace rsx
  					}
  				}
  
@@ -10792,7 +10877,7 @@ index 8f61814..8b77835 100644
  				{
  					return;
  				}
-@@ -716,8 +903,9 @@ namespace rsx
+@@ -716,8 +912,9 @@ namespace rsx
  					}
  					else if (force_read || check_host_query(query))
  					{
@@ -10803,7 +10888,7 @@ index 8f61814..8b77835 100644
  					}
  					else
  					{
-@@ -738,28 +926,212 @@ namespace rsx
+@@ -738,28 +935,212 @@ namespace rsx
  
  			if (processed)
  			{
@@ -11027,7 +11112,7 @@ index 8f61814..8b77835 100644
  			if (m_pending_writes.empty())
  				return result_none;
  
-@@ -858,6 +1230,15 @@ namespace rsx
+@@ -858,6 +1239,15 @@ namespace rsx
  			query_search_result result{};
  			u32 stat_id = umax;
  
@@ -11043,6 +11128,123 @@ index 8f61814..8b77835 100644
  			for (auto It = m_pending_writes.crbegin(); It != m_pending_writes.crend(); ++It)
  			{
  				if (stat_id != umax) [[unlikely]]
+@@ -958,6 +1348,36 @@ namespace rsx
+ 		void ZCULL_control::on_report_completed(vm::addr_t address)
+ 		{
+ 			const auto location = rsx::classify_location(address);
++			if (r2_zcull_20198()) // PORT: RPCS3 #20198
++			{
++				// The flag is only raised once all page refs have been converted to in-flight reports, so a set flag can be trusted without the lock
++				if (m_pages_accessed[location])
++				{
++					m_critical_reports_in_flight--;
++					return;
++				}
++
++				std::scoped_lock lock(m_pages_mutex);
++
++				// Sanity-check
++				if (m_pages_accessed[location])
++				{
++					m_critical_reports_in_flight--;
++					return;
++				}
++
++				const auto page_address = utils::page_start(static_cast<u32>(address));
++				const auto found = m_locked_pages[location].find(page_address);
++				if (found == m_locked_pages[location].end())
++				{
++					return;
++				}
++
++				ensure(found->second.has_refs());
++				found->second.release();
++				return;
++			}
++
+ 			if (!m_pages_accessed[location])
+ 			{
+ 				const auto page_address = utils::page_start(static_cast<u32>(address));
+@@ -983,7 +1403,11 @@ namespace rsx
+ 		{
+ 			// Externally synchronized
+ 			rsx_log.warning("Reports area at location %s was accessed. ZCULL optimizations will be disabled.", location_tostring(location));
+-			m_pages_accessed[location] = true;
++			const bool fix_20198 = r2_zcull_20198(); // PORT: RPCS3 #20198
++			if (!fix_20198)
++			{
++				m_pages_accessed[location] = true;
++			}
+ 
+ 			// Unlock pages
+ 			for (auto& p : m_locked_pages[location])
+@@ -1005,6 +1429,12 @@ namespace rsx
+ 			}
+ 
+ 			m_locked_pages[location].clear();
++
++			if (fix_20198)
++			{
++				// Raise the flag last. Unlocked readers rely on it meaning the pages are unprotected and all refs are counted as in-flight.
++				m_pages_accessed[location] = true;
++			}
+ 		}
+ 
+ 		bool ZCULL_control::on_access_violation(u32 address)
+@@ -1018,6 +1448,53 @@ namespace rsx
+ 				return false;
+ 			}
+ 
++			if (r2_zcull_20198()) // PORT: RPCS3 #20198
++			{
++				{
++					reader_lock lock(m_pages_mutex);
++
++					auto& pages = m_locked_pages[location];
++					if (auto found = pages.find(page_address);
++						found == pages.end() || found->second.prot == utils::protection::rw)
++					{
++						// Not one of ours
++						return false;
++					}
++
++					lock.upgrade();
++
++					// Sanity-check
++					const auto found = pages.find(page_address);
++					if (found == pages.end())
++					{
++						return true;
++					}
++
++					if (!found->second.has_refs())
++					{
++						// R/W to stale block, unload it and move on
++						utils::memory_protect(vm::base(page_address), utils::get_page_size(), utils::protection::rw);
++						pages.erase(found);
++						return true;
++					}
++				}
++
++				// R/W to active block. Deadlock avoidance, do not pause RSX FIFO eng while holding the pages lock.
++				auto thr = rsx::get_current_renderer();
++				rsx::eng_lock rlock(thr);
++				std::scoped_lock lock(m_pages_mutex);
++
++				// Sanity-check
++				if (!m_pages_accessed[location])
++				{
++					disable_optimizations(thr, location);
++				}
++
++				// Always request the pipe flush since the guest is polling a report that is still pending
++				thr->eng_interrupt_mask |= rsx::pipe_flush_interrupt;
++				return true;
++			}
++
+ 			bool need_disable_optimizations = false;
+ 			{
+ 				reader_lock lock(m_pages_mutex);
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.h b/rpcs3/Emu/RSX/RSXZCULL.h
 index d262cec..1b26b48 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.h
@@ -48092,7 +48294,7 @@ index 75a5aeb..917f736 100644
  	{
  		if (const auto load_severity = vmm_determine_memory_load_severity();
 diff --git a/rpcs3/Emu/RSX/VK/VKShaderInterpreter.cpp b/rpcs3/Emu/RSX/VK/VKShaderInterpreter.cpp
-index 19f3ce9..4054c1b 100644
+index 19f3ce9..ddbc2d2 100644
 --- a/rpcs3/Emu/RSX/VK/VKShaderInterpreter.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKShaderInterpreter.cpp
 @@ -5,6 +5,8 @@
@@ -48123,6 +48325,20 @@ index 19f3ce9..4054c1b 100644
  		builder << program_common::interpreter::get_vertex_interpreter();
  		const std::string s = builder.str();
  
+@@ -367,6 +381,13 @@ namespace vk
+ 		if (compiler_options & COMPILER_OPT_ENABLE_FLOW_CTRL)
+ 		{
+ 			builder << "#define WITH_FLOW_CTRL\n";
++
++			// PORT: RSX_ZCULL_20198 (default on, 0 = old): RPCS3 #20198 IFE/LOOP/REP fixes in FragmentInterpreter.glsl
++			static const bool fp_interp_20198 = [] { const char* e = std::getenv("RSX_ZCULL_20198"); return !e || !*e || e[0] != '0'; }();
++			if (fp_interp_20198)
++			{
++				builder << "#define RSX_FP_INTERP_20198\n";
++			}
+ 		}
+ 
+ 		if (compiler_options & COMPILER_OPT_ENABLE_PACKING)
 diff --git a/rpcs3/Emu/RSX/VK/VKSplit2.h b/rpcs3/Emu/RSX/VK/VKSplit2.h
 new file mode 100644
 index 0000000..4f0f4be
