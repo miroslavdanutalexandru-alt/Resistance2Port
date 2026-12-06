@@ -49,6 +49,7 @@ static void r2c_guest(PortGuestState* g)
                                      &g->syscall_last, &g->callsite);
 }
 
+extern "C" void ppu_crash_guest_detail(char* buf, size_t n);   /* ppu_loader.cpp */
 extern "C" void ppu_hang_guest_threads(void (*emit)(const char*));   /* sys_ppu_thread.c */
 extern "C" void spu_hang_lanes(void (*emit)(const char*));           /* lv2_register.c */
 static void r2c_guest_threads(void (*emit)(const char*))
@@ -158,6 +159,10 @@ static void r2_crash_init(void)
     c.before_report = rsx_null_refresh_restore_on_crash;
     c.guest_state = r2c_guest;
     c.guest_threads = r2c_guest_threads;
+    {   /* R2_DIAG_TRACE=1 (Launcher "Diagnostic: R2 bug trace"): guest registers, call chain and recent guest calls */
+        const char* d = getenv("R2_DIAG_TRACE");
+        if (d && *d && *d != '0') c.guest_detail = ppu_crash_guest_detail;
+    }
     c.after_report = port_ft_on_report;
     port_crash::init(c);
     g_port_thread_fatal_hook = r2_thread_fatal;

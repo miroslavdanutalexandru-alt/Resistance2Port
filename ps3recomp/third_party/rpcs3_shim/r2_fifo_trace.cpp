@@ -41,9 +41,12 @@ namespace r2ft
 
 	static const bool s_trace = env_on("R2_FIFO_TRACE");
 	static const bool s_spu_lock = env_on("R2_FIFO_SPU_LOCK");
+	static const bool s_diag = env_on("R2_DIAG_TRACE");
+	static const bool s_rec = s_trace || s_diag; // the rings below are recorded
 
 	// Gates the RSXFIFO/RSXThread hooks. The SPU lock needs fill_begin() to learn the renderer.
 	bool g_on = s_trace || s_spu_lock;
+	bool g_light = g_on || s_diag;
 
 	static std::atomic<rsx::thread*> s_render{nullptr};
 
@@ -151,7 +154,7 @@ namespace r2ft
 
 	static void spu_put_pre(std::uint32_t ea, std::uint32_t size)
 	{
-		if (s_trace)
+		if (s_rec)
 		{
 			tl_put_t0 = now();
 		}
@@ -177,7 +180,7 @@ namespace r2ft
 			tl_lock_len = 0;
 		}
 
-		if (s_trace && r && size && io_mapped(r, ea, size))
+		if (s_rec && r && size && io_mapped(r, ea, size))
 		{
 			const std::uint32_t n = s_spu_n.fetch_add(1, std::memory_order_relaxed);
 			spu_ev& e = s_spu[n % c_spu];
@@ -222,17 +225,25 @@ namespace r2ft
 
 	static const bool s_installed = []
 	{
-		if (s_trace || s_spu_lock)
+		if (s_rec || s_spu_lock)
 		{
 			g_spu_put_pre_hook = spu_put_pre;
 			g_spu_put_post_hook = spu_put_post;
 		}
 
-		if (s_trace)
+		if (s_rec)
 		{
 			g_r2ft_guest_hook = guest_hook;
+		}
+
+		if (s_trace)
+		{
 			std::fprintf(stderr, "[r2-fifo-trace] on: desync dumps go to %s\n",
 				std::getenv("R2_FIFO_TRACE_DIR") ? std::getenv("R2_FIFO_TRACE_DIR") : "logs\\fifo_trace");
+		}
+		else if (s_diag)
+		{
+			std::fprintf(stderr, "[r2-fifo-trace] light rings on (R2_DIAG_TRACE): an [rsx-stall] writes logs\\fifo_trace\\rsx_stall_N.txt\n");
 		}
 
 		if (s_spu_lock)
@@ -252,7 +263,7 @@ namespace r2ft
 			s_render.store(rsx::get_current_renderer(), std::memory_order_release);
 		}
 
-		return s_trace ? now() : 0;
+		return s_rec ? now() : 0;
 	}
 
 	static inline void push(std::uint32_t type, std::uint32_t a, std::uint32_t b, std::uint32_t c)
@@ -264,7 +275,7 @@ namespace r2ft
 	void on_fill(std::uint64_t t0, std::uint32_t addr, std::uint32_t put, std::uint32_t cache_addr, std::uint32_t cache_size,
 		std::uint32_t next_cmd_entry, std::uint32_t ea, const void* cache)
 	{
-		if (!s_trace)
+		if (!s_rec)
 		{
 			return;
 		}
@@ -294,7 +305,7 @@ namespace r2ft
 
 	void on_set_get(std::uint32_t from, std::uint32_t to, std::uint32_t last_cmd)
 	{
-		if (s_trace)
+		if (s_rec)
 		{
 			push(st_move, from, to, last_cmd);
 		}
@@ -354,31 +365,28 @@ namespace r2ft
 		}
 	}
 
-	void on_recover(std::uint32_t pos, std::uint32_t last_cmd, std::uint32_t restore_point, const char* where, std::uint32_t line)
+	// stall = false: recover_fifo desync dump (R2_FIFO_TRACE); true: [rsx-stall] dump (R2_DIAG_TRACE), focus is GET
+	static std::string dump(bool stall, std::uint32_t pos, std::uint32_t last_cmd, std::uint32_t restore_point, const char* where,
+		std::uint32_t line, std::uint32_t focus, const char* flow_rings)
 	{
-		if (!s_trace)
-		{
-			return;
-		}
-
-		static std::uint32_t s_dumps = 0;
+		static std::uint32_t s_dumps[2] = {};
 		static const std::uint32_t s_max = []
 		{
 			const char* e = std::getenv("R2_FIFO_TRACE_MAX");
 			return e && e[0] ? static_cast<std::uint32_t>(std::strtoul(e, nullptr, 10)) : 8u;
 		}();
 
-		static std::uint64_t s_last_dump = 0;
+		static std::uint64_t s_last_dump[2] = {};
 		const std::uint64_t t_now = now();
 
 		// A recovery storm (20 in 2 s -> dead queue) would otherwise use up the dumps on one event
-		if (s_dumps >= s_max || (s_last_dump && to_us(static_cast<std::int64_t>(t_now - s_last_dump)) < 3e6))
+		if (s_dumps[stall] >= (stall ? 4u : s_max) || (s_last_dump[stall] && to_us(static_cast<std::int64_t>(t_now - s_last_dump[stall])) < 3e6))
 		{
-			return;
+			return {};
 		}
 
-		s_last_dump = t_now;
-		const std::uint32_t idx = s_dumps++;
+		s_last_dump[stall] = t_now;
+		const std::uint32_t idx = s_dumps[stall]++;
 
 		rsx::thread* r = s_render.load(std::memory_order_acquire);
 		if (!r)
@@ -394,26 +402,33 @@ namespace r2ft
 		SYSTEMTIME st{};
 		GetLocalTime(&st);
 		char name[64];
-		std::snprintf(name, sizeof(name), "fifo_desync_%u_%02u%02u%02u.txt", idx, st.wHour, st.wMinute, st.wSecond);
+		std::snprintf(name, sizeof(name), "%s_%u_%02u%02u%02u.txt", stall ? "rsx_stall" : "fifo_desync", idx, st.wHour, st.wMinute, st.wSecond);
 		const std::string path = dir + "\\" + name;
 
 		FILE* f = std::fopen(path.c_str(), "w");
 		if (!f)
 		{
 			std::fprintf(stderr, "[r2-fifo-trace] cannot write %s\n", path.c_str());
-			return;
+			return {};
 		}
 
 		const std::uint32_t put = r && r->ctrl ? static_cast<std::uint32_t>(r->ctrl->put.load()) : 0u;
 		const std::uint32_t get = r && r->ctrl ? static_cast<std::uint32_t>(r->ctrl->get.load()) : 0u;
 		const std::uint32_t pos_ea = live_ea(r, pos);
 
-		std::fprintf(f, "R2 FIFO desync dump #%u  %04u-%02u-%02u %02u:%02u:%02u.%03u\n", idx, st.wYear, st.wMonth, st.wDay,
+		std::fprintf(f, "R2 FIFO %s dump #%u  %04u-%02u-%02u %02u:%02u:%02u.%03u\n", stall ? "stall" : "desync", idx, st.wYear, st.wMonth, st.wDay,
 			st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
-		std::fprintf(f, "recover_fifo called from %s:%u\n", where ? where : "?", line);
+		if (stall)
+			std::fprintf(f, "[rsx-stall]: GET 0x%08x has not moved (R2_DIAG_TRACE: only GET moves and fills are in the timeline, not every header)\n", focus);
+		else
+			std::fprintf(f, "recover_fifo called from %s:%u\n", where ? where : "?", line);
 		std::fprintf(f, "puller pos 0x%08x (ea 0x%08x)  last header 0x%08x = %s\n", pos, pos_ea, last_cmd, decode(last_cmd).c_str());
 		std::fprintf(f, "ctrl PUT 0x%08x  GET 0x%08x  restore point 0x%08x  SPU interlock %s\n\n", put, get,
 			restore_point, s_spu_lock ? "ON" : "off");
+		if (flow_rings && flow_rings[0])
+		{
+			std::fprintf(f, "== 0. RSXFIFO flow rings (R3_FIFO_DIAG, oldest first) ==\n%s\n\n", flow_rings);
+		}
 
 		// 1. Header chain. The puller decodes header -> count -> next header; a position that is not where the previous
 		//    header said the next one is, with no GET move in between, is where the stream was lost.
@@ -483,20 +498,24 @@ namespace r2ft
 			}
 		}
 
-		// 3. Live memory around the bad position
-		std::fprintf(f, "\n== 3. live memory around pos 0x%08x (IO offsets; > marks pos) ==\n", pos);
-		for (std::uint32_t io = (pos & ~3u) - 0x200; io != (pos & ~3u) + 0x100; io += 16)
+		// 3. Live memory around the bad position (and around GET when the puller is elsewhere)
+		for (const std::uint32_t at : {pos, focus})
 		{
-			std::fprintf(f, "  %c%08x:", (pos >= io && pos < io + 16) ? '>' : ' ', io);
-			for (std::uint32_t k = 0; k < 16; k += 4)
+			std::fprintf(f, "\n== 3. live memory around %s 0x%08x (IO offsets; > marks it) ==\n", at == pos ? "pos" : "GET", at);
+			for (std::uint32_t io = (at & ~3u) - 0x200; io != (at & ~3u) + 0x100; io += 16)
 			{
-				std::uint32_t v = 0;
-				if (live_read(r, io + k, v))
-					std::fprintf(f, " %08x", v);
-				else
-					std::fprintf(f, " ????????");
+				std::fprintf(f, "  %c%08x:", (at >= io && at < io + 16) ? '>' : ' ', io);
+				for (std::uint32_t k = 0; k < 16; k += 4)
+				{
+					std::uint32_t v = 0;
+					if (live_read(r, io + k, v))
+						std::fprintf(f, " %08x", v);
+					else
+						std::fprintf(f, " ????????");
+				}
+				std::fprintf(f, "\n");
 			}
-			std::fprintf(f, "\n");
+			if (!stall || focus == pos) break;
 		}
 
 		// 4. Cached copies vs memory now
@@ -513,7 +532,8 @@ namespace r2ft
 					continue;
 				}
 
-				const bool covers = pos >= c.cache_addr && pos < c.cache_addr + std::max<std::uint32_t>(c.size, 4) + 0x400;
+				const bool covers = (pos >= c.cache_addr && pos < c.cache_addr + std::max<std::uint32_t>(c.size, 4) + 0x400) ||
+					(focus >= c.cache_addr && focus < c.cache_addr + std::max<std::uint32_t>(c.size, 4) + 0x400);
 				std::uint32_t diffs = 0;
 				for (std::uint32_t o = 0; o + 4 <= c.size; o += 4)
 				{
@@ -587,9 +607,12 @@ namespace r2ft
 			}
 		}
 
-		// 5. SPU PUTs near the bad position
-		std::fprintf(f, "\n== 5. SPU PUTs within 8 KB of pos (ea 0x%08x), newest last ==\n", pos_ea);
-		if (pos_ea != umax)
+		// 5. SPU PUTs near the bad position (and GET's)
+		for (const std::uint32_t at : {pos, focus})
+		{
+		const std::uint32_t at_ea = live_ea(r, at);
+		std::fprintf(f, "\n== 5. SPU PUTs within 8 KB of %s 0x%08x (ea 0x%08x), newest last ==\n", at == pos ? "pos" : "GET", at, at_ea);
+		if (at_ea != umax)
 		{
 			const std::uint32_t ns = s_spu_n.load();
 			std::uint32_t shown = 0;
@@ -598,13 +621,13 @@ namespace r2ft
 				const spu_ev& p = s_spu[k % c_spu];
 				if (p.seq != k + 1)
 					continue;
-				if (p.ea < pos_ea + 0x2000 && p.ea + p.size + 0x2000 > pos_ea)
+				if (p.ea < at_ea + 0x2000 && p.ea + p.size + 0x2000 > at_ea)
 				{
 					if (shown++ < 96)
 					{
-						std::fprintf(f, "  put ea 0x%08x size 0x%x tid %u  %.0f us before recover, took %.1f us%s\n", p.ea, p.size, p.tid,
+						std::fprintf(f, "  put ea 0x%08x size 0x%x tid %u  %.0f us before the dump, took %.1f us%s\n", p.ea, p.size, p.tid,
 							to_us(static_cast<std::int64_t>(t_now - p.t1)), to_us(static_cast<std::int64_t>(p.t1 - p.t0)),
-							(p.ea <= pos_ea && p.ea + p.size > pos_ea) ? "  [covers pos]" : "");
+							(p.ea <= at_ea && p.ea + p.size > at_ea) ? "  [covers it]" : "");
 					}
 				}
 			}
@@ -613,6 +636,8 @@ namespace r2ft
 			{
 				std::fprintf(f, "  none in the last %u SPU PUTs (the bytes were written by the PPU or long ago)\n", c_spu);
 			}
+		}
+		if (focus == pos) break;
 		}
 
 		// 6. HLE GCM writes into the title's buffer
@@ -640,8 +665,31 @@ namespace r2ft
 
 		std::fclose(f);
 
-		std::fprintf(stderr, "[r2-fifo-trace] desync at 0x%x (header 0x%08x), dump: %s%s\n", pos, last_cmd, path.c_str(),
-			racy_fills ? " [SPU PUT overlapped a fetch]" : "");
-		rsx_log.error("[r2-fifo-trace] desync at 0x%x (header 0x%08x), dump: %s", pos, last_cmd, path);
+		if (!stall)
+		{
+			std::fprintf(stderr, "[r2-fifo-trace] desync at 0x%x (header 0x%08x), dump: %s%s\n", pos, last_cmd, path.c_str(),
+				racy_fills ? " [SPU PUT overlapped a fetch]" : "");
+			rsx_log.error("[r2-fifo-trace] desync at 0x%x (header 0x%08x), dump: %s", pos, last_cmd, path);
+		}
+		return path;
+	}
+
+	void on_recover(std::uint32_t pos, std::uint32_t last_cmd, std::uint32_t restore_point, const char* where, std::uint32_t line)
+	{
+		if (s_trace)
+		{
+			dump(false, pos, last_cmd, restore_point, where, line, pos, nullptr);
+		}
+	}
+
+	const char* on_stall(std::uint32_t get, std::uint32_t pos, std::uint32_t last_cmd, const char* flow_rings)
+	{
+		static std::string s_path;
+		if (!s_rec)
+		{
+			return "";
+		}
+		s_path = dump(true, pos, last_cmd, 0, nullptr, 0, get, flow_rings);
+		return s_path.c_str();
 	}
 }

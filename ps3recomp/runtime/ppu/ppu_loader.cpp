@@ -2772,6 +2772,9 @@ extern "C" void lbp_breadcrumb_dump(const char* tag)
 #define BCTRL_RING_N 512
 static uint32_t g_bctrl_ring[16][BCTRL_RING_N];
 static uint32_t g_bctrl_pos[16];
+/* R2_DIAG_TRACE=1 also records it, with the caller's lr, for the crash report (ppu_crash_guest_detail) */
+static uint32_t g_bctrl_lr[16][BCTRL_RING_N];
+static uint64_t g_bctrl_tid[16];
 
 extern "C" void ppu_dump_bctrl_ring(uint32_t thread_id, const char* tag)
 {
@@ -2905,10 +2908,12 @@ static void ps3_indirect_call_impl(ppu_context* ctx)
      * between the last frame a title drew and the first it did not is the only
      * way to see which way the dispatch went. */
     { static int on = -1;
-      if (on < 0) on = getenv("BCTRL_RING") ? 1 : 0;
+      if (on < 0) { const char* d = getenv("R2_DIAG_TRACE"); on = getenv("BCTRL_RING") || (d && *d && *d != '0') ? 1 : 0; }
       if (on) {
           unsigned t = (unsigned)ctx->thread_id & 15;
           g_bctrl_ring[t][g_bctrl_pos[t] & (BCTRL_RING_N - 1)] = (uint32_t)ctx->ctr;
+          g_bctrl_lr[t][g_bctrl_pos[t] & (BCTRL_RING_N - 1)] = (uint32_t)ctx->lr;
+          g_bctrl_tid[t] = ctx->thread_id;
           g_bctrl_pos[t]++;
       } }
     { static int bc=-2; if(bc==-2) bc=getenv("PS3_BREADCRUMB")?1:0;
@@ -3518,6 +3523,87 @@ extern "C" int ppu_crash_guest_state(uint64_t* tid, uint32_t* lr, uint32_t* sp, 
     *sc_last = t < PS3_SC_INFLIGHT_MAX ? g_sc_last[t] : 0;
     *callsite = ppu_thread_prof_pc((unsigned)t);
     return 1;
+}
+
+/* Crash reporter (port_crash.h guest_detail, R2: R2_DIAG_TRACE=1): the faulting guest thread's registers (r3/r4/r5
+ * are a memcpy's dst/src/len), whether the memory they point at is committed, its guest call chain (back chain) and
+ * its last indirect calls (target <- caller lr; BCTRL ring). Runs on the faulting thread: no heap, guest memory read
+ * only where VirtualQuery says it is committed. */
+static bool ppu_crash_readable(uint32_t ea, uint32_t n)
+{
+    if (!vm_base || vm_oob(ea, n)) return false;
+#ifdef _WIN32
+    const uint8_t* p = vm_base + ea;
+    while (n) {
+        MEMORY_BASIC_INFORMATION mi;
+        if (!VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+        const uintptr_t end = (uintptr_t)mi.BaseAddress + mi.RegionSize;
+        if (end >= (uintptr_t)p + n) return true;
+        n -= (uint32_t)(end - (uintptr_t)p);
+        p = (const uint8_t*)end;
+    }
+    return true;
+#else
+    return ppu_dump_readable(ea, n);
+#endif
+}
+static uint32_t ppu_crash_func_of(uint32_t ra)
+{
+    uint32_t bg = 0;
+    for (uint64_t k = 0; k < function_table_count; k++) { const uint32_t a = function_table[k].addr; if (a <= ra && a > bg) bg = a; }
+    return bg;
+}
+extern "C" void ppu_crash_guest_detail(char* b, size_t n)
+{
+    ppu_context* c = g_active_ctx;
+    if (!c || !b || n < 64) return;
+    int p = 0;
+#define GD(...) do { if (p < (int)n - 1) { const int w_ = snprintf(b + p, n - p, __VA_ARGS__); if (w_ > 0) p += w_; if (p > (int)n - 1) p = (int)n - 1; } } while (0)
+    GD("guest regs: cia=0x%08X lr=0x%08X ctr=0x%08X (R2_DIAG_TRACE)\n", (uint32_t)c->cia, (uint32_t)c->lr, (uint32_t)c->ctr);
+    for (int row = 0; row < 4; row++) {
+        GD("    r%-2d:", row * 8);
+        for (int k = 0; k < 8; k++) GD(" %08X", (uint32_t)c->gpr[row * 8 + k]);
+        GD("\n");
+    }
+    {
+        const uint32_t d = (uint32_t)c->gpr[3], s = (uint32_t)c->gpr[4], len = (uint32_t)c->gpr[5];
+        const uint32_t probe = len && len < 0x10000000u ? len : 1;
+        GD("memcpy args (if it is one): dst r3=0x%08X [%s], src r4=0x%08X [%s], len r5=0x%X\n", d,
+           ppu_crash_readable(d, probe) ? "committed" : ppu_crash_readable(d, 1) ? "start committed, end NOT" : "NOT committed",
+           s, ppu_crash_readable(s, probe) ? "committed" : ppu_crash_readable(s, 1) ? "start committed, end NOT" : "NOT committed", len);
+    }
+    GD("guest call chain (back chain, innermost first):");
+    {
+        uint32_t f = (uint32_t)c->gpr[1];
+        for (int d = 0; d < 32; d++) {
+            if (!ppu_crash_readable(f, 8)) break;
+            uint32_t w; memcpy(&w, vm_base + f + 4, 4);
+            const uint32_t prev = __builtin_bswap32(w);
+            if (prev <= f || !ppu_crash_readable(prev + 0x14, 4)) break;
+            memcpy(&w, vm_base + prev + 0x14, 4);
+            const uint32_t ra = __builtin_bswap32(w);
+            if (ra >= 0x10000 && ra < ppu_code_hi()) {
+                const uint32_t fn = ppu_crash_func_of(ra);
+                if (fn) GD(" func_%08X+0x%X", fn, ra - fn); else GD(" 0x%08X", ra);
+            }
+            f = prev;
+        }
+    }
+    GD("\n");
+    const unsigned t = (unsigned)c->thread_id & 15;
+    const uint32_t total = g_bctrl_pos[t];
+    const uint32_t k = total < 48 ? total : 48;
+    if (!k) { GD("recent guest indirect calls: none recorded\n"); return; }
+    GD("last %u of %u guest indirect calls on this thread%s (oldest first; target <- caller return address):\n", k, total,
+       g_bctrl_tid[t] == c->thread_id ? "" : " (ring slot shared with another guest thread)");
+    for (uint32_t i = 0; i < k; i++) {
+        const uint32_t idx = (total - k + i) & (BCTRL_RING_N - 1);
+        const uint32_t lr = g_bctrl_lr[t][idx], fn = ppu_crash_func_of(lr);
+        GD("    0x%08X <- 0x%08X", g_bctrl_ring[t][idx], lr);
+        if (fn) GD(" (func_%08X+0x%X)", fn, lr - fn);
+        GD("\n");
+    }
+#undef GD
 }
 
 extern "C" void lv2_syscall(ppu_context* ctx)

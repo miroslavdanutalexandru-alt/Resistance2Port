@@ -125,6 +125,10 @@ struct PortCrashConfig {
      * 0 crash, 1 hang, 2 guest exit): e.g. write the frame-time summary (port_frametime.h) */
     void (*after_report)(int kind);
     uint8_t* const* vm_base2;            /* optional second view of the guest space (vm_size bytes; NULL = none) */
+    /* optional (NULL = none), crash only, on the faulting thread once it owns the report (not for a stack
+     * overflow): multi-line guest detail (registers, guest call chain, recent guest calls) written into buf
+     * (no heap), printed in the exception section. R2: R2_DIAG_TRACE=1. */
+    void (*guest_detail)(char* buf, size_t n);
 };
 
 namespace port_crash {
@@ -641,6 +645,7 @@ static void hex_line(const char* names[], const DWORD64* v, int n)
  * with the same text. */
 struct IpCapture { void* fr[32]; int n; const wchar_t* func; const wchar_t* file; unsigned line; };
 static thread_local const IpCapture* t_ip;   /* set by on_invparam for its crash_here() */
+static char s_gdetail[8192];                 /* PortCrashConfig::guest_detail, filled by crash() */
 static void* s_ip_frames[32];
 static int s_ip_n;
 static char s_ip_func[128], s_ip_file[160];
@@ -759,6 +764,7 @@ static void exception_section(const Request& r, char* line, size_t linen)
     } else if (s_cfg.guest_state) {
         out("guest:      (not a guest PPU thread)\n");
     }
+    if (s_gdetail[0]) put(s_gdetail, strlen(s_gdetail));
     if (const CONTEXT* c = r.ep->ContextRecord) {
         out("registers:\n");
         const char* n1[] = { "rax", "rbx", "rcx", "rdx" };  const DWORD64 v1[] = { c->Rax, c->Rbx, c->Rcx, c->Rdx };
@@ -1035,6 +1041,9 @@ static void crash(EXCEPTION_POINTERS* ep, const char* how)
      * waits here until that report is written, then goes on dying */
     AcquireSRWLockExclusive(&s_lock);
     if (InterlockedCompareExchange(&s_crashed, 1, 0) != 0) { ReleaseSRWLockExclusive(&s_lock); return; }
+    s_gdetail[0] = 0;
+    if (s_cfg.guest_detail && gs.valid && !(ep && ep->ExceptionRecord && ep->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW))
+        s_cfg.guest_detail(s_gdetail, sizeof s_gdetail);
     if (const IpCapture* ip = t_ip) {
         memcpy(s_ip_frames, ip->fr, sizeof(void*) * (size_t)ip->n);
         s_ip_n = ip->n;
@@ -1389,7 +1398,7 @@ static void init(const PortCrashConfig& cfg)
         s_nosym = s_noextra || sy[0] == '0';
         char dw[16] = "";
         if (GetEnvironmentVariableA("PORT_CRASH_DBGHELP_WAIT_MS", dw, sizeof dw) < sizeof dw && dw[0]) s_dbg_wait_ms = (DWORD)strtoul(dw, NULL, 10);
-        if (s_noextra) { s_cfg.guest_state = nullptr; s_cfg.guest_threads = nullptr; }
+        if (s_noextra) { s_cfg.guest_state = nullptr; s_cfg.guest_threads = nullptr; s_cfg.guest_detail = nullptr; }
     }
     char nb[64];
     const char* pe = getenv("PORT_CRASH_DUMPS");

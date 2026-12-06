@@ -897,6 +897,16 @@ static void register_testing_options()
                "much of the game thread's time went to memory faults, system calls and library calls (the 10 slowest "
                "by name), and how often it wrote to memory the SPUs watch. Changes nothing in the game. Off: no lines.",
                "R2_OFFCPU", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    // r2diag.h / r2_fifo_trace.cpp / r2rsx_bridge.cpp r2rsx_stall_poll / r2_crash.inc guest_detail: R2_DIAG_TRACE
+    add_option(SEC_PC, "t_r2_diag", "Diagnostic: R2 bug trace (one run)",
+               "For one bug-hunting run only, then turn it Off again. Writes logs\\r2_diag_trace.txt (a few MB at "
+               "most): draws that use shadow-map memory (Dr. Malikov's dark uniform in The Bay), visibility tests that "
+               "flip between hidden and visible (flickering prison platforms) and the draws the renderer skipped for "
+               "them. Press F12 (the screenshot key) while a glitch is on screen: the next frame's draws are listed "
+               "too (6 times at most). If the game freezes on a GPU wait, logs\\fifo_trace holds the command words the "
+               "graphics thread stopped at; a crash report in logs\\crash gets the game's own registers and recent "
+               "calls. Can cost a few frames per second. Off: nothing recorded.",
+               "R2_DIAG_TRACE", { {"Off", ""}, {"On  (one run, writes logs)", "1"} }, 0);
     // cpu_profile.inc port_pgo_start; build_cpu.bat pgo-gen
     add_option(SEC_PC, "t_pgo_train", "PGO training run  (record a speed profile)",
                "Plays the special measuring build build_pgo_gen\\Resistance2.exe instead of the normal game, which "
