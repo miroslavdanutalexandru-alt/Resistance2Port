@@ -4211,6 +4211,11 @@ void spu_difftest_abandon(void)
  * points it at the lane's slot; spu_dma.h sets and clears it). */
 SPU_THREAD_LOCAL volatile unsigned long long* g_spu_poll_mark;
 static SPU_THREAD_LOCAL uint64_t t_ft_job0; static SPU_THREAD_LOCAL uint32_t t_ft_job_pc, t_ft_job_ovl;
+/* Resistance 2: R2_WATER_NEEDLE_TRACE (VKR2WaterNeedle.h). The last WWS job entered on this SPU thread: job
+ * overlay, entry pc (same packing as the PS3_FTRACE span) and SPU id. Read by the SPU PUT hook on the same thread. */
+static SPU_THREAD_LOCAL uint32_t t_diag_job_pc, t_diag_job_ovl, t_diag_spu;
+void spu_diag_cur_job(uint32_t* ovl, uint32_t* pc, uint32_t* spu)
+{ *ovl = t_diag_job_ovl; *pc = t_diag_job_pc; *spu = t_diag_spu; }
 #ifdef PORT_TRACY
 static SPU_THREAD_LOCAL int t_pt_job;   /* a Tracy "spu job" zone is open on this thread */
 #define PT_JOB_OPEN t_pt_job
@@ -4429,6 +4434,8 @@ static void spu_indirect_branch_full(spu_context* ctx)
           (ctx->gpr[0]._u32[0] & SPU_LS_MASK) == 0x2AA0u) {
           g_spu_job_entry_sp = ctx->gpr[1]._u32[0] & SPU_LS_MASK;
           { extern SPU_THREAD_LOCAL volatile unsigned g_spurs_pm_jobs; g_spurs_pm_jobs++; }
+          t_diag_job_pc = (jp & 0xFFFFFu) | ((uint32_t)(ctx->ls[0x1CB] & 15u) << 20) | ((uint32_t)ctx->ls[0x1DF] << 24);
+          t_diag_job_ovl = (uint32_t)ctx->resident_ovl; t_diag_spu = (uint32_t)(ctx->spu_id & 7u);
 #ifdef PORT_TRACY
           { if (t_pt_job) PT_END(); t_pt_job = 1;
             PT_BEGIN(PT_SPU_JOB, ((uint64_t)(uint32_t)ctx->resident_ovl << 32) | jp); }
