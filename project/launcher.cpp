@@ -628,6 +628,27 @@ static void register_testing_options()
                "when its main loop has nothing else to do. Every other command takes the normal path. Off: every "
                "packet goes through the full command reader (old behaviour).",
                "R2_FIFO_DIRECT", { {"Off  (old behaviour)", ""}, {"On  (test)", "1"} }, 0);
+    // RSXFIFO.cpp run_FIFO: next command packet read without the rsx::thread loop round trip (R2_FIFO_CHAIN, from R3)
+    add_option(SEC_PC, "t_fifo_chain", "Read renderer commands in one go  (performance)",
+               "The renderer reads the game's graphics commands one small packet at a time (about 100,000 per frame in "
+               "busy scenes) and went back through its main loop after each one, even when that loop had nothing to "
+               "do. On: it goes straight on to the next packet in that case (R3 has done this for a long time). Same "
+               "commands in the same order. Off: back through the main loop after every packet (old).",
+               "R2_FIFO_CHAIN", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // RSXFIFO.cpp run_FIFO: handlers that would return at once for an unchanged value are not called (R2_METHOD_SAME_SKIP, from R3)
+    add_option(SEC_PC, "t_same_skip", "Skip unchanged renderer settings  (performance)",
+               "About a third of the game's graphics commands set a value that is already set. For a list of settings "
+               "(blend, colour mask, stencil, face, surface format and a few more) the renderer's handler only checks "
+               "that and returns. On: that call is left out (R3 has done this for a long time). Same result. Off: the "
+               "handler is always called (old).",
+               "R2_METHOD_SAME_SKIP", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // ProgramStateCache.h ucode MRU + VKGSRender.cpp RSX_PIPE_MEMO_MRU: shader / pipeline lookups after a program switch (R2_PROG_MRU, from R3)
+    add_option(SEC_PC, "t_prog_mru", "Faster shader lookups  (performance)",
+               "When the game switches to another shader (about 300 times per frame in busy scenes), the renderer hashed "
+               "the whole shader code and searched its shader and pipeline tables again. On: it first checks the "
+               "shader last found for the same code address and the pipeline last used with the same shaders and "
+               "settings (R3 has done this for a long time). Same shaders, same picture. Off: full search every time (old).",
+               "R2_PROG_MRU", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // port_guest_kick.h: RSX label / REF / flip writes wake parked guest polls (R2_LABEL_KICK)
     add_option(SEC_PC, "t_label_kick", "Wake the game when the renderer signals  (performance, test)",
                "The game often waits for the renderer to reach a marker (for example the end of the previous frame) "
