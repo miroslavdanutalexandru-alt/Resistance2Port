@@ -10059,7 +10059,7 @@ index d0611bc..372449d 100644
  	}
  }
 diff --git a/rpcs3/Emu/RSX/RSXOffload.cpp b/rpcs3/Emu/RSX/RSXOffload.cpp
-index 493fc8c..673d0ac 100644
+index 493fc8c..4c20987 100644
 --- a/rpcs3/Emu/RSX/RSXOffload.cpp
 +++ b/rpcs3/Emu/RSX/RSXOffload.cpp
 @@ -1,4 +1,5 @@
@@ -10068,7 +10068,7 @@ index 493fc8c..673d0ac 100644
  
  #include "Emu/Memory/vm.h"
  #include "Common/BufferUtils.h"
-@@ -7,6 +8,7 @@
+@@ -7,12 +8,24 @@
  #include "RSXThread.h"
  
  #include "Utilities/lockless.h"
@@ -10076,7 +10076,35 @@ index 493fc8c..673d0ac 100644
  
  #include <thread>
  #include "util/asm.hpp"
-@@ -79,7 +81,32 @@ namespace rsx
+ 
+ namespace rsx
+ {
++	// R2_OFFLOAD_SPINFIX=0: the old Offloader idle poll (200 us on every CPU, also after an empty timed-out wait)
++	static bool spinfix_on()
++	{
++		static const bool on = []
++		{
++			const char* e = std::getenv("R2_OFFLOAD_SPINFIX");
++			return !(e && (e[0] == '0' || e[0] == 'n' || e[0] == 'N' || e[0] == 'f' || e[0] == 'F' || ((e[0] == 'o' || e[0] == 'O') && (e[1] == 'f' || e[1] == 'F'))));
++		}();
++		return on;
++	}
++
+ 	struct dma_manager::offload_thread
+ 	{
+ 		lf_queue<transport_packet> m_work_queue;
+@@ -40,8 +53,10 @@ namespace rsx
+ 
+ 			while (thread_ctrl::state() != thread_state::aborting)
+ 			{
++				bool had_work = false;
+ 				for (auto&& job : m_work_queue.pop_all())
+ 				{
++					had_work = true;
+ 					m_current_job = &job;
+ 
+ 					switch (job.type)
+@@ -79,7 +94,38 @@ namespace rsx
  				if (m_enqueued_count.load() == m_processed_count.load())
  				{
  					m_processed_count.notify_all();
@@ -10090,9 +10118,15 @@ index 493fc8c..673d0ac 100644
 +						const char* b = std::getenv("RSX_MICRO_B");
 +						if (b && (b[0] == '0' || b[0] == 'n' || b[0] == 'N' || b[0] == 'f' || b[0] == 'F' || ((b[0] == 'o' || b[0] == 'O') && (b[1] == 'f' || b[1] == 'F')))) return 0;
 +						const char* e = std::getenv("RSX_OFFLOAD_SPIN_US");
-+						return e ? std::strtoull(e, nullptr, 0) : 200;
++						if (e) return std::strtoull(e, nullptr, 0);
++						// R2PORT R2_OFFLOAD_SPINFIX (default 1): 30 us below 8 logical CPUs, where the poll took a core share
++						// from rsx::thread (R3 #33 i5-7300HQ: Offloader 44-57% of a core in play, rsx::thread busy 99% / cpu 66-78%)
++						if (spinfix_on() && !ps3_host_prio_boost()) return 30;
++						return 200;
 +					}();
-+					if (spin_us && !m_work_queue)
++					// R2_OFFLOAD_SPINFIX: poll only after real jobs. An empty 1 ms timed-out wait (below) re-armed the poll:
++					// 200 us every 1.2 ms = 14-18% of a core with no work at all.
++					if (spin_us && !m_work_queue && (had_work || !spinfix_on()))
 +					{
 +						const u64 t0 = get_system_time();
 +						while (!m_work_queue && get_system_time() - t0 < spin_us && thread_ctrl::state() != thread_state::aborting)
@@ -10110,7 +10144,7 @@ index 493fc8c..673d0ac 100644
  				}
  			}
  
-@@ -96,10 +123,18 @@ namespace rsx
+@@ -96,10 +142,18 @@ namespace rsx
  		m_thread = std::make_shared<named_thread<offload_thread>>();
  	}
  
@@ -10130,7 +10164,7 @@ index 493fc8c..673d0ac 100644
  		{
  			std::memcpy(dst, src.data(), length);
  		}
-@@ -112,7 +147,7 @@ namespace rsx
+@@ -112,7 +166,7 @@ namespace rsx
  
  	void dma_manager::copy(void *dst, void *src, u32 length) const
  	{
@@ -10139,7 +10173,7 @@ index 493fc8c..673d0ac 100644
  		{
  			const u32 vm_addr = vm::try_get_addr(src).first;
  			rsx::reservation_lock<true, 1> rsx_lock(vm_addr, length, g_cfg.video.strict_rendering_mode && vm_addr);
-@@ -178,16 +213,18 @@ namespace rsx
+@@ -178,16 +232,18 @@ namespace rsx
  				return false;
  			}
  
