@@ -45408,10 +45408,10 @@ index 0000000..caa3dc0
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2WaterNeedle.h b/rpcs3/Emu/RSX/VK/VKR2WaterNeedle.h
 new file mode 100644
-index 0000000..60777e0
+index 0000000..2185dbd
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2WaterNeedle.h
-@@ -0,0 +1,354 @@
+@@ -0,0 +1,363 @@
 +#pragma once
 +// R2PORT: R2_WATER_NEEDLE_TRACE=1 (default off). Diagnostic for the water "needles" (single vertices of the water grid
 +// far above or below their neighbours). Only included by VKVertexBuffers.cpp, after context_accessors.define.h.
@@ -45655,12 +45655,16 @@ index 0000000..60777e0
 +			++s_arrays;
 +			char others[256];
 +			int o = 0;
-+			for (u32 a = 1; a < 16 && o < 200; ++a)
++			for (u32 a = 1; a < 16 && o < static_cast<int>(sizeof(others)) - 1; ++a)
 +			{
 +				const auto& ai = R->vertex_arrays_info[a];
 +				if (ai.size())
-+					o += std::snprintf(others + o, sizeof(others) - o, " v%u=%s%ux%u/st%u", a, type_name(ai.type()), ai.size(),
++				{
++					const int w = std::snprintf(others + o, sizeof(others) - o, " v%u=%s%ux%u/st%u", a, type_name(ai.type()), ai.size(),
 +						rsx::get_vertex_offset_from_base(R->vertex_data_base_offset(), ai.offset() & 0x7fffffff), ai.stride());
++					if (w < 0) break;
++					o = std::min(o + w, static_cast<int>(sizeof(others)) - 1);
++				}
 +			}
 +			others[o] = 0;
 +			port_log_async(1, "[water-needle] array draw %llu: v0 guest 0x%08X (offset 0x%08X loc %u) %s x%u stride %u freq %u | base index %u range %u+%u | c399 %g %g c45.y %g | other arrays:%s\n",
@@ -45751,7 +45755,12 @@ index 0000000..60777e0
 +			hex(raw, rn, hx);
 +			char nb[96];
 +			int o = 0;
-+			for (u32 k = 0; k < nn; ++k) o += std::snprintf(nb + o, sizeof(nb) - o, "%s%.3f", k ? "," : "", nh[k]);
++			for (u32 k = 0; k < nn && o < static_cast<int>(sizeof(nb)) - 1; ++k)
++			{
++				const int w = std::snprintf(nb + o, sizeof(nb) - o, "%s%.3g", k ? "," : "", nh[k]);
++				if (w < 0) break;
++				o = std::min(o + w, static_cast<int>(sizeof(nb)) - 1);
++			}
 +			nb[o] = 0;
 +			put_ev w{};
 +			char wr[160];
