@@ -25790,10 +25790,10 @@ index 0000000..4cf37ad
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..aae6c18
+index 0000000..6903182
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3049 @@
+@@ -0,0 +1,3052 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -26997,7 +26997,10 @@ index 0000000..aae6c18
 +
 +	if ((c.fx >= 2 || (fx_smap_all_on() && (c.fx >= 1 || c.aa_samples))) && fx_smap_skip_on() && L.zeta_address && layout_depth_only(L) &&
 +		(L.depth_format == rsx::surface_depth_format2::z16_uint || L.depth_format == rsx::surface_depth_format2::z16_float) &&
-+		L.width && L.height && L.width <= 2048 && L.height <= 2048)
++		L.width && L.height && L.width <= 2048 && L.height <= 2048 &&
++		// RSX_FX_SMAP_SURF: shadow maps are 1-sample; a colour-less multi-sample Z16 pass is not one (recording it
++		// would make its own depth "overlap a shadow map" in smap_overlaps_bind and block its x2 scale).
++		(!fx_smap_surf_on() || L.aa_mode == rsx::surface_antialiasing::center_1_sample))
 +		smap_note(L.zeta_address, L.zeta_pitch, L.width, L.height, st.frame);
 +
 +	const auto& cfg = RSX(m_ctx)->resolution_scaling_config;
