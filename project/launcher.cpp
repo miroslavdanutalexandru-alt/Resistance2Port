@@ -628,6 +628,13 @@ static void register_testing_options()
                "when its main loop has nothing else to do. Every other command takes the normal path. Off: every "
                "packet goes through the full command reader (old behaviour).",
                "R2_FIFO_DIRECT", { {"Off  (old behaviour)", ""}, {"On  (test)", "1"} }, 0);
+    // ProgramStateCache.h ucode MRU + VKGSRender.cpp RSX_PIPE_MEMO_MRU: shader / pipeline lookups after a program switch (R2_PROG_MRU, from R3)
+    add_option(SEC_PC, "t_prog_mru", "Faster shader lookups  (performance)",
+               "When the game switches to another shader (about 300 times per frame in busy scenes), the renderer hashed "
+               "the whole shader code and searched its shader and pipeline tables again. On: it first checks the "
+               "shader last found for the same code address and the pipeline last used with the same shaders and "
+               "settings (R3 has done this for a long time). Same shaders, same picture. Off: full search every time (old).",
+               "R2_PROG_MRU", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // port_guest_kick.h: RSX label / REF / flip writes wake parked guest polls (R2_LABEL_KICK)
     add_option(SEC_PC, "t_label_kick", "Wake the game when the renderer signals  (performance, test)",
                "The game often waits for the renderer to reach a marker (for example the end of the previous frame) "
