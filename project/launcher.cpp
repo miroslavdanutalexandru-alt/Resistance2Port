@@ -649,6 +649,13 @@ static void register_testing_options()
                "shader last found for the same code address and the pipeline last used with the same shaders and "
                "settings (R3 has done this for a long time). Same shaders, same picture. Off: full search every time (old).",
                "R2_PROG_MRU", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // RSXOffload.cpp: Offloader idle poll only after real jobs; 30 us below 8 logical CPUs (R2_OFFLOAD_SPINFIX, from R3 #33)
+    add_option(SEC_PC, "t_offload_spin", "Less idle spinning on 4-core CPUs  (performance)",
+               "A renderer helper thread kept a CPU core busy while it waited for work: 200 microseconds after each "
+               "job, and again every millisecond with no work at all. On a 4-core CPU that took up to half a core "
+               "from the graphics thread and the game. On: it only waits busily right after real work, and only "
+               "30 microseconds on CPUs with fewer than 8 threads. Off: old behaviour.",
+               "R2_OFFLOAD_SPINFIX", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // port_guest_kick.h: RSX label / REF / flip writes wake parked guest polls (R2_LABEL_KICK)
     add_option(SEC_PC, "t_label_kick", "Wake the game when the renderer signals  (performance, test)",
                "The game often waits for the renderer to reach a marker (for example the end of the previous frame) "
