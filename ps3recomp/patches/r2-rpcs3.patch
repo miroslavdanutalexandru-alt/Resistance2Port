@@ -45406,6 +45406,366 @@ index 0000000..caa3dc0
 +	void r2aa_extend_device(VkPhysicalDevice pdev, std::vector<const char*>& extensions,
 +		VkPhysicalDeviceFeatures& features, VkPhysicalDeviceVulkan12Features& vulkan12, VkDeviceCreateInfo& info);
 +}
+diff --git a/rpcs3/Emu/RSX/VK/VKR2WaterNeedle.h b/rpcs3/Emu/RSX/VK/VKR2WaterNeedle.h
+new file mode 100644
+index 0000000..60777e0
+--- /dev/null
++++ b/rpcs3/Emu/RSX/VK/VKR2WaterNeedle.h
+@@ -0,0 +1,354 @@
++#pragma once
++// R2PORT: R2_WATER_NEEDLE_TRACE=1 (default off). Diagnostic for the water "needles" (single vertices of the water grid
++// far above or below their neighbours). Only included by VKVertexBuffers.cpp, after context_accessors.define.h.
++//
++// For every draw whose vertex program is Insomniac's water program (vk_prog->r2_water: VP 19AEA20A78D7D3BA /
++// 2EC9935A2DD7A8DE) it reads attribute v0 of the drawn vertex range straight from guest memory, computes the height
++// the shader computes, h = (v0.z * c399.x + v0.w - c399.y) * c45.y, and finds each vertex's grid neighbours by
++// (v0.x, v0.y) +- one grid step. Logged to logs\run.log:
++//   [water-needle] array ...   once per new (address, format, stride) of v0 (max 256 lines)
++//   [water-needle] NEEDLE ...  a vertex whose height differs by more than R2_WATER_NEEDLE_TRACE_M (default 1.0) from
++//                              every one of its (at least 2) grid neighbours, or is not finite: its index, guest
++//                              address, decoded v0, height, neighbour heights, the raw v0 bytes, whether the bytes
++//                              changed while the draw was being checked, and the last SPU DMA PUT that covered the
++//                              address (SPU id, WWS job overlay and entry pc, host thread, how long before the draw).
++//                              No SPU PUT found = written by the PPU (or longer ago than the last 65536 SPU PUTs).
++//   [water-needle] 5 s ...     water draws, vertices checked and needles found in the last 5 s
++// R2_WATER_NEEDLE_TRACE_MAX = max NEEDLE lines per run (default 3000; 8 per draw).
++
++#include "Emu/RSX/rsx_methods.h"
++#include "Emu/Memory/vm.h"
++#include "../../../../../../include/ps3emu/port_hitch.h"
++
++#include <algorithm>
++#include <atomic>
++#include <bit>
++#include <chrono>
++#include <cmath>
++#include <cstdlib>
++#include <cstring>
++#include <limits>
++#include <unordered_map>
++#include <vector>
++
++#include <Windows.h>
++
++extern "C" void (*g_spu_put_post_hook)(std::uint32_t ea, std::uint32_t size);
++extern "C" void spu_diag_cur_job(std::uint32_t* ovl, std::uint32_t* pc, std::uint32_t* spu);
++
++namespace r2wn
++{
++	inline bool on()
++	{
++		static const bool v = [] { const char* e = std::getenv("R2_WATER_NEEDLE_TRACE"); return e && *e && *e != '0'; }();
++		return v;
++	}
++
++	inline u64 now_us()
++	{
++		return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
++	}
++
++	// ---- SPU DMA PUT ring (many writers, read by the RSX thread on a needle) -------------------------------------
++
++	struct put_ev
++	{
++		u64 t;
++		u32 ea, size, ovl, pc, spu, tid, seq;
++	};
++
++	constexpr u32 c_puts = 65536;
++	inline put_ev s_puts[c_puts];
++	inline std::atomic<u32> s_put_n{0};
++	inline void (*s_prev_post)(std::uint32_t, std::uint32_t) = nullptr;
++
++	inline void spu_put_post(std::uint32_t ea, std::uint32_t size)
++	{
++		if (s_prev_post) s_prev_post(ea, size);
++		if (!size) return;
++		const u32 n = s_put_n.fetch_add(1, std::memory_order_relaxed);
++		put_ev& e = s_puts[n % c_puts];
++		e.seq = 0;
++		e.t = now_us();
++		e.ea = ea;
++		e.size = size;
++		spu_diag_cur_job(&e.ovl, &e.pc, &e.spu);
++		e.tid = GetCurrentThreadId();
++		std::atomic_thread_fence(std::memory_order_release);
++		e.seq = n + 1;
++	}
++
++	inline const bool s_installed = []
++	{
++		if (on())
++		{
++			s_prev_post = g_spu_put_post_hook;
++			g_spu_put_post_hook = spu_put_post;
++			std::fprintf(stderr, "[water-needle] on: tracing water vertex heights and SPU PUTs (R2_WATER_NEEDLE_TRACE)\n");
++		}
++		return true;
++	}();
++
++	// Newest SPU PUT whose range covers [ea, ea + len)
++	inline bool find_writer(u32 ea, u32 len, put_ev& out)
++	{
++		const u32 n = s_put_n.load(std::memory_order_acquire);
++		const u32 span = std::min(n, c_puts);
++		for (u32 k = 0; k < span; ++k)
++		{
++			const u32 i = n - 1 - k;
++			const put_ev& e = s_puts[i % c_puts];
++			if (e.seq != i + 1) continue; // torn or overwritten
++			if (ea >= e.ea && u64{ea} + len <= u64{e.ea} + e.size)
++			{
++				out = e;
++				return e.seq == i + 1;
++			}
++		}
++		return false;
++	}
++
++	// ---- v0 decode (big-endian guest data, RSX vertex formats) ---------------------------------------------------
++
++	inline u32 comp_bytes(rsx::vertex_base_type t)
++	{
++		switch (t)
++		{
++		case rsx::vertex_base_type::f: return 4;
++		case rsx::vertex_base_type::sf:
++		case rsx::vertex_base_type::s1:
++		case rsx::vertex_base_type::s32k: return 2;
++		case rsx::vertex_base_type::ub:
++		case rsx::vertex_base_type::ub256: return 1;
++		case rsx::vertex_base_type::cmp: return 4;
++		}
++		return 0;
++	}
++
++	inline u32 elem_bytes(rsx::vertex_base_type t, u32 size)
++	{
++		return t == rsx::vertex_base_type::cmp ? 4u : comp_bytes(t) * size;
++	}
++
++	inline float half_to_float(u16 h)
++	{
++		const u32 s = (h >> 15) & 1, e = (h >> 10) & 31, m = h & 1023;
++		float v;
++		if (e == 0) v = std::ldexp(static_cast<float>(m), -24);
++		else if (e == 31) v = m ? std::numeric_limits<float>::quiet_NaN() : std::numeric_limits<float>::infinity();
++		else v = std::ldexp(static_cast<float>(m | 1024), static_cast<int>(e) - 25);
++		return s ? -v : v;
++	}
++
++	inline void decode(const u8* p, rsx::vertex_base_type t, u32 size, float out[4])
++	{
++		out[0] = out[1] = out[2] = 0.f;
++		out[3] = 1.f;
++		const auto be16 = [&](u32 i) { return static_cast<u16>(p[i] << 8 | p[i + 1]); };
++		const auto be32 = [&](u32 i) { return u32{p[i]} << 24 | u32{p[i + 1]} << 16 | u32{p[i + 2]} << 8 | p[i + 3]; };
++		if (t == rsx::vertex_base_type::cmp)
++		{
++			const u32 v = be32(0);
++			const auto sx = [](u32 bits, u32 n) { const s32 sh = 32 - n; return static_cast<s32>(bits << sh) >> sh; };
++			out[0] = static_cast<float>(sx(v & 0x7ff, 11)) / 1023.f;
++			out[1] = static_cast<float>(sx((v >> 11) & 0x7ff, 11)) / 1023.f;
++			out[2] = static_cast<float>(sx((v >> 22) & 0x3ff, 10)) / 511.f;
++			return;
++		}
++		for (u32 c = 0; c < size && c < 4; ++c)
++		{
++			switch (t)
++			{
++			case rsx::vertex_base_type::f: out[c] = std::bit_cast<float>(be32(c * 4)); break;
++			case rsx::vertex_base_type::sf: out[c] = half_to_float(be16(c * 2)); break;
++			case rsx::vertex_base_type::s1: out[c] = std::max(static_cast<float>(static_cast<s16>(be16(c * 2))) / 32767.f, -1.f); break;
++			case rsx::vertex_base_type::s32k: out[c] = static_cast<float>(static_cast<s16>(be16(c * 2))); break;
++			case rsx::vertex_base_type::ub: out[c] = p[c] / 255.f; break;
++			case rsx::vertex_base_type::ub256: out[c] = p[c]; break;
++			default: break;
++			}
++		}
++	}
++
++	inline const char* type_name(rsx::vertex_base_type t)
++	{
++		switch (t)
++		{
++		case rsx::vertex_base_type::f: return "f32";
++		case rsx::vertex_base_type::sf: return "f16";
++		case rsx::vertex_base_type::s1: return "s16n";
++		case rsx::vertex_base_type::s32k: return "s16";
++		case rsx::vertex_base_type::ub: return "u8n";
++		case rsx::vertex_base_type::ub256: return "u8";
++		case rsx::vertex_base_type::cmp: return "cmp";
++		}
++		return "?";
++	}
++
++	inline void hex(const u8* p, u32 n, char* out)
++	{
++		static const char d[] = "0123456789ABCDEF";
++		for (u32 i = 0; i < n; ++i) { out[i * 2] = d[p[i] >> 4]; out[i * 2 + 1] = d[p[i] & 15]; }
++		out[n * 2] = 0;
++	}
++
++	// ---- per draw (RSX thread) -------------------------------------------------------------------------------------
++
++	inline void trace_draw(rsx::context* ctx, u32 vertex_base, u32 vertex_count)
++	{
++		static const float thr = [] { const char* e = std::getenv("R2_WATER_NEEDLE_TRACE_M"); const float v = e ? static_cast<float>(std::atof(e)) : 0.f; return v > 0.f ? v : 1.f; }();
++		static const u32 max_lines = [] { const char* e = std::getenv("R2_WATER_NEEDLE_TRACE_MAX"); const int v = e ? std::atoi(e) : 0; return v > 0 ? static_cast<u32>(v) : 3000u; }();
++		static u32 s_lines = 0, s_arrays = 0;
++		static u64 s_draws = 0, s_verts = 0, s_needles = 0, s_t0 = 0, s_draw_no = 0;
++		static std::vector<u64> s_seen_arrays;
++
++		const auto R = REGS(ctx);
++		++s_draw_no;
++		// Another hook installed after ours at static init (R2_FIFO_TRACE): chain in front of it
++		if (g_spu_put_post_hook != spu_put_post)
++		{
++			s_prev_post = g_spu_put_post_hook;
++			g_spu_put_post_hook = spu_put_post;
++		}
++		const u64 t = now_us();
++		if (!s_t0) s_t0 = t;
++		if (t - s_t0 >= 5000000)
++		{
++			port_log_async(1, "[water-needle] 5 s: %llu water draws, %llu vertices checked, %llu needles\n",
++				static_cast<unsigned long long>(s_draws), static_cast<unsigned long long>(s_verts), static_cast<unsigned long long>(s_needles));
++			s_t0 = t;
++			s_draws = s_verts = s_needles = 0;
++		}
++		++s_draws;
++
++		const auto& info = R->vertex_arrays_info[0];
++		const u32 size = info.size();
++		const auto type = info.type();
++		const u32 stride = info.stride();
++		const u32 freq = info.frequency();
++		const u32 eb = size ? elem_bytes(type, size) : 0;
++		const u32 loc = info.offset() >> 31;
++		const u32 off = rsx::get_vertex_offset_from_base(R->vertex_data_base_offset(), info.offset() & 0x7fffffff);
++		const u32 vbase = eb ? rsx::get_address(ctx, off, loc, eb) : 0;
++		const auto& c399 = R->transform_constants[399];
++		const auto& c45 = R->transform_constants[45];
++		const float k0 = std::bit_cast<float>(c399[0]), k1 = std::bit_cast<float>(c399[1]), ks = std::bit_cast<float>(c45[1]);
++
++		const u64 akey = u64{vbase} << 32 ^ u64{stride} << 16 ^ static_cast<u64>(type) << 8 ^ size;
++		if (s_arrays < 256 && std::find(s_seen_arrays.begin(), s_seen_arrays.end(), akey) == s_seen_arrays.end())
++		{
++			s_seen_arrays.push_back(akey);
++			++s_arrays;
++			char others[256];
++			int o = 0;
++			for (u32 a = 1; a < 16 && o < 200; ++a)
++			{
++				const auto& ai = R->vertex_arrays_info[a];
++				if (ai.size())
++					o += std::snprintf(others + o, sizeof(others) - o, " v%u=%s%ux%u/st%u", a, type_name(ai.type()), ai.size(),
++						rsx::get_vertex_offset_from_base(R->vertex_data_base_offset(), ai.offset() & 0x7fffffff), ai.stride());
++			}
++			others[o] = 0;
++			port_log_async(1, "[water-needle] array draw %llu: v0 guest 0x%08X (offset 0x%08X loc %u) %s x%u stride %u freq %u | base index %u range %u+%u | c399 %g %g c45.y %g | other arrays:%s\n",
++				static_cast<unsigned long long>(s_draw_no), vbase, off, loc, size ? type_name(type) : "none", size, stride, freq,
++				R->vertex_data_base_index(), vertex_base, vertex_count, k0, k1, ks, others);
++		}
++
++		if (!vbase || !stride || freq > 1 || size < 2 || vertex_count == 0 || vertex_count > 262144) return;
++		if (!vm::check_addr(vbase + vertex_base * stride, 0, (vertex_count - 1) * stride + eb)) return;
++		if (!std::isfinite(ks) || ks == 0.f) return;
++
++		struct vtx { float v[4]; float h; };
++		std::vector<vtx> vs(vertex_count);
++		std::vector<float> xs, ys;
++		xs.reserve(vertex_count);
++		ys.reserve(vertex_count);
++		for (u32 i = 0; i < vertex_count; ++i)
++		{
++			const u8* p = vm::_ptr<u8>(vbase + (vertex_base + i) * stride);
++			decode(p, type, size, vs[i].v);
++			vs[i].h = (vs[i].v[2] * k0 + vs[i].v[3] - k1) * ks;
++			if (std::isfinite(vs[i].v[0])) xs.push_back(vs[i].v[0]);
++			if (std::isfinite(vs[i].v[1])) ys.push_back(vs[i].v[1]);
++		}
++		s_verts += vertex_count;
++
++		const auto step = [](std::vector<float>& a)
++		{
++			std::sort(a.begin(), a.end());
++			a.erase(std::unique(a.begin(), a.end()), a.end());
++			float s = 0.f;
++			for (usz i = 1; i < a.size(); ++i)
++			{
++				const float d = a[i] - a[i - 1];
++				if (d > 1e-6f && (s == 0.f || d < s)) s = d;
++			}
++			return s;
++		};
++		const float dx = step(xs), dy = step(ys);
++		if (dx == 0.f || dy == 0.f) return;
++
++		const auto key = [&](float x, float y) -> u64
++		{
++			const s64 gx = std::llround(x / dx), gy = std::llround(y / dy);
++			return static_cast<u64>(gx) << 32 ^ static_cast<u32>(gy);
++		};
++		std::unordered_map<u64, u32> grid;
++		grid.reserve(vertex_count * 2);
++		for (u32 i = 0; i < vertex_count; ++i)
++			if (std::isfinite(vs[i].v[0]) && std::isfinite(vs[i].v[1]))
++				grid.emplace(key(vs[i].v[0], vs[i].v[1]), i);
++
++		u32 draw_lines = 0;
++		for (u32 i = 0; i < vertex_count; ++i)
++		{
++			const vtx& a = vs[i];
++			if (!std::isfinite(a.v[0]) || !std::isfinite(a.v[1])) continue;
++			float nh[4];
++			u32 nn = 0;
++			const float off4[4][2] = { { -dx, 0.f }, { dx, 0.f }, { 0.f, -dy }, { 0.f, dy } };
++			for (const auto& d : off4)
++			{
++				const auto it = grid.find(key(a.v[0] + d[0], a.v[1] + d[1]));
++				if (it != grid.end() && it->second != i) nh[nn++] = vs[it->second].h;
++			}
++			bool needle = !std::isfinite(a.h);
++			if (!needle && nn >= 2)
++			{
++				float dev = 3.0e38f;
++				for (u32 k = 0; k < nn; ++k) dev = std::min(dev, std::isfinite(nh[k]) ? std::abs(a.h - nh[k]) : 3.0e38f);
++				needle = dev > thr;
++			}
++			if (!needle) continue;
++			++s_needles;
++			if (s_lines >= max_lines || draw_lines >= 8) continue;
++			++s_lines;
++			++draw_lines;
++
++			const u32 ea = vbase + (vertex_base + i) * stride;
++			u8 raw[16];
++			const u32 rn = std::min(eb, 16u);
++			std::memcpy(raw, vm::_ptr<u8>(ea), rn);
++			// The decode above read the same bytes at the start of the check: different now = written during the draw
++			float again[4];
++			decode(raw, type, size, again);
++			const bool changed = std::memcmp(again, a.v, sizeof(again)) != 0;
++			char hx[40];
++			hex(raw, rn, hx);
++			char nb[96];
++			int o = 0;
++			for (u32 k = 0; k < nn; ++k) o += std::snprintf(nb + o, sizeof(nb) - o, "%s%.3f", k ? "," : "", nh[k]);
++			nb[o] = 0;
++			put_ev w{};
++			char wr[160];
++			if (find_writer(ea, rn, w))
++				std::snprintf(wr, sizeof(wr), "SPU PUT ea 0x%08X+0x%X by spu%u job ovl %d pc 0x%08X (thread %u), %.3f ms before this check",
++					w.ea, w.size, w.spu, static_cast<int>(w.ovl), w.pc, w.tid, static_cast<double>(static_cast<s64>(now_us() - w.t)) / 1000.0);
++			else
++				std::snprintf(wr, sizeof(wr), "no SPU PUT in the last %u covers it (PPU write or older)", c_puts);
++			port_log_async(1, "[water-needle] NEEDLE draw %llu index %u (vertex %u) ea 0x%08X: v0 %g %g %g %g h %.3f nb [%s] raw %s%s | %s\n",
++				static_cast<unsigned long long>(s_draw_no), vertex_base + i, i, ea, a.v[0], a.v[1], a.v[2], a.v[3], a.h, nb, hx,
++				changed ? " CHANGED during check" : "", wr);
++		}
++	}
++}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2XeSS.cpp b/rpcs3/Emu/RSX/VK/VKR2XeSS.cpp
 new file mode 100644
 index 0000000..c4ab056
@@ -53586,10 +53946,10 @@ index 597de75..04e03c2 100644
  		using baseclass::texture_cache;
  
 diff --git a/rpcs3/Emu/RSX/VK/VKVertexBuffers.cpp b/rpcs3/Emu/RSX/VK/VKVertexBuffers.cpp
-index 72342f9..ff265f8 100644
+index 72342f9..2c48c0b 100644
 --- a/rpcs3/Emu/RSX/VK/VKVertexBuffers.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKVertexBuffers.cpp
-@@ -3,6 +3,11 @@
+@@ -3,13 +3,26 @@
  #include "../Common/BufferUtils.h"
  #include "../rsx_methods.h"
  #include "vkutils/buffer_object.h"
@@ -53601,7 +53961,8 @@ index 72342f9..ff265f8 100644
  
  #include <span>
  
-@@ -10,6 +15,13 @@
+ #include "Emu/RSX/NV47/HW/context_accessors.define.h"
++#include "VKR2WaterNeedle.h" // R2PORT: R2_WATER_NEEDLE_TRACE
  
  namespace vk
  {
@@ -53615,7 +53976,7 @@ index 72342f9..ff265f8 100644
  	std::pair<VkPrimitiveTopology, bool> get_appropriate_topology(rsx::primitive_type mode)
  	{
  		switch (mode)
-@@ -138,6 +150,39 @@ namespace
+@@ -138,6 +151,39 @@ namespace
  
  			if (emulate_restart) upload_size *= 2;
  
@@ -53655,7 +54016,7 @@ index 72342f9..ff265f8 100644
  			VkDeviceSize offset_in_index_buffer = m_index_buffer_ring_info.alloc<64>(upload_size);
  			void* buf = m_index_buffer_ring_info.map(offset_in_index_buffer, upload_size);
  
-@@ -187,6 +232,13 @@ namespace
+@@ -187,6 +233,13 @@ namespace
  
  			m_index_buffer_ring_info.unmap();
  
@@ -53669,7 +54030,16 @@ index 72342f9..ff265f8 100644
  			std::optional<std::tuple<VkDeviceSize, VkIndexType>> index_info =
  				std::make_tuple(offset_in_index_buffer, vk::get_index_type(index_type));
  
-@@ -240,6 +292,14 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
+@@ -235,11 +288,23 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
+ 		index_base = result.min_index;
+ 	}
+ 
++	// R2PORT: R2_WATER_NEEDLE_TRACE (VKR2WaterNeedle.h, default off)
++	if (r2wn::on() && m_vertex_prog && m_vertex_prog->r2_water)
++		r2wn::trace_draw(m_ctx, vertex_base, vertex_count);
++
+ 	//Do actual vertex upload
+ 	auto required = RSX(m_ctx)->draw_processor()->calculate_memory_requirements(m_vertex_layout, vertex_base, vertex_count);
  	u32 persistent_range_base = -1, volatile_range_base = -1;
  	usz persistent_offset = -1, volatile_offset = -1;
  
@@ -53684,7 +54054,7 @@ index 72342f9..ff265f8 100644
  	if (required.first > 0)
  	{
  		//Check if cacheable
-@@ -251,7 +311,10 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
+@@ -251,7 +316,10 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
  
  		m_ctx->stats.vertex_cache_request_count++;
  
@@ -53696,7 +54066,7 @@ index 72342f9..ff265f8 100644
  			REGS(m_ctx)->current_draw_clause.command != rsx::draw_command::inlined_array)
  		{
  			const auto data_offset = (vertex_base * m_vertex_layout.interleaved_blocks[0]->attribute_stride);
-@@ -269,6 +332,42 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
+@@ -269,6 +337,42 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
  				to_store = true;
  			}
  		}
@@ -53739,7 +54109,7 @@ index 72342f9..ff265f8 100644
  
  		if (!in_cache)
  		{
-@@ -276,6 +375,7 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
+@@ -276,6 +380,7 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
  
  			persistent_offset = static_cast<u32>(m_attrib_ring_info.alloc<256>(required.first));
  			persistent_range_base = static_cast<u32>(persistent_offset);
@@ -53747,7 +54117,7 @@ index 72342f9..ff265f8 100644
  
  			if (to_store)
  			{
-@@ -291,6 +391,54 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
+@@ -291,6 +396,54 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
  		volatile_range_base = static_cast<u32>(volatile_offset);
  	}
  
@@ -53802,7 +54172,7 @@ index 72342f9..ff265f8 100644
  	//Write all the data once if possible
  	if (required.first && required.second && volatile_offset > persistent_offset)
  	{
-@@ -300,6 +448,12 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
+@@ -300,6 +453,12 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
  		const usz volatile_offset_in_block = volatile_offset - persistent_offset;
  
  		void *block_mapping = m_attrib_ring_info.map(persistent_offset, block_size);
@@ -53815,7 +54185,7 @@ index 72342f9..ff265f8 100644
  		RSX(m_ctx)->draw_processor()->write_vertex_data_to_memory(m_vertex_layout, vertex_base, vertex_count, block_mapping, static_cast<char*>(block_mapping) + volatile_offset_in_block);
  		m_attrib_ring_info.unmap();
  	}
-@@ -308,6 +462,9 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
+@@ -308,6 +467,9 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
  		if (required.first > 0 && persistent_offset != umax)
  		{
  			void *persistent_mapping = m_attrib_ring_info.map(persistent_offset, required.first);
@@ -53825,7 +54195,7 @@ index 72342f9..ff265f8 100644
  			RSX(m_ctx)->draw_processor()->write_vertex_data_to_memory(m_vertex_layout, vertex_base, vertex_count, persistent_mapping, nullptr);
  			m_attrib_ring_info.unmap();
  		}
-@@ -342,6 +499,7 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
+@@ -342,6 +504,7 @@ vk::vertex_upload_info VKGSRender::upload_vertex_data()
  		m_raster_env_buffer_info = { *m_raster_env_ring_info.heap, 0, VK_WHOLE_SIZE };
  		m_vertex_layout_stream_info = { *m_vertex_layout_ring_info.heap, 0, VK_WHOLE_SIZE };
  		m_fragment_constants_buffer_info = { *m_fragment_constants_ring_info.heap, 0, VK_WHOLE_SIZE };

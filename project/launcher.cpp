@@ -891,6 +891,13 @@ static void register_testing_options()
                "logs\\run.log every 5 s (milliseconds per frame and water draws per frame). Turns GPU timing on for "
                "the run. Changes nothing in the game. Off: not measured.",
                "R2_WATER_DIAG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    // VKR2WaterNeedle.h R2_WATER_NEEDLE_TRACE
+    add_option(SEC_PC, "t_water_needle", "Diagnostic: water needle trace  (writes to the log)",
+               "For the water surfaces, checks every water point the game sends to the graphics card and writes a "
+               "'[water-needle]' line to logs\\run.log for each point that sticks out more than 1 m from the points "
+               "around it (the 'needles'), with its raw data and which SPU job wrote it last, plus a summary every 5 s. "
+               "Changes nothing on screen; can cost a few fps near large water. Off: nothing checked.",
+               "R2_WATER_NEEDLE_TRACE", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
     // port_hitch.h R2_OFFCPU
     add_option(SEC_PC, "t_offcpu", "Game-thread wait breakdown",
                "Needs Hitch log On. Adds an [offcpu] line under each slow frame and every 5 s in logs\\run.log: how "
