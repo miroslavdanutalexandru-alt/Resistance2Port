@@ -43,6 +43,11 @@
  *                         native: same registers, thread yield + pause instead
  *                         of spinning (r2_native_fill.c). OFF by default:
  *                         R2_NATIVE_JOBS_DELAY=1 (or mask bit 13).
+ *   R2NJ_K_C91A_MARK      jobmod_c91a4ce8a816_e8260 (img 225) 0x93B0 (bit 14):
+ *                         per cell of a rows x cols byte grid, P = i*C + j*A + B
+ *                         (fma), byte |= 0x80 unless P.x / P.z lie inside the box
+ *                         $r3 / $r4 grown by 1.1 * radius. AVX2, 8 cells per step.
+ *                         Switch R2_NATIVE_JOBS_C91A (0/1, overrides the mask bit).
  *   Kernel bits 0..6 and 8..12 are on by default: byte-exact on the offline
  *   fuzz (tools/native_jobs_test: lifted vs native, whole LS + registers;
  *   dd413 0x4030 also on replayed real inputs; bit 6, the 029d memcpy at
@@ -81,6 +86,7 @@
  *                            mask = on; [native] line: water-jobs).
  *   R2_NATIVE_JOBS_FILL=1    adds kernel 7 (rawprogB memset) to the mask.
  *   R2_NATIVE_JOBS_DELAY=1   adds kernel 13 (543fe/b50019 delay yield) to the mask.
+ *   R2_NATIVE_JOBS_C91A=1    adds kernel 14 (c91a 0x93B0 grid marking) to the mask; 0 removes it.
  *   R2_NATIVE_JOBS_STATS=1   periodic per-kernel counters on stderr.
  *   R2_NATIVE_JOBS_WHY=1     with STATS: FFT-stage decline reasons on the
  *                            stats line (why: nofma / args / table).
@@ -119,6 +125,7 @@ enum {
     R2NJ_K_4154_FFT_COL0,    /* 4154 0x47B0: column stage of the other 0x9F70 path */
     R2NJ_K_4154_COMPACT,     /* 4154 0x9CBC: in-place even-word compaction loop in 0x9A88 */
     R2NJ_K_DELAY_48F0,       /* 543fe / b50019 0x48F0: busy delay -> yield (r2_native_fill.c; R2_NATIVE_JOBS_DELAY=1) */
+    R2NJ_K_C91A_MARK,        /* c91a4ce8a816 (img 225) 0x93B0: grid-cell marking (R2_NATIVE_JOBS_C91A) */
     R2NJ_K_COUNT
 };
 
@@ -148,6 +155,7 @@ int r2nj_4154_fft_4d88(uint8_t* ls, u128* gpr);
 int r2nj_4154_fft_4430(uint8_t* ls, u128* gpr);
 int r2nj_4154_fft_4030(uint8_t* ls, u128* gpr);
 int r2nj_4154_fft_47b0(uint8_t* ls, u128* gpr);
+int r2nj_c91a_mark(uint8_t* ls, u128* gpr);
 /* 4154 0x9CBC compaction: LS word base + 4i = word base + 8i for
  * i = 0 .. k-1, k = (end - base) / 8 - 1 (the lifted loop then runs its
  * last iteration itself). Returns k, or 0 = declined (nothing written). */

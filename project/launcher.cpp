@@ -524,6 +524,11 @@ static void register_testing_options()
                "wait lets the processor run other threads (such as the game thread) for about the same time. Off: "
                "they spin as before.",
                "R2_NATIVE_JOBS_DELAY", { {"Off  (old behaviour)", ""}, {"On  (new, experimental)", "1"} }, 0);
+    add_option(SEC_PC, "t_jobc91a", "Native SPU water-grid job  (performance, experimental)",
+               "The second-heaviest SPU job (a water job) spends a sixth of its time marking a grid of cells one "
+               "by one. On: a PC routine marks 8 cells at a time with the same result (it checks itself against "
+               "the original code and turns itself off if they ever differ). Off: the translated PS3 code runs as before.",
+               "R2_NATIVE_JOBS_C91A", { {"Off  (old behaviour)", ""}, {"On  (new, experimental)", "1"} }, 0);
     add_option(SEC_PC, "t_usleep_hold", "Main thread waits for SPU jobs in one go  (experimental)",
                "The main thread's wait for SPU jobs stays asleep (re-checking every 0.128 ms itself) instead of going "
                "back to the game after every 0.128 ms. Less CPU churn. Off: the old short waits.",

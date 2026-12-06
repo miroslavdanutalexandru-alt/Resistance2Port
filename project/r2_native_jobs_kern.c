@@ -699,6 +699,69 @@ uint32_t r2nj_4154_compact_ls(uint8_t* ls, uint32_t base, uint32_t end)
     for (; i < k; i++) memcpy(p + 4u * i, p + 8u * i, 4);
     return k;
 }
+
+/* ======================================================================
+ * c91a4ce8a816 (img 225, water family) 0x93B0 -- grid-cell marking.
+ * In:  $r3 box min, $r4 box max (words 0 and 2 = x and z).
+ * LS:  0x35430 radius, 0x35340 / 0x35350 / 0x35360 = B / A / C (float4),
+ *      0x353F0 rows, 0x353E0 cols (word 0, signed), 0x35470 byte-grid base.
+ * d = fm(radius, 1.1f), or fm(fm(radius, sqrt 2), 1.1f) when (0x35420 & 1)
+ * (brhnz tests the preferred halfword, bytes 2..3, of ceqbi/xsbh).
+ * Cell (i, j): P = fma(i, C, fma(j, A, B)); unless
+ *      x0 - d < P.x < x1 + d  and  z0 - d < P.z < z1 + d   (fcgt, lane 0 / 2)
+ * the grid byte base + i*cols + j gets |= 0x80. Returns $r3 = 1.
+ * The lifted loop re-reads rows / cols / base / A / B / C every iteration;
+ * the native one reads them once, so it declines when the grid could
+ * overwrite them (0x35340..0x3547F) or run past LS. */
+static inline uint32_t nj_ldw(const uint8_t* ls, uint32_t a)
+{ uint32_t v; memcpy(&v, ls + a, 4); return __builtin_bswap32(v); }
+static inline __m256 nj_bcw(uint32_t w) { return nj_xf_in(_mm256_set1_epi32((int)w)); }
+int r2nj_c91a_mark(uint8_t* ls, u128* gpr)
+{
+    const int32_t rows = (int32_t)nj_ldw(ls, 0x353F0u), cols = (int32_t)nj_ldw(ls, 0x353E0u);
+    if (rows > 0 && cols > 0) {
+        const uint32_t base = nj_ldw(ls, 0x35470u);
+        const uint64_t n = (uint64_t)(uint32_t)rows * (uint32_t)cols;
+        if (base >= R2NJ_LS_SIZE || n > R2NJ_LS_SIZE - base) return 0;
+        if (base < 0x35480u && base + n > 0x35340u) return 0;
+        __m256 d = nj_bcw(nj_ldw(ls, 0x35430u));
+        if (nj_ldw(ls, 0x35420u) & 1u) d = nj_xf_out(_mm256_mul_ps(d, nj_bcw(0x3FB504F3u)));   /* * sqrt(2) */
+        d = nj_xf_out(_mm256_mul_ps(d, nj_bcw(0x3F8CCCCCu)));
+        const __m256 xhi = nj_fa(d, nj_bcw(gpr[4]._u32[0]));                         /* S_13 */
+        const __m256 zhi = nj_fa(d, nj_bcw(gpr[4]._u32[2]));                         /* S_15 */
+        const __m256 xlo = nj_xf_out(_mm256_sub_ps(nj_bcw(gpr[3]._u32[0]), d));      /* S_14 */
+        const __m256 zlo = nj_xf_out(_mm256_sub_ps(nj_bcw(gpr[3]._u32[2]), d));      /* S_12 */
+        const __m256 b0 = nj_bcw(nj_ldw(ls, 0x35340u)), b2 = nj_bcw(nj_ldw(ls, 0x35348u));
+        const __m256 a0 = nj_bcw(nj_ldw(ls, 0x35350u)), a2 = nj_bcw(nj_ldw(ls, 0x35358u));
+        const __m256 c0 = nj_bcw(nj_ldw(ls, 0x35360u)), c2 = nj_bcw(nj_ldw(ls, 0x35368u));
+        const __m256i step = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+        const __m128i hb = _mm_set1_epi8((char)0x80);
+        uint8_t* row = ls + base;
+        for (int32_t i = 0; i < rows; i++, row += cols) {
+            /* i, j < 2^18 here: csflt(., 155) is exact */
+            const __m256 fi = _mm256_set1_ps((float)i);
+            for (int32_t j = 0; j < cols; j += 8) {
+                const __m256 fj = _mm256_cvtepi32_ps(_mm256_add_epi32(_mm256_set1_epi32(j), step));
+                const __m256 p0 = nj_fma(fi, c0, nj_fma(fj, a0, b0));
+                const __m256 p2 = nj_fma(fi, c2, nj_fma(fj, a2, b2));
+                const __m256i in = _mm256_and_si256(_mm256_and_si256(nj_fcgt(zhi, p2), nj_fcgt(p2, zlo)),
+                                                    _mm256_and_si256(nj_fcgt(xhi, p0), nj_fcgt(p0, xlo)));
+                const __m128i w = _mm_packs_epi32(_mm256_castsi256_si128(in), _mm256_extracti128_si256(in, 1));
+                const __m128i mk = _mm_andnot_si128(_mm_packs_epi16(w, w), hb);   /* 0x80 where outside */
+                if (cols - j >= 8) {
+                    const __m128i v = _mm_loadl_epi64((const __m128i*)(row + j));
+                    _mm_storel_epi64((__m128i*)(row + j), _mm_or_si128(v, mk));
+                } else {
+                    uint8_t t[16];
+                    _mm_storeu_si128((__m128i*)t, mk);
+                    for (int32_t q = 0; q < cols - j; q++) row[j + q] |= t[q];
+                }
+            }
+        }
+    }
+    for (int w = 0; w < 4; w++) gpr[3]._u32[w] = 1u;
+    return 1;
+}
 #else
 /* baseline build (PORT_SPU_AVX2=OFF, no /arch:AVX2): the kernels are
  * AVX2-only (the lifted code there uses the exact soft-float helpers, which
@@ -714,6 +777,7 @@ int r2nj_4154_fft_4430(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; 
 int r2nj_4154_fft_4030(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 int r2nj_4154_fft_47b0(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 uint32_t r2nj_4154_compact_ls(uint8_t* ls, uint32_t base, uint32_t end) { (void)ls; (void)base; (void)end; return 0; }
+int r2nj_c91a_mark(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 #endif
 
 /* ======================================================================
@@ -771,6 +835,7 @@ static int nj_kernel_run(int k, uint8_t* ls, u128* gpr)
     case R2NJ_K_4154_FFT_ROW:  return r2nj_4154_fft_4430(ls, gpr);
     case R2NJ_K_4154_FFT_ROW0: return r2nj_4154_fft_4030(ls, gpr);
     case R2NJ_K_4154_FFT_COL0: return r2nj_4154_fft_47b0(ls, gpr);
+    case R2NJ_K_C91A_MARK:     return r2nj_c91a_mark(ls, gpr);
     default:                  return 0;
     }
 }
@@ -821,12 +886,12 @@ int r2nj_fft_decline_reason(int k, const u128* gpr)
 const char* r2nj_kernel_name(int k)
 {
     static const char* const n[R2NJ_K_COUNT] = { "dd413_xform4", "edge_zlib", "7db0_grad", "7db0_upblend", "4154_phasor", "dd413_cull", "029d_memcpy", "rawb_memset",
-                                                        "4154_fft_col", "4154_fft_row", "4154_fft_row0", "4154_fft_col0", "4154_compact", "delay_48f0" };
+                                                        "4154_fft_col", "4154_fft_row", "4154_fft_row0", "4154_fft_col0", "4154_compact", "delay_48f0", "c91a_mark" };
     return (unsigned)k < R2NJ_K_COUNT ? n[k] : "?";
 }
 uint32_t r2nj_kernel_entry(int k)
 {
-    static const uint32_t e[R2NJ_K_COUNT] = { 0x4030u, 0x8240u, 0x9440u, 0xAC48u, 0x81C0u, 0x42E0u, 0x1DF90u, 0x13AE8u, 0x4D88u, 0x4430u, 0x4030u, 0x47B0u, 0x9CBCu, 0x48F0u };
+    static const uint32_t e[R2NJ_K_COUNT] = { 0x4030u, 0x8240u, 0x9440u, 0xAC48u, 0x81C0u, 0x42E0u, 0x1DF90u, 0x13AE8u, 0x4D88u, 0x4430u, 0x4030u, 0x47B0u, 0x9CBCu, 0x48F0u, 0x93B0u };
     return (unsigned)k < R2NJ_K_COUNT ? e[k] : 0;
 }
 /* No caller reads a volatile register these routines leave behind
@@ -846,6 +911,8 @@ uint64_t r2nj_kernel_outregs(int k)
     /* rawprogB 0x13AE8 runs on to its return: every register it writes */
     case R2NJ_K_RAWB_MEMSET: return (1ull << 2) | (1ull << 3) | (1ull << 6) | (0x1Full << 16);
     case R2NJ_K_DELAY_48F0: return 1ull << 3;
+    /* c91a 0x93B0 returns 1 in $r3; both callers (0xAE4C, 0xB530) read only $r3 and reload the rest */
+    case R2NJ_K_C91A_MARK: return 1ull << 3;
 #if defined(__AVX2__) && defined(__FMA__)
     case R2NJ_K_4154_FFT_COL:  return R2NJ_FFT_4D88_OUTREGS;
     case R2NJ_K_4154_FFT_ROW:  return R2NJ_FFT_4430_OUTREGS;
