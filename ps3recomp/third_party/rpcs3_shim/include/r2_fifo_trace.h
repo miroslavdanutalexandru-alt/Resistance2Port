@@ -12,6 +12,12 @@
 namespace r2ft
 {
 	extern bool g_on;
+	// R2_DIAG_TRACE=1: fills, GET moves, SPU PUTs into IO memory and HLE GCM writes are recorded (not every header:
+	// g_on, and with it the direct FIFO path, stays as configured) for on_stall()'s dump
+	extern bool g_light;
+
+	// R2_DIAG_TRACE: [rsx-stall] dump (logs\fifo_trace\rsx_stall_N.txt); returns the path ("" if none written)
+	const char* on_stall(std::uint32_t get, std::uint32_t pos, std::uint32_t last_cmd, const char* flow_rings);
 
 	std::uint64_t fill_begin();
 	void on_fill(std::uint64_t t0, std::uint32_t addr, std::uint32_t put, std::uint32_t cache_addr, std::uint32_t cache_size,

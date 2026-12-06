@@ -1607,6 +1607,9 @@ namespace
 	}
 }
 
+std::string r2_fifo_flow_rings(); // RSXFIFO.cpp (R2_DIAG_TRACE)
+namespace r2ft { const char* on_stall(std::uint32_t get, std::uint32_t pos, std::uint32_t last_cmd, const char* flow_rings); } // rpcs3_shim
+
 extern "C" int r2rsx_stall_poll(unsigned stall_ms, int may_report, char* out, unsigned cap)
 {
 	static u32 s_get = umax;
@@ -1675,6 +1678,32 @@ extern "C" int r2rsx_stall_poll(unsigned stall_ms, int may_report, char* out, un
 		u32 w0 = 0;
 		if (r2_stall_read_io(at, w0)) { o += " = "; r2_stall_decode(w0, o); }
 		if (pos == get) break;
+	}
+	// R2_DIAG_TRACE: the 16 words either side of GET (decoded control words, JUMP-to-self marked), the FIFO flow rings
+	// and a file with the recent fills / GET moves / SPU PUTs into IO memory / HLE GCM writes (who wrote the words)
+	static const bool s_diag = [] { const char* e = std::getenv("R2_DIAG_TRACE"); return e && *e && *e != '0'; }();
+	if (s_diag)
+	{
+		std::string w = "[rsx-stall] diag: words GET-0x40..GET+0x40:";
+		for (u32 i = 0; i < 32; i++)
+		{
+			const u32 at = get - 0x40 + i * 4;
+			u32 v = 0;
+			if (!r2_stall_read_io(at, v)) { fmt::append(w, " %x:(unmapped)", at); continue; }
+			fmt::append(w, "%s%x:%08x", at == get ? " >" : " ", at, v);
+			if ((v & 3) == 1 || (v & 0xe0000003) == 0x20000000 || (v & 3) == 2 || (v & 0xffff0003) == 0x00020000)
+			{
+				const u32 to = (v & 3) == 1 || (v & 3) == 2 ? (v & ~3u) : (v & 0x1ffffffc);
+				w += "(";
+				r2_stall_decode(v, w);
+				w += to == at && (v & 3) != 2 && (v & 0xffff0003) != 0x00020000 ? ", TO ITSELF: parked slot)" : ")";
+			}
+		}
+		std::fprintf(stderr, "%s\n", w.c_str());
+		const std::string rings = r2_fifo_flow_rings();
+		std::fprintf(stderr, "[rsx-stall] diag: %s\n", rings.c_str());
+		const char* path = r2ft::on_stall(get, pos, f->last_cmd(), rings.c_str());
+		if (path && *path) fmt::append(o, " | diag dump %s", path);
 	}
 	std::snprintf(out, cap, "%s", o.c_str());
 	return 1;
