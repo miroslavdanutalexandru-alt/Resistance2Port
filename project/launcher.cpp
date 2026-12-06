@@ -771,6 +771,14 @@ static void register_testing_options()
                "in and out. Exact: the game waits for the current answer; stops that popping but costs frame rate in "
                "busy scenes.",
                "R2_ZCULL", { {"Fast (default)", ""}, {"Exact (stops popping, slower)", "sync"} }, 0);
+    // RSXThread.cpp (patch): R2_ZCULL_EXACTFAST
+    add_option(SEC_PC, "t_zcull_exactfast", "Visibility checks: exact without the slowdown  (stops popping)",
+               "With Background object visibility checks: Fast, the renderer told the game \"done\" before the hidden-object "
+               "answers in front of that signal were written, so the game could read last frame's answers and distant "
+               "objects popped in and out. On: the \"done\" signal waits for those answers, as Exact does, but the renderer "
+               "no longer stops at every frame to wait for the graphics card; it only waits when the game itself waits for "
+               "that signal. Same results as Exact at about the speed of Fast. Off: the old Fast behaviour.",
+               "R2_ZCULL_EXACTFAST", { {"On", ""}, {"Off", "0"} }, 0);
     // RSXZCULL.cpp / VKShaderInterpreter.cpp / FragmentInterpreter.glsl (patch): RSX_ZCULL_20198 (RPCS3 PR #20198)
     add_option(SEC_PC, "t_zcull_20198", "Visibility check and shader interpreter fixes  (RPCS3 #20198)",
                "Two fixes from RPCS3. Visibility checks: when the game reads a result that is still on its way, the "
