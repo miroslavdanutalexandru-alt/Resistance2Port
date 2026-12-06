@@ -33096,10 +33096,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..75ace05
+index 0000000..6e056d4
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12990 @@
+@@ -0,0 +1,13148 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -33628,6 +33628,9 @@ index 0000000..75ace05
 +		// RSX_DLSS_OBJMV_EXACT_REF result). Programs are trusted after 8 full checks agreed that their rows are the camera
 +		// alone (not a combined world-view-projection).
 +		bool om_fast_static = true;
++		// R2_OBJMV_CACHE (default 1, 0 = off): om_classify's per-candidate work that does not depend on the current draw
++		// (a previous-frame occurrence's screen transform and sample points, a key's occurrence list) once per frame
++		bool om_cache = true;
 +		// RSX_AA_OBJMV_DEFER (default 1, 0 = off; 2 = classify at the flip on the render thread): a matched rigid draw that was static last frame (paired, no own motion, no
 +		// deform, no history slot) is taken as static at draw time (no history copy, no velocity pass) and classified after
 +		// the scene on a worker thread. Moving last frame -> classified at draw time as before. "late-start": predicted
@@ -34023,6 +34026,7 @@ index 0000000..75ace05
 +		if (const char* e = std::getenv("RSX_AA_VOTE_OBJECT"); e && *e) r.vote_object = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_AA_EVALS_NOWRITE"); e && *e) r.evals_nowrite = std::max(-1, std::min(4096, std::atoi(e)));
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_FAST_STATIC"); e && *e) r.om_fast_static = std::atoi(e) != 0;
++		if (const char* e = std::getenv("R2_OBJMV_CACHE"); e && *e) r.om_cache = *e != '0';
 +		if (const char* e = std::getenv("RSX_AA_OBJMV_DEFER"); e && *e) r.om_defer = std::clamp(std::atoi(e), 0, 2);
 +		if (const char* e = std::getenv("RSX_AA_OBJMV_DEFER_HIST"); e && *e) r.om_defer_hist = *e != '0';
 +		if (const char* e = std::getenv("RSX_AA_OBJMV_DEFER_HOLD"); e && *e) r.om_defer_hold = static_cast<u32>(std::clamp(std::atoi(e), 0, 250));
@@ -36802,6 +36806,134 @@ index 0000000..75ace05
 +		}
 +	};
 +
++	// One sample point through a screen transform (om_pick_nearest's dist; shared by the cached and the direct path so
++	// both run the same floating-point expression)
++	inline void om_xform_pt(const m4& B, const double* pt, double* a)
++	{
++		for (int r = 0; r < 4; ++r)
++			a[r] = B.m[r][0] * pt[0] + B.m[r][1] * pt[1] + B.m[r][2] * pt[2] + B.m[r][3] * pt[3];
++	}
++
++	// R2_OBJMV_CACHE: om_classify work that depends on previous-frame data only, done once per frame instead of once per
++	// candidate comparison. Valid while prev_F / prev_S stay the same: om_cache_flip at the flip's swap starts a new
++	// generation. A previous-frame entry's matrix is final once resolved (state 1), only those are cached. Used from the
++	// serialized classify path (lane helper or inline after a join), like the g_r2 counters it updates.
++	constexpr double om_pts0[4][4] = { {0, 0, 0, 1}, {1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1} };
++	struct om_cache_t
++	{
++		struct proj { u32 gen = 0; m4 B; double a[4][4]; };
++		u32 gen = 1;
++		u32 sp_gen = 0;
++		m4 Sp;
++		std::vector<proj> p;       // per prev_F entry: Sp * M and om_pts0 through it
++		flat_map<om_map_n> occ[2]; // om_prev kbase / prev_loose lkbase -> offset into list + 1
++		std::vector<u32> list;     // per base: count, then the entries of ordinals 0 .. count - 1
++		u64 proj_hits = 0, proj_miss = 0, occ_hits = 0, occ_miss = 0;
++	};
++	om_cache_t g_omc;
++
++	void om_cache_flip()
++	{
++		auto& c = g_omc;
++		if (++c.gen == 0)
++		{
++			for (auto& x : c.p) x.gen = 0;
++			c.gen = 1;
++		}
++		c.occ[0].clear();
++		c.occ[1].clear();
++		c.list.clear();
++	}
++
++	// The screen transform of last frame's camera (om_pick_nearest's Sp)
++	const m4& om_prev_screen(m4& tmp)
++	{
++		const auto& st = g_r2;
++		if (!r2cfg().om_cache)
++		{
++			tmp = st.prev_S.valid ? m4_screen(st.prev_S) : m4_identity();
++			return tmp;
++		}
++		auto& c = g_omc;
++		if (c.sp_gen != c.gen)
++		{
++			c.Sp = st.prev_S.valid ? m4_screen(st.prev_S) : m4_identity();
++			c.sp_gen = c.gen;
++		}
++		return c.Sp;
++	}
++
++	// Sp * prev_F.e[q].M and om_pts0 through it, or nullptr (switch off / not resolved: the caller computes them)
++	const om_cache_t::proj* om_prev_proj(u32 q, const m4& Sp)
++	{
++		const auto& st = g_r2;
++		if (!r2cfg().om_cache || q >= st.prev_F.e.size() || st.prev_F.e[q].state != 1) return nullptr;
++		auto& c = g_omc;
++		if (c.p.size() < st.prev_F.e.size()) c.p.resize(st.prev_F.e.size());
++		auto& x = c.p[q];
++		if (x.gen != c.gen)
++		{
++			x.B = m4_mul(Sp, st.prev_F.e[q].M);
++			for (int k = 0; k < 4; ++k) om_xform_pt(x.B, om_pts0[k], x.a[k]);
++			x.gen = c.gen;
++			c.proj_miss++;
++		}
++		else c.proj_hits++;
++		return &x;
++	}
++
++	// The previous-frame entries of a key base by ordinal: map.find(mix64(base, k), false), identical results. With
++	// R2_OBJMV_CACHE the run of ordinals 0 .. (first miss or 64) is looked up once per frame and base.
++	struct om_occ
++	{
++		flat_map<om_map_n>& map;
++		u64 base;
++		u32 off = 0, n = 0;
++		bool cached = false;
++		om_occ(int which, flat_map<om_map_n>& m, u64 b) : map(m), base(b)
++		{
++			if (!r2cfg().om_cache) return;
++			auto& c = g_omc;
++			u32* slot = c.occ[which].find(b, true);
++			if (!slot) return; // table full: direct lookups
++			if (!*slot)
++			{
++				const usz o = c.list.size();
++				c.list.push_back(0);
++				for (u32 k = 0; k < 64; ++k)
++				{
++					const u32* qq = m.find(mix64(b, k), false);
++					if (!qq) break;
++					c.list.push_back(*qq);
++				}
++				c.list[o] = static_cast<u32>(c.list.size() - o - 1);
++				*slot = static_cast<u32>(o + 1);
++				c.occ_miss++;
++			}
++			else c.occ_hits++;
++			off = *slot;
++			n = g_omc.list[off - 1];
++			cached = true;
++		}
++		// entry of ordinal k (nullptr: none)
++		bool at(u32 k, u32& v) const
++		{
++			if (cached)
++			{
++				if (k < n)
++				{
++					v = g_omc.list[off + k];
++					return true;
++				}
++				if (k == n && n < 64) return false; // the run ended at the first missing ordinal
++			}
++			const u32* qq = map.find(mix64(base, k), false);
++			if (!qq) return false;
++			v = *qq;
++			return true;
++		}
++	};
++
 +	// Extract (once) the matrix of a captured draw. 'before' is the previous entry of the same frame: identical
 +	// inputs give the identical matrix, so its result is reused.
 +	bool resolve_entry(mvp_frame& f, u32 index)
@@ -37390,7 +37522,8 @@ index 0000000..75ace05
 +	{
 +		const om_step_scope osp(osp_pick_nearest);
 +		auto& st = g_r2;
-+		const m4 Sp = st.prev_S.valid ? m4_screen(st.prev_S) : m4_identity();
++		m4 sp_tmp;
++		const m4& Sp = om_prev_screen(sp_tmp);
 +		const m4 A = m4_mul(Sp, Rref);
 +		// object-space sample points (homogeneous): the origin and the unit axes
 +		constexpr int kmax = 5;
@@ -37411,19 +37544,24 @@ index 0000000..75ace05
 +			}
 +		};
 +		refs();
-+		// largest screen distance (fraction of the screen) between where the previous draw put the sample points
++		// largest screen distance (fraction of the screen) between where the previous draw q put the sample points
 +		// and where the camera alone moves this draw's
-+		auto dist = [&](const m4& Mp)
++		auto dist = [&](u32 q)
 +		{
 +			if (!bok[0]) return 1e9;
-+			const m4 B = m4_mul(Sp, Mp);
++			// R2_OBJMV_CACHE: Sp * M and the default sample points of q once per frame (npts 4: om_pts0)
++			const om_cache_t::proj* cp = om_prev_proj(q, Sp);
++			m4 Bd;
++			if (!cp) Bd = m4_mul(Sp, st.prev_F.e[q].M);
++			const m4& B = cp ? cp->B : Bd;
 +			double dm = 0;
 +			for (int k = 0; k < npts; ++k)
 +			{
 +				if (!bok[k]) continue;
-+				double a[4];
-+				for (int r = 0; r < 4; ++r)
-+					a[r] = B.m[r][0] * pts[k][0] + B.m[r][1] * pts[k][1] + B.m[r][2] * pts[k][2] + B.m[r][3] * pts[k][3];
++				double al[4];
++				const double* a = al;
++				if (cp && npts == 4) a = cp->a[k];
++				else om_xform_pt(B, pts[k], al);
 +				if (!(a[3] > 1e-9))
 +				{
 +					if (!k) return 1e9;
@@ -37437,7 +37575,7 @@ index 0000000..75ace05
 +		};
 +		const double eps = r2cfg().om_static_px / std::fmax(st.om_vh, 1.f);
 +		u32 bq = pp0;
-+		double bd = dist(st.prev_F.e[pp0].M);
++		double bd = dist(pp0);
 +		bool behind = false;
 +		if (!(bd < 1e9))
 +		{
@@ -37459,7 +37597,7 @@ index 0000000..75ace05
 +			}
 +			npts = kmax;
 +			refs();
-+			bd = dist(st.prev_F.e[pp0].M);
++			bd = dist(pp0);
 +			if (!(bd < 1e9)) return false;
 +			behind = true;
 +		}
@@ -37467,7 +37605,7 @@ index 0000000..75ace05
 +		auto consider = [&](u32 q)
 +		{
 +			if (q == pp0 || q >= st.prev_F.e.size() || st.prev_F.e[q].prog != e.prog || !resolve_entry(st.prev_F, q)) return;
-+			const double d = dist(st.prev_F.e[q].M);
++			const double d = dist(q);
 +			if (d < bd)
 +			{
 +				bd = d;
@@ -37475,19 +37613,25 @@ index 0000000..75ace05
 +			}
 +		};
 +		if (bd > eps && e.kbase)
++		{
++			const om_occ oc(0, st.om_prev, e.kbase);
++			u32 q;
 +			for (u32 k = 0; k < 64 && bd > eps; ++k)
 +			{
-+				const u32* qq = st.om_prev.find(mix64(e.kbase, k), false);
-+				if (!qq) break;
-+				consider(*qq);
++				if (!oc.at(k, q)) break;
++				consider(q);
 +			}
++		}
 +		if (bd > eps && e.lkbase && r2cfg().match_loose)
++		{
++			const om_occ oc(1, st.prev_loose, e.lkbase);
++			u32 q;
 +			for (u32 k = 0; k < 64 && bd > eps; ++k)
 +			{
-+				const u32* qq = st.prev_loose.find(mix64(e.lkbase, k), false);
-+				if (!qq) break;
-+				consider(*qq);
++				if (!oc.at(k, q)) break;
++				consider(q);
 +			}
++		}
 +		if (behind)
 +		{
 +			// RSX_DLSS_OBJMV_BEHIND decides only a static draw (re-paired) and a loose pair beyond the limit; a moving
@@ -37561,15 +37705,16 @@ index 0000000..75ace05
 +		const om_step_scope osp(osp_pair_nearest);
 +		st.om_pn_checked++;
 +		double bd = 0;
++		const om_occ oc(0, st.om_prev, e.kbase);
 +		const s64 k = r2om_pair_nearest(e.occ, r2cfg().om_pair_near, d0, 0.5, [&](u32 o, double bound) -> double
 +		{
-+			const u32* qq = st.om_prev.find(mix64(e.kbase, o), false);
-+			return qq && *qq < st.prev_F.e.size() ? dist(st.prev_F.e[*qq], bound) : -1.0;
++			u32 q;
++			return oc.at(o, q) && q < st.prev_F.e.size() ? dist(st.prev_F.e[q], bound) : -1.0;
 +		}, &bd);
 +		if (k < 0) return false;
-+		const u32* qq = st.om_prev.find(mix64(e.kbase, static_cast<u32>(k)), false);
-+		if (!qq) return false;
-+		e.prev = *qq;
++		u32 qk;
++		if (!oc.at(static_cast<u32>(k), qk)) return false;
++		e.prev = qk;
 +		st.om_pn_repaired++;
 +		if (bd != 0) return false;
 +		st.om_pn_static++;
@@ -37769,17 +37914,19 @@ index 0000000..75ace05
 +			u32 hit = rows_ok && unchanged(*pp) ? *pp : UINT32_MAX;
 +			if (hit == UINT32_MAX && rows_ok && r2cfg().om_repair)
 +			{
-+				const auto scan = [&](auto& map, u64 base)
++				const auto scan = [&](int which, auto& map, u64 base)
 +				{
-+					for (u32 k = 0; k < 16 && base && hit == UINT32_MAX; ++k)
++					if (!base) return;
++					const om_occ oc(which, map, base);
++					u32 q;
++					for (u32 k = 0; k < 16 && hit == UINT32_MAX; ++k)
 +					{
-+						const u32* qq = map.find(mix64(base, k), false);
-+						if (!qq) break;
-+						if (*qq != *pp && unchanged(*qq)) hit = *qq;
++						if (!oc.at(k, q)) break;
++						if (q != *pp && unchanged(q)) hit = q;
 +					}
 +				};
-+				scan(st.om_prev, e.kbase);
-+				if (r2cfg().match_loose) scan(st.prev_loose, e.lkbase);
++				scan(0, st.om_prev, e.kbase);
++				if (r2cfg().match_loose && hit == UINT32_MAX) scan(1, st.prev_loose, e.lkbase);
 +			}
 +			// 1 in 16 hits takes the full path (om_exact_ref keeps learning om_rows_whole)
 +			if (hit != UINT32_MAX && (++st.om_fast_seq & 15) == 0)
@@ -37927,15 +38074,16 @@ index 0000000..75ace05
 +			// Another occurrence of the same key that moved exactly like the camera is this one, standing still.
 +			if (r2cfg().om_repair && e.kbase && st.om_clus[best].n >= 3)
 +			{
++				const om_occ oc(0, st.om_prev, e.kbase);
++				u32 q;
 +				for (u32 k = 0; k < 64; ++k)
 +				{
-+					const u32* qq = st.om_prev.find(mix64(e.kbase, k), false);
-+					if (!qq) break;
-+					if (*qq == *pp || !resolve_entry(st.prev_F, *qq)) continue;
-+					const m4 r2 = m4_mul(st.prev_F.e[*qq].M, inv);
++					if (!oc.at(k, q)) break;
++					if (q == *pp || !resolve_entry(st.prev_F, q)) continue;
++					const m4 r2 = m4_mul(st.prev_F.e[q].M, inv);
 +					if (std::isfinite(m4_maxabs(r2)) && m4_maxdiff(st.om_clus[best].R, r2) <= 1e-3 * (1.0 + m4_maxabs(r2)))
 +					{
-+						e.prev = *qq;
++						e.prev = q;
 +						st.om_clus[best].n++;
 +						st.om_repaired++;
 +						return;
@@ -37954,15 +38102,16 @@ index 0000000..75ace05
 +				}
 +				if (r2cfg().om_repair && e.lkbase)
 +				{
++					const om_occ oc(1, st.prev_loose, e.lkbase);
++					u32 q;
 +					for (u32 k = 0; k < 64; ++k)
 +					{
-+						const u32* qq = st.prev_loose.find(mix64(e.lkbase, k), false);
-+						if (!qq) break;
-+						if (*qq == *pp || *qq >= st.prev_F.e.size() || st.prev_F.e[*qq].prog != e.prog || !resolve_entry(st.prev_F, *qq)) continue;
-+						const m4 r2 = m4_mul(st.prev_F.e[*qq].M, inv);
++						if (!oc.at(k, q)) break;
++						if (q == *pp || q >= st.prev_F.e.size() || st.prev_F.e[q].prog != e.prog || !resolve_entry(st.prev_F, q)) continue;
++						const m4 r2 = m4_mul(st.prev_F.e[q].M, inv);
 +						if (std::isfinite(m4_maxabs(r2)) && m4_maxdiff(st.om_clus[best].R, r2) <= 1e-3 * (1.0 + m4_maxabs(r2)))
 +						{
-+							e.prev = *qq;
++							e.prev = q;
 +							st.om_clus[best].n++;
 +							st.om_repaired++;
 +							return;
@@ -40628,7 +40777,7 @@ index 0000000..75ace05
 +				{
 +					const double fr = o.t_frames ? o.t_frames : 1.0;
 +					// R2_RSX_PROF: om_classify sub-steps (pick-nearest includes the extractions of the candidates it resolves)
-+					char osp_txt[320] = "";
++					char osp_txt[512] = "";
 +					if (r2prof::enabled)
 +					{
 +						u64 ns[osp_count], n[osp_count];
@@ -40640,6 +40789,14 @@ index 0000000..75ace05
 +						std::snprintf(osp_txt, sizeof(osp_txt), "; classify steps us/frame (calls/frame): pair-nearest %.0f (%.0f), nearest search %.0f (%.0f), exact-ref %.0f (%.0f), matrix extraction %.0f (%.0f)",
 +							ns[osp_pair_nearest] / 1000.0 / fr, n[osp_pair_nearest] / fr, ns[osp_pick_nearest] / 1000.0 / fr, n[osp_pick_nearest] / fr,
 +							ns[osp_exact_ref] / 1000.0 / fr, n[osp_exact_ref] / fr, ns[osp_extract] / 1000.0 / fr, n[osp_extract] / fr);
++						if (r2cfg().om_cache)
++						{
++							auto& c = g_omc;
++							const usz l = std::strlen(osp_txt);
++							std::snprintf(osp_txt + l, sizeof(osp_txt) - l, "; R2_OBJMV_CACHE per frame: screen transforms reused %.0f (computed %.0f), occurrence lists reused %.0f (built %.0f)",
++								c.proj_hits / fr, c.proj_miss / fr, c.occ_hits / fr, c.occ_miss / fr);
++							c.proj_hits = c.proj_miss = c.occ_hits = c.occ_miss = 0;
++						}
 +					}
 +					if (pipe_split_mode())
 +					{
@@ -41100,6 +41257,7 @@ index 0000000..75ace05
 +		}
 +	}
 +	g_evp_swaps++; // RSX_AA_EXACT_MEMO
++	om_cache_flip(); // R2_OBJMV_CACHE: prev_F / prev_S change here
 +	st.prev_F.e.swap(st.cur_F.e);
 +	st.prev_F.consts.swap(st.cur_F.consts);
 +	st.prev_F.c2.swap(st.cur_F.c2);

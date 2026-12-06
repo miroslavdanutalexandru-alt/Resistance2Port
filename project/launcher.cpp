@@ -656,6 +656,13 @@ static void register_testing_options()
                "from the graphics thread and the game. On: it only waits busily right after real work, and only "
                "30 microseconds on CPUs with fewer than 8 threads. Off: old behaviour.",
                "R2_OFFLOAD_SPINFIX", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKR2Upscaler.cpp: om_classify per-candidate work cached once per frame (R2_OBJMV_CACHE), identical results
+    add_option(SEC_PC, "t_objmv_cache", "Faster DLSS motion analysis  (performance)",
+               "With DLSS / FSR the renderer works out which objects moved by comparing each draw with last frame's "
+               "copies of the same object. It recomputed every copy's screen position and looked it up again for every "
+               "comparison. On: each copy's screen position and the list of copies are worked out once per frame. "
+               "Exactly the same results, less renderer-helper time in busy scenes. Off: old behaviour.",
+               "R2_OBJMV_CACHE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // port_guest_kick.h: RSX label / REF / flip writes wake parked guest polls (R2_LABEL_KICK)
     add_option(SEC_PC, "t_label_kick", "Wake the game when the renderer signals  (performance, test)",
                "The game often waits for the renderer to reach a marker (for example the end of the previous frame) "
