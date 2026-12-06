@@ -25790,10 +25790,10 @@ index 0000000..4cf37ad
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..c3b4071
+index 0000000..aae6c18
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3017 @@
+@@ -0,0 +1,3049 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -26827,6 +26827,30 @@ index 0000000..c3b4071
 +		}
 +		return false;
 +	}
++
++	// RSX_FX_SMAP_SURF (default 1, 0 = old: colour slot 0 only): the shadow-map overlap test of a x2 / x4 bind covers
++	// every surface the bind scales: the active colour slots (MRT 0-3, from the surface target, not the stale addresses
++	// of unused slots) and the depth-stencil buffer. The old test read color_addresses[0] only and skipped colour-less
++	// binds, so a half-size / 4-sample pass whose depth buffer (or 2nd-4th colour target) lives over shadow-map memory,
++	// and a depth-only 4-sample pass (its slot-0 address is stale), were still scaled x2 unchecked: Dr. Malikov's
++	// uniform (The Bay intro, Effects resolution Full) still near-black after RSX_FX_SMAP_ALL.
++	bool fx_smap_surf_on()
++	{
++		static const bool on = [] { const char* e = std::getenv("RSX_FX_SMAP_SURF"); return !e || !*e || std::atoi(e) != 0; }();
++		return on;
++	}
++
++	// Returns the address of the first scaled surface of the bind that overlaps a recorded shadow map, 0 if none.
++	u32 smap_overlaps_bind(const rsx::framebuffer_layout& L, u32 h, u32 frame)
++	{
++		for (const u8 index : rsx::utility::get_rtt_indexes(L.target))
++		{
++			if (L.color_addresses[index] && smap_overlaps(L.color_addresses[index], L.color_pitch[index], L.width, h, frame))
++				return L.color_addresses[index];
++		}
++		if (L.zeta_address && smap_overlaps(L.zeta_address, L.zeta_pitch, L.width, h, frame)) return L.zeta_address;
++		return 0;
++	}
 +}
 +
 +void VKGSRender::r2gx_bind(int phase)
@@ -27056,7 +27080,8 @@ index 0000000..c3b4071
 +			if (std::abs(2 * w - sw) <= 4 && std::abs(2 * h - sh) <= 4) k = 2;
 +			else if (c.fx >= 2 && std::abs(4 * w - sw) <= 8 && std::abs(4 * h - sh) <= 8) k = 4;
 +		}
-+		if (k == 4 && fx_smap_skip_on() && smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, L.height, st.frame))
++		if (k == 4 && fx_smap_skip_on() && (fx_smap_surf_on() ? smap_overlaps_bind(L, L.height, st.frame) != 0 :
++			smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, L.height, st.frame)))
 +		{
 +			static u32 logged_skip = 0;
 +			if (logged_skip < 4)
@@ -27069,17 +27094,24 @@ index 0000000..c3b4071
 +		}
 +	}
 +	// RSX_FX_SMAP_ALL: x2 effect / 4-sample targets over shadow-map memory keep the global scale as well
-+	if (k == 2 && !shadow && color && fx_smap_skip_on() && fx_smap_all_on() &&
-+		smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, aa_full ? L.height * 2u : L.height, st.frame))
++	// (RSX_FX_SMAP_SURF: any scaled surface of the bind, colour-less 4-sample binds included)
++	if (k == 2 && !shadow && fx_smap_skip_on() && fx_smap_all_on())
 +	{
-+		static u32 logged_skip2 = 0;
-+		if (logged_skip2 < 4)
++		const u32 sh = aa_full ? L.height * 2u : L.height;
++		u32 hit = 0;
++		if (fx_smap_surf_on()) hit = smap_overlaps_bind(L, sh, st.frame);
++		else if (color && smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, sh, st.frame)) hit = L.color_addresses[0];
++		if (hit)
 +		{
-+			logged_skip2++;
-+			gxlog("%s target %ux%u (color 0x%08x) shares memory with a shadow map: kept at %u%% (RSX_FX_SMAP_ALL=0: x2)",
-+				aa_full ? "4-sample" : "effect", L.width, L.height, L.color_addresses[0], st.saved.scale_percent);
++			static u32 logged_skip2 = 0;
++			if (logged_skip2 < 4)
++			{
++				logged_skip2++;
++				gxlog("%s target %ux%u (color 0x%08x, depth 0x%08x; 0x%08x) shares memory with a shadow map: kept at %u%% (RSX_FX_SMAP_ALL=0: x2)",
++					aa_full ? "4-sample" : "effect", L.width, L.height, L.color_addresses[0], L.zeta_address, hit, st.saved.scale_percent);
++			}
++			k = 1;
 +		}
-+		k = 1;
 +	}
 +	if (k <= 1)
 +	{

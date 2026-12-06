@@ -422,6 +422,12 @@ static void register_testing_options()
                "or with the Dark characters fix already on. On: half-size effect images and 4-sample images that share "
                "memory with a shadow map also stay at the normal scale. Off: only the quarter-size ones (the old fix).",
                "RSX_FX_SMAP_ALL", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Gfx.cpp RSX_FX_SMAP_SURF (every scaled surface of a half-size / 4-sample bind checked for shadow-map overlap)
+    add_option(SEC_PC, "t_fxsmap_surf", "Dark clothes fix 2  (Malikov)",
+               "Dr. Malikov's uniform (The Bay) or other characters' clothes still nearly black with the two dark fixes "
+               "above on. On: the depth buffer and every colour image of a scaled half-size or 4-sample pass are checked "
+               "for shared shadow-map memory, not only the first colour image. Off: the old check.",
+               "RSX_FX_SMAP_SURF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // rsx_cache.h / VKR2Preload.cpp R2_PIPE_RECENT (recent pipeline working set first)
     add_option(SEC_PC, "t_pipe_recent", "Faster start: recent shaders first  (try)",
                "\"Compiling shaders\" at start links every pipeline in the shader cache before the game starts, which "
