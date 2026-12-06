@@ -33096,10 +33096,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..b562fad
+index 0000000..75ace05
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12950 @@
+@@ -0,0 +1,12990 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -36782,6 +36782,26 @@ index 0000000..b562fad
 +	};
 +	resolve_memo_t g_resolve_memo;
 +
++	// R2_RSX_PROF only: om_classify sub-step time (helper lane or inline), printed on the [pipe-split] / [rec-defer] line
++	enum om_step : u32 { osp_pair_nearest, osp_pick_nearest, osp_exact_ref, osp_extract, osp_count };
++	struct om_step_prof_t
++	{
++		std::atomic<u64> ns[osp_count]{}, n[osp_count]{};
++	};
++	om_step_prof_t g_osp;
++	struct om_step_scope
++	{
++		const u32 k;
++		const u64 t0;
++		explicit om_step_scope(u32 step) : k(step), t0(r2prof::enabled ? r2prof::now_ns() : 0) {}
++		~om_step_scope()
++		{
++			if (!t0) return;
++			g_osp.ns[k].fetch_add(r2prof::now_ns() - t0, std::memory_order_relaxed);
++			g_osp.n[k].fetch_add(1, std::memory_order_relaxed);
++		}
++	};
++
 +	// Extract (once) the matrix of a captured draw. 'before' is the previous entry of the same frame: identical
 +	// inputs give the identical matrix, so its result is reused.
 +	bool resolve_entry(mvp_frame& f, u32 index)
@@ -36827,7 +36847,10 @@ index 0000000..b562fad
 +			for (usz k = 0; k < pi.reads.size(); ++k) std::memcpy(s + pi.reads[k] * 4, src + k * 4, 4 * sizeof(float));
 +			consts = s;
 +		}
-+		e.state = vp_extract_matrix(pi.code(), consts, e.branch_bits, e.M) ? 1 : 2;
++		{
++			const om_step_scope osp(osp_extract);
++			e.state = vp_extract_matrix(pi.code(), consts, e.branch_bits, e.M) ? 1 : 2;
++		}
 +		if (ms)
 +		{
 +			ms->pi = &pi;
@@ -37285,6 +37308,7 @@ index 0000000..b562fad
 +		auto& st = g_r2;
 +		if (!st.prev_F.cam_h) return false;
 +		if (e.prog->vprow < 0 || e.prog->vp_ok != 1 || p.prog->vprow < 0 || p.prog->vp_ok != 1) return false;
++		const om_step_scope osp(osp_exact_ref);
 +		m4 Vc, Vp;
 +		u32 kw[32]; // the rows' bits: this draw's (Vc) then the previous draw's (Vp)
 +		for (u32 r = 0; r < 4; ++r)
@@ -37364,6 +37388,7 @@ index 0000000..b562fad
 +	// the camera): nothing decided, the caller keeps the pairing and the old classification.
 +	bool om_pick_nearest(mvp_entry& e, u32 pp0, const m4& Rref, bool exact)
 +	{
++		const om_step_scope osp(osp_pick_nearest);
 +		auto& st = g_r2;
 +		const m4 Sp = st.prev_S.valid ? m4_screen(st.prev_S) : m4_identity();
 +		const m4 A = m4_mul(Sp, Rref);
@@ -37533,6 +37558,7 @@ index 0000000..b562fad
 +	{
 +		auto& st = g_r2;
 +		if (!r2cfg().om_pair_near || !e.kbase || e.loose) return false;
++		const om_step_scope osp(osp_pair_nearest);
 +		st.om_pn_checked++;
 +		double bd = 0;
 +		const s64 k = r2om_pair_nearest(e.occ, r2cfg().om_pair_near, d0, 0.5, [&](u32 o, double bound) -> double
@@ -40601,6 +40627,20 @@ index 0000000..b562fad
 +				if (auto& L = g_lane; L.jobs)
 +				{
 +					const double fr = o.t_frames ? o.t_frames : 1.0;
++					// R2_RSX_PROF: om_classify sub-steps (pick-nearest includes the extractions of the candidates it resolves)
++					char osp_txt[320] = "";
++					if (r2prof::enabled)
++					{
++						u64 ns[osp_count], n[osp_count];
++						for (u32 k = 0; k < osp_count; ++k)
++						{
++							ns[k] = g_osp.ns[k].exchange(0, std::memory_order_relaxed);
++							n[k] = g_osp.n[k].exchange(0, std::memory_order_relaxed);
++						}
++						std::snprintf(osp_txt, sizeof(osp_txt), "; classify steps us/frame (calls/frame): pair-nearest %.0f (%.0f), nearest search %.0f (%.0f), exact-ref %.0f (%.0f), matrix extraction %.0f (%.0f)",
++							ns[osp_pair_nearest] / 1000.0 / fr, n[osp_pair_nearest] / fr, ns[osp_pick_nearest] / 1000.0 / fr, n[osp_pick_nearest] / fr,
++							ns[osp_exact_ref] / 1000.0 / fr, n[osp_exact_ref] / fr, ns[osp_extract] / 1000.0 / fr, n[osp_extract] / fr);
++					}
 +					if (pipe_split_mode())
 +					{
 +						// RSX_PIPE_SPLIT: stage-2 (lane) time moved off rsx::thread, its busy share of the wall time, stage-1 stalls
@@ -40609,18 +40649,18 @@ index 0000000..b562fad
 +							static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(now - L.ps_t0).count()) : 0.0;
 +						const double work = static_cast<double>(L.work_ns.load(std::memory_order_relaxed));
 +						const double ps = static_cast<double>(L.ps_ns.exchange(0));
-+						r2log("[pipe-split] RSX_PIPE_SPLIT=%d: %.0f draws/frame to stage 2 (%.0f with keys+capture); moved off rsx::thread %.0f us/frame (keys+capture %.0f, classify %.0f); stage-2 busy %.1f%%; stalls %.0f/frame, %.0f us/frame; validated %llu, mismatches %llu",
++						r2log("[pipe-split] RSX_PIPE_SPLIT=%d: %.0f draws/frame to stage 2 (%.0f with keys+capture); moved off rsx::thread %.0f us/frame (keys+capture %.0f, classify %.0f); stage-2 busy %.1f%%; stalls %.0f/frame, %.0f us/frame; validated %llu, mismatches %llu%s",
 +							pipe_split_mode(), L.jobs / fr, L.ps_jobs / fr, work / 1000.0 / fr, ps / 1000.0 / fr, (work - ps) / 1000.0 / fr,
 +							wall_ns > 0.0 ? 100.0 * work / wall_ns : 0.0, L.waited / fr, static_cast<double>(L.wait_ns) / 1000.0 / fr,
-+							static_cast<unsigned long long>(L.ps_checked), static_cast<unsigned long long>(L.ps_bad));
++							static_cast<unsigned long long>(L.ps_checked), static_cast<unsigned long long>(L.ps_bad), osp_txt);
 +						L.ps_t0 = now;
 +						L.ps_jobs = 0;
 +					}
 +					// RSX_RECORD_DEFER: classification time moved off the render thread vs what it still waits for
-+					r2log("[rec-defer] RSX_RECORD_DEFER=%d: %.0f draws/frame classified on the helper, %.0f us/frame moved off the render thread; render thread waited %.0f us/frame (%.1f%% of joins); early joins %llu (first at %s); verify mismatches %llu",
++					r2log("[rec-defer] RSX_RECORD_DEFER=%d: %.0f draws/frame classified on the helper, %.0f us/frame moved off the render thread; render thread waited %.0f us/frame (%.1f%% of joins); early joins %llu (first at %s); verify mismatches %llu%s",
 +						L.mode, L.jobs / fr, static_cast<double>(L.work_ns.exchange(0)) / 1000.0 / fr, static_cast<double>(L.wait_ns) / 1000.0 / fr,
 +						100.0 * static_cast<double>(L.waited) / static_cast<double>(L.jobs), static_cast<unsigned long long>(L.early), L.early_where ? L.early_where : "-",
-+						static_cast<unsigned long long>(L.bad));
++						static_cast<unsigned long long>(L.bad), pipe_split_mode() ? "" : osp_txt);
 +					L.jobs = L.waited = L.wait_ns = L.early = 0;
 +					L.early_where = nullptr;
 +				}
