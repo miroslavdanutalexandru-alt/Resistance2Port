@@ -1533,8 +1533,20 @@ static int act_restore(int a)
     }
     return n;
 }
+// controls.txt as this launcher last read or wrote it (write time + size). The game's in-game key binding page
+// (F9) writes the same file while the launcher stays open; ctl_refresh() adopts such edits instead of letting the
+// next save (Play, any Controls change) put the launcher's stale copy back (GitHub #28).
+static unsigned long long g_ctl_stamp = 0;
+static unsigned long long ctl_file_stamp()
+{
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!GetFileAttributesExA(path_of("controls.txt").c_str(), GetFileExInfoStandard, &a)) return 0;
+    return ((unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime) ^
+           ((unsigned long long)a.nFileSizeLow << 7);
+}
 static void ctl_load()
 {
+    g_ctl_stamp = ctl_file_stamp();
     FILE* f = fopen(path_of("controls.txt").c_str(), "r");
     if (!f) { ctl_defaults(); return; }
     for (auto& r : g_bind) for (auto& k : r) k.clear();
@@ -1598,6 +1610,16 @@ static bool ctl_save()
     fprintf(f, "mouse_smoothing = %.2f     # stick emulation only, seconds\n", g_msmooth);
     fprintf(f, "mouse_release_key = %s     # free / recapture the mouse cursor\n", g_mrelease.c_str());
     fclose(f);
+    g_ctl_stamp = ctl_file_stamp();
+    return true;
+}
+// controls.txt changed on disk since this launcher read / wrote it (the game's F9 key binding page, an editor):
+// read it again. True when it was reloaded.
+static bool ctl_refresh()
+{
+    const unsigned long long s = ctl_file_stamp();
+    if (!s || s == g_ctl_stamp) return false;
+    ctl_load();
     return true;
 }
 
@@ -2974,7 +2996,7 @@ static void hdui_remove()
 static void play()
 {
     if (g_scan.active) return;
-    save_settings(); ctl_save();
+    save_settings(); ctl_refresh(); ctl_save();
     if (!g_scan.checked && !shaderscan_exe().empty()) {
         g_scan.checked = true;
         scan_begin(SCAN_SHADERS, scan_thread);
@@ -3084,6 +3106,9 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT: {
         PAINTSTRUCT ps; HDC dc = BeginPaint(hw, &ps); paint(dc); EndPaint(hw, &ps); return 0; }
     case WM_SIZE: invalidate(); return 0;
+    case WM_ACTIVATEAPP:
+        if (wp && ctl_refresh()) invalidate();   // the game's key binding page may have changed controls.txt
+        break;
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mi = (MINMAXINFO*)lp;
         mi->ptMinTrackSize.x = S(860); mi->ptMinTrackSize.y = S(600); return 0; }
