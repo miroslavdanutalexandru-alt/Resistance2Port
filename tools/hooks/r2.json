@@ -846,10 +846,10 @@
     "at": 217,
     "ctx": "        { uint32_t tmp = vm_read32(R_27 + 0x48); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[8] = ftmp; }",
     "rm": [
-     "        ctx->fpr[1] = ppu_fp_single(ppu_fmul(ctx->fpr[1], ctx->fpr[8]));"
+     "        ctx->fpr[1] = ppu_fmuls(ctx->fpr[1], ctx->fpr[8]);"
     ],
     "add": [
-     "        ctx->fpr[1] = ppu_fp_single(ppu_fmul(ctx->fpr[1], ctx->fpr[8]) * r2_lod_scale());"
+     "        ctx->fpr[1] = ppu_fp_single(ppu_fmuls(ctx->fpr[1], ctx->fpr[8]) * r2_lod_scale());"
     ]
    }
   ],
