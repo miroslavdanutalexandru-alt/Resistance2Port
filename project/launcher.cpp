@@ -676,6 +676,13 @@ static void register_testing_options()
                "content. These answers are now remembered for the rest of the frame instead of being looked up again on "
                "every draw. Same answers, same picture. Only matters with an upscaler on. Off: looked up every draw, as before.",
                "R2_AA_HOOK_FAST", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+    // VKR2Upscaler.cpp hook_pre_resolve: the camera vote's matrix extractions shared with a helper thread, also with object motion off (R2_VOTE_OFFLOAD)
+    add_option(SEC_PC, "t_voteoffload", "Camera-motion maths on a helper thread  (performance, test)",
+               "With DLSS / FSR / XeSS on, once a frame the renderer works out how the camera moved from the shapes it "
+               "drew. With object motion vectors off (the default) the renderer did all of that maths itself; now a "
+               "helper thread takes half of it, and the two share it evenly. Same results, same picture. Only matters "
+               "with an upscaler on. Off: as before.",
+               "R2_VOTE_OFFLOAD", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // RSXGraphEngine.cpp null_fs_eligible: shared null fragment program for draws that write no colour (RSX_NULL_FS, RPCS3 PR #19786 idea)
     add_option(SEC_PC, "t_nullfs", "Skip pixel shading in shadow and depth-only passes  (performance, test)",
                "Shadow maps, the depth pre-pass and stencil light volumes are drawn with colour writes switched off, but "
