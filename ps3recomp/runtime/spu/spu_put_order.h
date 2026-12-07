@@ -25,6 +25,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "spu_avnb.h"   /* RSX_AV_NEIGHBOUR_LAZY */
 #if defined(__x86_64__) || defined(_M_X64)
 #include <emmintrin.h>
 #endif
@@ -92,6 +93,8 @@ static inline int spu_put_order_mode(void)
 static inline void spu_put_copy(uint8_t* d, const uint8_t* s, uint32_t n, uint32_t ea)
 {
     const uint16_t* tab = g_gcm_ea_io_tab;
+    /* RSX_AV_NEIGHBOUR_LAZY: bytes no cached surface owns on a page a surface shares (not IO-mapped PUTs) */
+    if (!(tab && tab[ea >> 20] != 0xFFFFu) && spu_avnb_copy(ea, (void*)s, n, 1)) return;
     if (tab && spu_put_order_mode() == 2 && spu_put_order_eligible(d, n) &&
         spu_put_head_is_park(d, ea, tab)) {
         spu_put_copy_head_last(d, s, n);
