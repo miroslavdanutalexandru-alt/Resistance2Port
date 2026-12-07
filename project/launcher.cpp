@@ -838,13 +838,47 @@ static void register_testing_options()
                "R2_STREAK_AB", { {"Off  (normal)", ""}, {"Motion data off", "objmv"}, {"Caches off", "caches"},
                                  {"Native code off", "jobs"}, {"SPU waits as before", "spu"},
                                  {"Precise maths off", "dot"}, {"All of them off", "all"} }, 0);
-    // r2rsx_bridge.cpp: R2_ZCULL (unset = relaxed, the default since round 7)
+    // r2rsx_bridge.cpp apply_accuracy_defaults: RSX_ACC_BUFFERS (accuracy first, D:\Games\tmp\audit\ACCURACY_GFX.md)
+    add_option(SEC_PC, "t_acc_buffers", "Accurate render-target memory  (RPCS3 accuracy)",
+               "RPCS3's Read Color Buffers, Read Depth Buffer and Write Depth Buffer. On: a new render target starts "
+               "from what the game left in memory (not a blank image) and picks up memory the game changed, and the "
+               "game reads the real depth image back. Costs frame rate (more copies between graphics card and memory). "
+               "Off: the old faster settings.",
+               "RSX_ACC_BUFFERS", { {"On  (accurate, default)", ""}, {"Off  (old, faster)", "0"} }, 0);
+    // Emu/RSX/port_strict.h: RSX_STRICT
+    add_option(SEC_PC, "t_acc_strict", "Strict rendering  (RPCS3 accuracy)",
+               "The accuracy parts of RPCS3's Strict Rendering Mode: exact texture reads of render targets, no "
+               "depth-test and copy shortcuts, exact sync signals. Anisotropic filtering keeps your setting. Costs some "
+               "frame rate. Off: the old shortcuts.",
+               "RSX_STRICT", { {"On  (accurate, default)", ""}, {"Off  (old, faster)", "0"} }, 0);
+    // r2rsx_bridge.cpp apply_accuracy_defaults: RSX_SHADER_PRECISION
+    add_option(SEC_PC, "t_acc_shaderprec", "Shader precision  (RPCS3 accuracy)",
+               "RPCS3's Shader Precision. Ultra: full-precision dot products, as RPCS3's most accurate setting. "
+               "High: the old setting. The first run after a change rebuilds the shaders.",
+               "RSX_SHADER_PRECISION", { {"Ultra  (accurate, default)", ""}, {"High  (old)", "high"} }, 0);
+    // texture_cache.h: R2_FBO_COMMIT_FLUSH
+    add_option(SEC_PC, "t_acc_commitflush", "Read back render targets before reuse  (RPCS3 accuracy)",
+               "On: when a new render target is placed over an older one, the older one is copied back to memory "
+               "first, as in RPCS3. Off: the old shortcut that drops it (faster; anything that reads that memory "
+               "before the new one is written sees older data).",
+               "R2_FBO_COMMIT_FLUSH", { {"On  (accurate, default)", ""}, {"Off  (old, faster)", "0"} }, 0);
+    // port_rbattr.h: RSX_ADS_RSX_LATE
+    add_option(SEC_PC, "t_acc_adslate", "Current-frame small textures  (RPCS3 accuracy)",
+               "On: a small texture made from a render target always shows this frame's image, as in RPCS3. Off: the "
+               "old shortcut that uses last frame's copy every other frame to avoid waiting for the graphics card.",
+               "RSX_ADS_RSX_LATE", { {"On  (accurate, default)", ""}, {"Off  (old, faster)", "1"} }, 0);
+    // port_rbattr.h: RSX_AV_NEIGHBOUR_SKIP
+    add_option(SEC_PC, "t_acc_avneighbour", "Write back render targets next to game data  (RPCS3 accuracy)",
+               "On: when the game touches memory on the same page as a render target, the render target is written "
+               "back first, as in RPCS3. Off: the old shortcut that skips it (faster, can show an older image).",
+               "RSX_AV_NEIGHBOUR_SKIP", { {"On  (accurate, default)", ""}, {"Off  (old, faster)", "1"} }, 0);
+    // r2rsx_bridge.cpp: R2_ZCULL (unset = strict since 2026-12, accuracy first; relaxed was the default since round 7)
     add_option(SEC_PC, "t_zcull_mode", "Background object visibility checks",
                "The game asks the graphics card which objects are hidden behind others and skips drawing those. Fast: "
                "the answer it reads can be up to a frame old, so distant objects and machines (The Bay intro) can pop "
                "in and out. Exact: the game waits for the current answer; stops that popping but costs frame rate in "
-               "busy scenes.",
-               "R2_ZCULL", { {"Fast (default)", ""}, {"Exact (stops popping, slower)", "sync"} }, 0);
+               "busy scenes (heli scene 48 to 33 fps); the default since 2026-12, as in RPCS3.",
+               "R2_ZCULL", { {"Exact  (stops popping, default)", ""}, {"Fast  (old default, can pop)", "relaxed"} }, 0);
     // RSXThread.cpp (patch): R2_ZCULL_EXACTFAST
     add_option(SEC_PC, "t_zcull_exactfast", "Visibility checks: exact without the slowdown  (stops popping)",
                "With Background object visibility checks: Fast, the renderer told the game \"done\" before the hidden-object "

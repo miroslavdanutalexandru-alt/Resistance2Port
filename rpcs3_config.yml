@@ -238,8 +238,8 @@ Video:
     Title Color (hex): "#F26C24FF"
     Use Window Space: false
     Vertical Margin (%): 7
-  Read Color Buffers: false
-  Read Depth Buffer: false
+  Read Color Buffers: true
+  Read Depth Buffer: true
   Record With Overlays: true
   Relaxed ZCULL Sync: false
   Renderdoc Compatibility Mode: false
@@ -254,7 +254,7 @@ Video:
     Blur effect strength: 0
     Darkening effect strength: 30
   Shader Mode: Async Recompiler (multi-threaded)
-  Shader Precision: High
+  Shader Precision: Ultra
   Stretch To Display Area: false
   Strict Rendering Mode: false
   Strict Texture Flushing: false
@@ -273,4 +273,4 @@ Video:
     Use Re-BAR for GPU uploads: true
     VRAM allocation limit (MB): 65536
   Write Color Buffers: true
-  Write Depth Buffer: false
+  Write Depth Buffer: true
