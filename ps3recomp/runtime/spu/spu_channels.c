@@ -2991,10 +2991,14 @@ typedef struct { uint32_t src_ea; int image_id; uint8_t sig[16]; int has_sig; ui
 static spu_ovl_src s_ovl_src[SPU_OVL_SRC_MAX];
 static int s_ovl_src_count = 0;
 static int s_ovl_ea_count = 0;   /* v143: entries matched by source EA (not signature) */
+/* Indices of the EA entries in registration order: a GET under 512 bytes can
+ * only match one of these, so it skips the signature entries (R2: 4 of 34). */
+static uint8_t s_ovl_ea_idx[SPU_OVL_SRC_MAX];
 
 void spu_overlay_register_source(uint32_t content_ea, int image_id)
 {
     if (s_ovl_src_count < SPU_OVL_SRC_MAX) {
+        s_ovl_ea_idx[s_ovl_ea_count] = (uint8_t)s_ovl_src_count;
         s_ovl_ea_count++;
         s_ovl_src[s_ovl_src_count].src_ea = content_ea;
         s_ovl_src[s_ovl_src_count].image_id = image_id;
@@ -3552,8 +3556,14 @@ void spu_overlay_note_get(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint
     if (size < 512 && !s_ovl_ea_count) return;
     uint64_t head = 0;
     if (size >= 512) memcpy(&head, ls, 8);
-    for (int i = 0; i < s_ovl_src_count; i++) {
-        const spu_ovl_src* o = &s_ovl_src[i];
+    /* SPU_OVL_GET_FAST (default on, 0 = old): a small GET walks only the EA
+     * entries (same order, same first hit) instead of every entry. */
+    static int s_fast = -1;
+    if (__builtin_expect(s_fast < 0, 0)) { const char* e = getenv("SPU_OVL_GET_FAST"); s_fast = e && *e ? atoi(e) != 0 : 1; }
+    const int ea_only = s_fast && size < 512;
+    const int n_src = ea_only ? s_ovl_ea_count : s_ovl_src_count;
+    for (int j = 0; j < n_src; j++) {
+        const spu_ovl_src* o = &s_ovl_src[ea_only ? s_ovl_ea_idx[j] : j];
         int hit;
         if (o->has_sig) {
             uint64_t s8; memcpy(&s8, o->sig, 8);
