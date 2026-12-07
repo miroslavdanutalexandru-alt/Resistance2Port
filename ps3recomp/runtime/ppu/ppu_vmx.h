@@ -293,8 +293,8 @@ VMX_INL void name(VMX_D, VMX_B, uint32_t vscr) { const uint8_t* b = (const uint8
         vmx_sw(r, i, nanmode == 2 ? vmx_flush(vmx_vnan1(z, y), vscr) : vmx_fix(z)); } VMX_OUT; }
 VMX_FUN(vmx_vrefp, 1.0f / f, 1, 2)
 VMX_FUN(vmx_vrsqrtefp, 1.0f / sqrtf(f), 1, 2)
-VMX_FUN(vmx_vexptefp, exp2f(f), 0, 1)
-VMX_FUN(vmx_vlogefp, log2f(f), 0, 1)
+VMX_FUN(vmx_vexptefp, exp2f(f), 1, 2)
+VMX_FUN(vmx_vlogefp, log2f(f), 1, 2)
 VMX_FUN(vmx_vrfin, nearbyintf(f), 0, 2)      /* host default rounding: to nearest even */
 VMX_FUN(vmx_vrfiz, truncf(f), 0, 2)
 VMX_FUN(vmx_vrfip, ceilf(f), 1, 2)
