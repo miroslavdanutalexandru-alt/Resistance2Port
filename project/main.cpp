@@ -61,6 +61,8 @@
  * -----------------------------------------------------------------------*/
 extern "C" {
 uint32_t ppu_load_elf(const char* path);      /* ELF -> guest RAM, returns entry OPD */
+uint32_t ppu_guest_text_protect(void);        /* non-writable PT_LOADs -> read-only */
+int      ppu_guest_text_ro_contains(uint32_t addr);
 void     ppu_recomp_register(void);           /* generated: lifted table -> address map */
 void     ppu_hle_init(void);                  /* firmware import NID -> HLE handler */
 void     ppu_sysprx_register(void);           /* boot-critical CRT (sys_initialize_tls, ...) */
@@ -766,6 +768,18 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
                 if (mbi.State == MEM_COMMIT)
                     vm_mark_committed(i, fault - base);
             }
+            /* R2_GUEST_TEXT_RO: a write into the read-only code segment is a guest
+             * bug, as on a PS3 (RPCS3: access violation). No RSX hook, no reconcile,
+             * no unprotect: let it reach the crash report. */
+            if (i == 0 && is_write && ppu_guest_text_ro_contains((uint32_t)(fault - base))) {
+                static volatile LONG s_ro_warned = 0;
+                if (InterlockedExchange(&s_ro_warned, 1) == 0) {
+                    fprintf(stderr, "[vm] write to read-only guest code at 0x%08X (thread %lu, spu-job %d)\n",
+                            (uint32_t)(fault - base), GetCurrentThreadId(), spu_jobtime_cur_img());
+                    fflush(stderr);
+                }
+                return EXCEPTION_CONTINUE_SEARCH;
+            }
             if (i == 0 && g_vm_access_violation_hook) {
                 /* [spu-jobs]: fault-hook time inside a timed SPU job */
                 LARGE_INTEGER avq0, avq1; QueryPerformanceCounter(&avq0);
@@ -1136,6 +1150,13 @@ int main(int argc, char** argv)
                getenv("RSX_VSYNC") ? getenv("RSX_VSYNC") : "(unset)");
     }
     r2_patches_apply();      /* RPCS3 patch.yml data patches (r2_patches.cpp) */
+    /* R2_GUEST_TEXT_RO (default 1): the EBOOT's code/rodata segment read-only, as
+     * on a PS3 and in RPCS3 (page_writable cleared for non-W PT_LOADs). A guest
+     * store or SPU DMA PUT into it now faults into the crash report instead of
+     * silently rewriting code, constants or the SPU job images. Applied after
+     * every boot-time port write; vm_sudo_base stays writable. 0 = old RW. */
+    { const char* e = getenv("R2_GUEST_TEXT_RO");
+      if (!(e && e[0] == '0')) ppu_guest_text_protect(); }
     CreateThread(NULL, 4u * 1024 * 1024, frame_clock, NULL, 0, NULL);
 
     printf("\n[boot] dispatching entry OPD 0x%08X (stack top 0x%08X)\n\n",

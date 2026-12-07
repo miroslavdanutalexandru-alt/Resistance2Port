@@ -755,6 +755,14 @@ static void register_testing_options()
                "maths difference is how one multiply-add instruction (fmadds) rounds. On: that instruction rounds "
                "like RPCS3's interpreter. Off: rounds like the fast mode, as before.",
                "PS3_PPU_FMADDS_INTERP", on_off0, 0);
+    // ppu_loader.cpp ppu_guest_text_protect, main.cpp vm_commit_veh
+    add_option(SEC_PC, "t_guest_text_ro", "Game code memory read-only (PS3 accurate)",
+               "On a PS3 the memory holding the game's program code and constant data (including the code "
+               "the SPU coprocessors load for water, animation and other jobs) is read-only, and RPCS3 does the "
+               "same. The PC version let anything write there, so a stray write could silently change code or "
+               "constants. On: read-only like a PS3; a stray write stops the game with a crash report naming "
+               "it. Off: writable, as before.",
+               "R2_GUEST_TEXT_RO", on_off0, 0);
     // stubs.cpp r2_note_kbm_layout
     add_option(SEC_PC, "t_kbm_game_layout", "Keys follow the game's controller layout  (separate crouch)",
                "Reads the button layout picked in the game's Options > Controls (presets, custom layout, "
