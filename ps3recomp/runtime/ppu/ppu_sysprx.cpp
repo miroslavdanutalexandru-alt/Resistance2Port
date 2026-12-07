@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <atomic>
 /* win32_compat.h is <windows.h> on Windows (CRITICAL_SECTION for the real
  * lwmutex exclusion) and the POSIX shims elsewhere -- Sleep, DWORD, QPC. */
 #include "../platform/win32_compat.h"
@@ -662,12 +663,18 @@ static unsigned int gcm_guest_alloc(unsigned int size, unsigned int align)
 {
     /* Bump from a small scratch region below the main stack (0x0FF00000) and
      * above the TLS image -- a few control structs, never freed. */
-    static unsigned int bump = 0x0F800000u;
+    static std::atomic<unsigned int> bump{0x0F800000u};
     if (align < 16) align = 16;
-    bump = (bump + align - 1) & ~(align - 1);
-    unsigned int a = bump;
-    bump += (size + 15u) & ~15u;
+    unsigned int cur = bump.load(), a;
+    do {
+        a = (cur + align - 1) & ~(align - 1);
+    } while (!bump.compare_exchange_weak(cur, a + ((size + 15u) & ~15u)));
     return a;
+}
+/* the same never-freed guest scratch for port code (game patches that need a few guest bytes) */
+extern "C" unsigned int port_guest_scratch_alloc(unsigned int size, unsigned int align)
+{
+    return gcm_guest_alloc(size, align);
 }
 static void gcm_guest_write32(unsigned int addr, unsigned int val) { vm_write32(addr, val); }
 
