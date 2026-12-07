@@ -3979,7 +3979,7 @@ extern "C" int ppu_guest_text_ro_contains(uint32_t addr)
 
 /* Make the loaded image's non-writable segments read-only in vm_base, as on a
  * PS3. Call once, after every port-side write into them (loader, boot patches);
- * vm_sudo_base keeps a writable view for the runtime. Returns bytes protected. */
+ * vm_sudo_base stays writable; port code that must write here has to use it (vm_base writes fault). Returns bytes protected. */
 extern "C" uint32_t ppu_guest_text_protect(void)
 {
 #ifdef _WIN32
