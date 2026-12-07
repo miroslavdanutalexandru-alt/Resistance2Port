@@ -702,6 +702,13 @@ static void register_testing_options()
                "reach it never shows and the crew stands still. On: it shows 50 s after the Titan died anyway. "
                "Off: wait for the swarmers, as before.",
                "R2_HOLAR_SWARMERS", on_off0, 0);
+    // r2_hot.cpp occ_stall_trace / r2rsx_bridge.cpp r2rsx_stall_snapshot
+    add_option(SEC_PC, "t_occ_stall", "Occlusion-wait stall report  (#38, logs only on a stall)",
+               "Before the Bayou freeze after an autosave (#38) the game waited a whole second per frame for a "
+               "visibility result while the graphics thread had nothing to do. On: when such a wait passes half a "
+               "second, one [occ-stall] line in logs\\run.log (6 per run at most) says where the graphics thread is "
+               "and what it waits for. Nothing changes in the game; nothing is written in normal play. Off: no line.",
+               "R2_OCC_STALL_TRACE", on_off0, 0);
     // stubs.cpp r2_note_kbm_layout
     add_option(SEC_PC, "t_kbm_game_layout", "Keys follow the game's controller layout  (separate crouch)",
                "Reads the button layout picked in the game's Options > Controls (presets, custom layout, "
