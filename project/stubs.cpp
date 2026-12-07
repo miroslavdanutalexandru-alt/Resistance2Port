@@ -1377,8 +1377,40 @@ extern "C" volatile long g_port_pause_gen_default = 0;
 extern "C" void r2pf_frame_tick(void);       /* r2_pcfeat.cpp: F3 overlay frame times */
 extern "C" void r2x_frame_tick(void);        /* r2_pcextra.cpp: FX patches, benchmark, Reflex */
 #include "port_hitchcatch.h"                 /* PORT_HITCHCATCH=<ms>: stacks of the key threads on a hitch */
+extern "C" unsigned int port_guest_scratch_alloc(unsigned int size, unsigned int align);   /* ppu_sysprx.cpp */
+/* R2_GOV_HOSTWAIT (default on): the CPU-time governor func_002C3780 measures a frame as the timebase
+ * delta between its calls minus the frame limiter's sleep, which func_00635D28 stores at 0x012CEA10
+ * (read only by the governor, through its pool entry 0x00D525B8). With host pacing (the frame-time
+ * floors patched) that limiter never sleeps, so 0x012CEA10 stays 0 and the pacing wait inside this
+ * hook counted as CPU time: at a 30 fps pace every frame measured >= 33 ms, so after one frame over
+ * 36.6 ms the governor never saw a frame under 30 ms again and kept every non-priority dynamic light
+ * off (the prison-light popping). While the floors are patched the governor's pool entry points at a
+ * guest scratch that holds the time spent in this hook (pacing wait, pause, PC ticks) - the PS3's
+ * "limiter sleep" - and points back at 0x012CEA10 when the game's own limiter runs again. */
+static void r2_gov_hostwait(int floors, uint64_t ticks)
+{
+    static int on = -1;
+    static uint32_t scratch = 0;
+    if (on < 0) {
+        const char* e = getenv("R2_GOV_HOSTWAIT");
+        on = !(e && (*e == '0' || !_stricmp(e, "off") || !_stricmp(e, "false") || !_stricmp(e, "no")));
+        if (on && vm_read32(0x00D525B8u) != 0x012CEA10u) {
+            fprintf(stderr, "[patch] R2_GOV_HOSTWAIT: governor pool entry 0x00D525B8 = %08x (not 0x012CEA10), left alone\n",
+                    vm_read32(0x00D525B8u));
+            on = 0;
+        }
+        if (on) { scratch = port_guest_scratch_alloc(8, 8); vm_write64(scratch, 0); if (!scratch) on = 0; }
+        fprintf(stderr, "[patch] governor ignores the host pacing wait (R2_GOV_HOSTWAIT): %s\n", on ? "on" : "off");
+    }
+    if (!on) return;
+    if (floors) vm_write64(scratch, ticks);
+    const uint32_t want = floors ? scratch : 0x012CEA10u;
+    const uint32_t cur = vm_read32(0x00D525B8u);
+    if (cur != want && (cur == 0x012CEA10u || cur == scratch)) vm_write32(0x00D525B8u, want);
+}
 extern "C" double r2_frame_period(double f1)
 {
+    const uint64_t gov_t0 = ppu_timebase_now();
     InterlockedIncrement(&r2_game_frames);
     g_port_frame_no = g_port_frame_no + 1;   /* only this thread writes it */
     int hitch_discard = 0;
@@ -1449,6 +1481,7 @@ extern "C" double r2_frame_period(double f1)
         }
         port_hitchcatch_frame(g_port_frame_no, hitch_discard);
         port_hitch_frame(30.0, hitch_discard);
+        r2_gov_hostwait(0, 0);
         return f1;
     }
 
@@ -1500,6 +1533,7 @@ extern "C" double r2_frame_period(double f1)
       } }
     port_hitchcatch_frame(g_port_frame_no, hitch_discard);
     port_hitch_frame(eff, hitch_discard);
+    r2_gov_hostwait(1, ppu_timebase_now() - gov_t0);
     return 0.0001;   /* the game's own wait then never holds the frame */
 }
 

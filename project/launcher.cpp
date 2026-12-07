@@ -381,6 +381,14 @@ static int default_speaker_channels()
 static void register_testing_options()
 {
     const std::vector<Choice> on_off0 = { {"On  (new fix)", ""}, {"Off  (old behaviour)", "0"} };
+    // stubs.cpp r2_gov_hostwait R2_GOV_HOSTWAIT (governor's limiter-sleep pool entry -> host pacing wait)
+    add_option(SEC_PC, "t_gov_hostwait", "Lights stay on at 30 fps  (prison lights popping)",
+               "The game switches off its smaller dynamic lights while a frame takes more than 30 ms of processor "
+               "time. On the PS3 the time the frame limiter waits is not counted; on PC the frame-rate pacing wait "
+               "was, so at 30 fps (or any pace under about 33 fps) every frame looked slow and lamps in the Bay "
+               "prison switched off and on. On: the pacing wait is not counted, as on the PS3. Off: the old "
+               "behaviour.",
+               "R2_GOV_HOSTWAIT", on_off0, 0);
     // ProgramStateCache.h / VKPipelineCompiler.cpp R2_PIPE_KEY_NORM (one pipeline per draw state that renders the same)
     add_option(SEC_PC, "t_pipe_norm", "Fewer shader freezes  (pipeline sharing)",
                "Short freezes the first time a scene, enemy or effect shows up. Many of the graphics pipelines built "
