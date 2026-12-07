@@ -741,6 +741,18 @@ static void register_testing_options()
                "expects that. The PC version kept them, so some physics, animation and AI maths could come out "
                "slightly different from a PS3. On: like a PS3 (and RPCS3). Off: keep them, as before.",
                "PS3_PPU_VMX_NJ", on_off0, 0);
+    // ppu_vmx.h vmx_vexptefp / vmx_vlogefp (RPCS3 Common.h ppu_vexptefp / ppu_vlogefp)
+    add_option(SEC_PC, "t_vexplog", "CPU maths: PS3 vector 2^x / log2 estimates",
+               "Accuracy fix. Two PS3 vector instructions (vexptefp, vlogefp) only estimate 2^x and log2(x); the PS3 "
+               "returns fixed values that RPCS3 reproduces bit for bit. The PC version computed the exact result "
+               "instead. On: the PS3's values. Off: exact, as before.",
+               "PS3_PPU_ACCURATE_VEXPLOG", on_off0, 0);
+    // spu_helpers.h spu__xf_rare / spu__xf_fix2/3
+    add_option(SEC_PC, "t_spu_xfloat", "CPU maths: SPU extended-range floats (as on a PS3)",
+               "Accuracy fix. The PS3's SPU co-processors have no infinity or NaN: numbers above the PC's largest float are "
+               "still ordinary numbers there. The PC version clamped them to the largest PC float. Now those rare values are "
+               "computed exactly as on a PS3 (RPCS3's Accurate xfloat); ordinary maths is unchanged. On: like a PS3. Off: clamp, as before.",
+               "PS3_SPU_ACCURATE_XFLOAT", on_off0, 0);
     // stubs.cpp r2_note_kbm_layout
     add_option(SEC_PC, "t_kbm_game_layout", "Keys follow the game's controller layout  (separate crouch)",
                "Reads the button layout picked in the game's Options > Controls (presets, custom layout, "
