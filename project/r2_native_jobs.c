@@ -29,6 +29,7 @@ extern SPU_THREAD_LOCAL uint32_t g_spu_grp_entry;
 #define R2NJ_4154_FFT_BITS ((1u << R2NJ_K_4154_FFT_COL) | (1u << R2NJ_K_4154_FFT_ROW) | (1u << R2NJ_K_4154_FFT_ROW0) | (1u << R2NJ_K_4154_FFT_COL0))
 #define R2NJ_FILL_BIT (1u << R2NJ_K_RAWB_MEMSET)   /* opt in (R2_NATIVE_JOBS_FILL=1) */
 #define R2NJ_DELAY_BIT (1u << R2NJ_K_DELAY_48F0)   /* opt in (R2_NATIVE_JOBS_DELAY=1) */
+#define R2NJ_C91A_BIT (1u << R2NJ_K_C91A_MARK)   /* opt in (R2_NATIVE_JOBS_C91A=1): fuzz-verified only, no recorded game inputs yet */
 #define R2NJ_FIRST_CHECKS 8u
 
 static volatile int g_r2nj_en = -1;          /* -1 = not read yet */
@@ -166,12 +167,17 @@ static void r2nj_init(void)
     }
     if (envb("R2_NATIVE_JOBS_FILL", 0)) g_r2nj_mask |= R2NJ_FILL_BIT;
     if (envb("R2_NATIVE_JOBS_DELAY", 0)) g_r2nj_mask |= R2NJ_DELAY_BIT;
+    {   /* R2_NATIVE_JOBS_C91A: 1 = the c91a 0x93B0 grid-marking kernel on, 0 = off (overrides the mask bit) */
+        const int c = envb("R2_NATIVE_JOBS_C91A", -1);
+        if (c == 1) g_r2nj_mask |= R2NJ_C91A_BIT;
+        else if (c == 0) g_r2nj_mask &= ~R2NJ_C91A_BIT;
+    }
     g_r2nj_prof = envb("R2_NATIVE_JOBS_PROF", 0);
 #if !defined(__AVX2__)
     /* AVX2-only kernels (baseline build) */
     g_r2nj_mask &= ~((1u << R2NJ_K_DD413_XFORM4) | (1u << R2NJ_K_7DB0_GRAD) | (1u << R2NJ_K_7DB0_UPBLEND) |
                      (1u << R2NJ_K_4154_PHASOR) | (1u << R2NJ_K_DD413_CULL) | R2NJ_4154_FFT_BITS |
-                     (1u << R2NJ_K_4154_COMPACT));
+                     (1u << R2NJ_K_4154_COMPACT) | R2NJ_C91A_BIT);
 #elif !defined(__FMA__)
     g_r2nj_mask &= ~R2NJ_4154_FFT_BITS;   /* the FFT stages need the FMA build */
 #endif

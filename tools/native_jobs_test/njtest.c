@@ -37,6 +37,8 @@ uint32_t r2nj_4154_compact(spu_context* c, uint32_t b, uint32_t e) { (void)c; (v
 void F4154(81C0)(spu_context*); void F4154(4D88)(spu_context*); void F4154(4430)(spu_context*);
 void F4154(4030)(spu_context*); void F4154(47B0)(spu_context*);
 void F7DB0(9440)(spu_context*); void F7DB0(AC48)(spu_context*);
+#define FC91A(a) jobmod_c91a4ce8a816_e8260_spu_func_0000##a
+void FC91A(93B0)(spu_context*);
 
 /* ---- rng ---- */
 static uint64_t rs = 0x9E3779B97F4A7C15ull;
@@ -103,6 +105,7 @@ static int d_47b0(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_4154_FFT_
 static int d_phasor(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_4154_PHASOR, l, g); }
 static int d_grad(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_7DB0_GRAD, l, g); }
 static int d_upblend(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_7DB0_UPBLEND, l, g); }
+static int d_c91a(uint8_t* l, u128* g) { return r2nj_kernel_run(R2NJ_K_C91A_MARK, l, g); }
 static void snapshot(void) { memcpy(ILS, C->ls, SPU_LS_SIZE); memcpy(IG, C->gpr, sizeof IG); }
 
 typedef struct { const char* name; int (*nat)(uint8_t*, u128*); void (*lif)(spu_context*); int kid; unsigned cases, ok, declined, bad; double tl, tn; unsigned nb; } kstat;
@@ -238,6 +241,49 @@ static void upblend_case(kstat* k)
     run_case(k, 0);
 }
 
+/* ---- c91a 0x93B0 grid marking ----
+ * grid i x j, P = i*C + j*A + B; box $r3 / $r4 (x = word 0, z = word 2) grown
+ * by 1.1 * radius. Mostly a plausible layout (A along x, C along z, a box that
+ * covers part of the grid, so cells land inside, outside and on the edges),
+ * some fully random floats (specials), some counts <= 0, some grids that
+ * overlap the constants or run past LS (native declines). */
+static void c91a_case(kstat* k, int bench)
+{
+    base_ls();
+    uint8_t* ls = C->ls;
+    int32_t rows = bench ? 40 : (int32_t)(1 + rr(48)), cols = bench ? 40 : (int32_t)(1 + rr(48));
+    if (!bench && rr(12) == 0) rows = -(int32_t)rr(3);
+    if (!bench && rr(12) == 0) cols = -(int32_t)rr(3);
+    if (!bench && rr(40) == 0) { rows = 1 + rr(3); cols = 1 + rr(0x3000); }
+    uint32_t base = bench ? 0x20000 : rr(0x30000);
+    const uint32_t sh = rr(16);
+    if (!bench && sh == 0) base = 0x35340 - rr(0x400);                       /* may overlap the constants */
+    if (!bench && sh == 1) base = SPU_LS_SIZE - rr(0x800);                   /* may run past LS */
+    wr32(ls, 0x353F0, (uint32_t)rows); wr32(ls, 0x353E0, (uint32_t)cols); wr32(ls, 0x35470, base);
+    wr32(ls, 0x35420, rnd());
+    const int rnd_f = !bench && rr(6) == 0;
+    union { float f; uint32_t u; } v;
+#define FW(x) (v.f = (x), v.u)
+    if (rnd_f) {
+        for (uint32_t a = 0x35340; a < 0x35370; a += 4) wr32(ls, a, fword(200));
+        wr32(ls, 0x35430, fword(200));
+        for (int w = 0; w < 4; w++) { C->gpr[3]._u32[w] = fword(200); C->gpr[4]._u32[w] = fword(200); }
+    } else {
+        const float s = 0.25f + (float)rr(1000) / 100.0f, ox = (float)((int)rr(2000) - 1000) / 7.0f, oz = (float)((int)rr(2000) - 1000) / 9.0f;
+        const float sk = rr(3) == 0 ? (float)((int)rr(200) - 100) / 1000.0f : 0.0f;
+        wr32(ls, 0x35340, FW(ox)); wr32(ls, 0x35344, fword(0)); wr32(ls, 0x35348, FW(oz)); wr32(ls, 0x3534C, fword(0));
+        wr32(ls, 0x35350, FW(s)); wr32(ls, 0x35354, fword(0)); wr32(ls, 0x35358, FW(sk)); wr32(ls, 0x3535C, fword(0));
+        wr32(ls, 0x35360, FW(-sk)); wr32(ls, 0x35364, fword(0)); wr32(ls, 0x35368, FW(s)); wr32(ls, 0x3536C, fword(0));
+        wr32(ls, 0x35430, FW((float)rr(400) / 37.0f));
+        const float x0 = ox + s * (float)((int)rr(60) - 5), z0 = oz + s * (float)((int)rr(60) - 5);
+        /* edges sometimes exactly on a cell (P == bound: fcgt strictness) */
+        C->gpr[3]._u32[0] = FW(x0); C->gpr[3]._u32[2] = FW(z0);
+        C->gpr[4]._u32[0] = FW(x0 + s * (float)rr(30)); C->gpr[4]._u32[2] = FW(z0 + s * (float)rr(30));
+        if (rr(4) == 0) wr32(ls, 0x35430, 0);
+    }
+#undef FW
+    run_case(k, bench);
+}
 /* ---- 0x9CBC compaction: one lifted iteration with SPU semantics ----
  * lqd a6 / lqd a7 / rotqby by a6 / cwd a7 + shufb / stqd a7; a6 += 8, a7 += 4 */
 static void compact_iter(uint8_t* ls, uint32_t a6, uint32_t a7)
@@ -304,11 +350,12 @@ static int replay(const char* path)
     case R2NJ_K_4154_FFT_COL0: lif = F4154(47B0); break;
     case R2NJ_K_7DB0_GRAD:     lif = F7DB0(9440); break;
     case R2NJ_K_7DB0_UPBLEND:  lif = F7DB0(AC48); break;
+    case R2NJ_K_C91A_MARK:     lif = FC91A(93B0); break;
     default: printf("kernel %d: no lifted reference in this harness\n", kid); return 2;
     }
     printf("replay %s: kernel %s call %u (game MXCSR 0x%04X) r3=%08X r4=%08X r5=%08X r6=%08X\n", path,
            r2nj_kernel_name(kid), hdr[1], hdr[2], C->gpr[3]._u32[0], C->gpr[4]._u32[0], C->gpr[5]._u32[0], C->gpr[6]._u32[0]);
-    kstat k = { r2nj_kernel_name(kid), 0, lif, kid >= R2NJ_K_4154_FFT_COL ? -1 : kid };
+    kstat k = { r2nj_kernel_name(kid), 0, lif, (kid >= R2NJ_K_4154_FFT_COL && kid <= R2NJ_K_4154_FFT_COL0) ? -1 : kid };
     snapshot();
     memcpy(NLS, ILS, SPU_LS_SIZE); memcpy(NG, IG, sizeof NG);
     const int nrc = r2nj_kernel_run(kid, NLS, NG);
@@ -341,16 +388,19 @@ int main(int argc, char** argv)
         { "4154_phasor", d_phasor, F4154(81C0), R2NJ_K_4154_PHASOR },
         { "7db0_grad", d_grad, F7DB0(9440), R2NJ_K_7DB0_GRAD },
         { "7db0_upblend", d_upblend, F7DB0(AC48), R2NJ_K_7DB0_UPBLEND },
+        { "c91a_mark", d_c91a, FC91A(93B0), R2NJ_K_C91A_MARK },
     };
     int bad = 0;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         kstat* k = &ks[i];
         for (int c = 0; c < cases; c++) {
             if (i < 4) fft_case(k, i == 0 || i == 3, 0);
             else if (i == 4) phasor_case(k);
             else if (i == 5) grad_case(k);
-            else upblend_case(k);
+            else if (i == 6) upblend_case(k);
+            else c91a_case(k, 0);
         }
+        if (i == 7) for (int c = 0; c < (bench ? 20 : 1); c++) c91a_case(k, 1);
         /* the game's call shape (0x9F70: $r4 = 32) must run native through the dispatch table */
         if (i < 4) for (int c = 0; c < (bench ? 5 : 1); c++) fft_case(k, i == 0 || i == 3, 1);
         if (i < 4 && !k->nb) { printf("  %s: game-shape call declined\n", k->name); bad++; }
