@@ -828,6 +828,14 @@ static void register_testing_options()
                "a copy of their shader that also works out where they were last frame. That copy started the real "
                "position with leftovers from last frame's run; now it starts clean. Off: the old copy.",
                "R2_OBJMV_VS_RESET", on_off0, 0);
+    // VKR2FrameGen.cpp fg_decide / VKR2FrameGenLogic.h pfg_base_step
+    add_option(SEC_PC, "t_fg_base_gate", "Frame Generation: wait for a steady frame rate after loading",
+               "Right after a checkpoint loads the game runs slowly and hitches for a few seconds. Frame Generation "
+               "made in-between frames from real frames far apart in time, and far-away characters and objects "
+               "could vanish for a moment. On: after a loading screen, Frame Generation waits until the frame rate "
+               "is steady (or 3 seconds without big hitches), and never blends across a long hitch "
+               "(it starts fresh instead), as NVIDIA's guide asks. Off: the old behaviour.",
+               "R2_DLSS_FG_BASE_GATE", on_off0, 0);
     // VKVertexProgram.cpp (patch): R2_WATER_SPIKE_GUARD / R2_WATER_SPIKE_HMAX
     add_option(SEC_PC, "t_water_spike", "Water streak fix  (SRPA Station Igloo)",
                "The water near the big machine at the start of the game showed tall see-through streaks running up "

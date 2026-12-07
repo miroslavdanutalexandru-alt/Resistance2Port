@@ -23018,10 +23018,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..15e7b32
+index 0000000..27431c9
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,3482 @@
+@@ -0,0 +1,3509 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -23166,6 +23166,7 @@ index 0000000..15e7b32
 +		// (or one not started yet): Reflex then slept the game thread for the GPU time on top of the frame, base fps ~30-45.
 +		int reflex_ids = 1;
 +		bool reflex_sleep = true; // R2_DLSS_FG_REFLEX_SLEEP=0: Reflex markers only, no slReflexSleep (A/B)
++		int base_gate = 1; // R2_DLSS_FG_BASE_GATE: steady base after loading, no interpolation across long gaps (pfg_base_step; 0 = old)
 +		// RSX_DLSS_MV_DILATE: DLSS-G gets 3x3 nearest-depth dilated motion vectors (flagged motionVectorsDilated), so thin
 +		// alpha-tested grass blades and silhouettes carry their own motion instead of the ground's. 1: only at depth edges
 +		// (nearest neighbour > 5% nearer), 2: every pixel. Offline (tools/mvdilate.py on RSX_MV_DUMP bursts) walking
@@ -23218,6 +23219,7 @@ index 0000000..15e7b32
 +			if (r.want) std::fprintf(stderr, "[fg-vk] DLSS_FG_STATS=%d DLSS_FG_FX_MV=%d DLSS_FG_HUD_HOLD=%d DLSS_FG_MV_DEBUG=%d\n", r.stats, r.fx_mv, r.hud_hold ? 1 : 0, r.mv_debug ? 1 : 0);
 +			r.reflex_ids = penv_int("DLSS_FG_REFLEX_IDS", 1) != 0 ? 1 : 0;
 +			r.reflex_sleep = penv_int("DLSS_FG_REFLEX_SLEEP", 1) != 0;
++			r.base_gate = penv_int("DLSS_FG_BASE_GATE", 1) != 0 ? 1 : 0;
 +			if (const char* e = std::getenv("RSX_DLSS_MV_DILATE")) r.mv_dilate = std::clamp(std::atoi(e), 0, 2);
 +			if (r.want && (!r.reflex_ids || !r.reflex_sleep))
 +				std::fprintf(stderr, "[fg-vk] DLSS_FG_REFLEX_IDS=%d DLSS_FG_REFLEX_SLEEP=%d\n", r.reflex_ids, r.reflex_sleep ? 1 : 0);
@@ -24650,6 +24652,10 @@ index 0000000..15e7b32
 +		unsigned scene_hold = 0;
 +		bool held = false, held_prev = false;
 +		u32 held_total = 0;
++		// R2_DLSS_FG_BASE_GATE (pfg_base_step): warm-up after loading, reset after a long gap between rendered frames
++		pfg_base base{};
++		bool base_reset = false;
++		std::chrono::steady_clock::time_point base_t{};
 +		u32 bad_status_frames = 0;
 +		std::string reason;
 +		unsigned long long reason_ms = 0;
@@ -25069,12 +25075,30 @@ index 0000000..15e7b32
 +		return f == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || f == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
 +	}
 +
++	// R2_DLSS_FG_BASE_GATE: frame time of the frame-rate target (r2_fps_target publishes PORT_FPS_EFFECTIVE; 0 = uncapped:
++	// the display refresh, PORT_DISPLAY_HZ)
++	double fg_target_ms()
++	{
++		static double ms = 0.0;
++		if (ms > 0.0) return ms;
++		double fps = 0.0;
++		if (const char* e = std::getenv("PORT_FPS_EFFECTIVE")) fps = std::atof(e);
++		if (!(fps > 1.0)) if (const char* e = std::getenv("PORT_DISPLAY_HZ")) fps = std::atof(e);
++		if (!(fps > 1.0)) return 1000.0 / 60.0; // not published yet
++		ms = 1000.0 / fps;
++		return ms;
++	}
++
 +	// Phase 1: should frame generation run for this frame, and why not
 +	void fg_decide()
 +	{
 +		auto& f = g_fg;
 +		f.want_on = false;
 +		f.held = false;
++		f.base_reset = false;
++		const auto base_now = std::chrono::steady_clock::now();
++		const double base_dt = f.base_t.time_since_epoch().count() ? std::chrono::duration<double, std::milli>(base_now - f.base_t).count() : 0.0;
++		f.base_t = base_now;
 +		const unsigned gap_was = f.gap;
 +		// R2_DLSS_FG_SCENE_HOLD (DLSS-G only; FSR 3 has its own hold, PFG_FX_HOLD): a scene-less frame soon after one that
 +		// generated stays on as a reset frame; its streak is kept, so the next scene frame needs no warm-up either
@@ -25124,7 +25148,9 @@ index 0000000..15e7b32
 +		g.bad_status = f.bad_status_frames;
 +		g.streak = f.streak;
 +		std::string why;
-+		switch (pfg_gate(&g))
++		const int gate = pfg_gate(&g);
++		const int base = pfg_base_step(&f.base, fgcfg().base_gate, g.scene, gate == PFG_GATE_ON, base_dt, fg_target_ms());
++		switch (gate)
 +		{
 +		case PFG_GATE_NO_SCENE: why = "no 3D scene this frame (menu, movie or loading screen)"; break;
 +		case PFG_GATE_PAUSED: why = "game paused"; break;
@@ -25140,7 +25166,8 @@ index 0000000..15e7b32
 +		default: break;
 +		}
 +		set_reason(why);
-+		f.want_on = why.empty();
++		f.want_on = why.empty() && base != PFG_BASE_WARMUP; // base warm-up after loading: silent, like PFG_GATE_WARMUP
++		f.base_reset = f.want_on && base == PFG_BASE_RESET;
 +		if (f.scene) pfg_scene_hold_step(&f.scene_hold, 1, f.want_on, hold_max);
 +		else if (hold && !f.want_on) f.scene_hold = 0; // paused / menu / error: no holding on
 +		f.held = hold && f.want_on;
@@ -25726,7 +25753,7 @@ index 0000000..15e7b32
 +			fg_set_reflex_cap(on);
 +			if (on)
 +			{
-+				const bool reset = !f.prev_on || f.sc_new || f.reset || f.held || f.held_prev;
++				const bool reset = !f.prev_on || f.sc_new || f.reset || f.held || f.held_prev || f.base_reset;
 +				mvd_reset = reset;
 +				sl::Resource depth = sl_res(f.depth.get()), mv = sl_res(f.mv.get());
 +				const sl::Extent scene_ext{ 0, 0, f.rw, f.rh };
@@ -25878,7 +25905,7 @@ index 0000000..15e7b32
 +		f.prev_on = on;
 +		f.held_prev = on && f.held;
 +		f.held = false;
-+		f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = false;
++		f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = f.base_reset = false;
 +		return res;
 +	}
 +
@@ -26192,7 +26219,7 @@ index 0000000..15e7b32
 +		}
 +		x.gen = true;
 +		x.on = on;
-+		x.frame_reset = pfg_fx_reset(x.prev_gen, f.sc_new, f.reset, on) != 0;
++		x.frame_reset = pfg_fx_reset(x.prev_gen, f.sc_new, f.reset || f.base_reset, on) != 0;
 +	}
 +
 +	VkResult VKAPI_CALL fx_queue_present(VkQueue queue, const VkPresentInfoKHR* info)
@@ -26207,7 +26234,7 @@ index 0000000..15e7b32
 +			const VkResult r = x.real_present(queue, info);
 +			g_r2fg_active = 0;
 +			f.prev_on = false;
-+			f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = false;
++			f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = f.base_reset = false;
 +			return r;
 +		}
 +
@@ -26282,7 +26309,7 @@ index 0000000..15e7b32
 +		f.prev_on = gen && x.on; // before x.on is cleared (it read false after, always)
 +		x.prev_gen = gen;
 +		x.gen = x.on = x.frame_reset = false;
-+		f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = false;
++		f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = f.base_reset = false;
 +		return res;
 +	}
 +#endif
@@ -26608,10 +26635,10 @@ index 0000000..8b9f165
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h b/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h
 new file mode 100644
-index 0000000..4cf37ad
+index 0000000..f040fd4
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,334 @@
 +/* R2PORT: Resistance 1/2/3 port addition (not upstream RPCS3).
 + * Frame generation decisions without any graphics API: the PORT_FG / PORT_FG_HUDLESS / PORT_FG_PACE selectors,
 + * the FSR 3 present pacer, the Reflex frame cap, the FSR 3 enable hold and the per-frame on/off gate.
@@ -26829,6 +26856,54 @@ index 0000000..4cf37ad
 +    if (!*hold) return 0;
 +    (*hold)--;
 +    return 1;
++}
++
++/* R2_DLSS_FG_BASE_GATE (default 1; 0 = old): frame generation only interpolates between rendered frames close enough
++   in time. NVIDIA's DLSS-G guide (Streamline docs/ProgrammingGuideDLSS_G.md): keep DLSS-G off while loading or not
++   rendering game frames (integration checklist), and tag reset when "the previous frame has no connection to the
++   current one" (sl::Constants::reset). A generated frame between two rendered frames 100+ ms apart (load hitches, a
++   20-30 fps stretch right after a checkpoint load) blends two distant views and drops small far objects for that frame.
++   - gap: a rendered frame more than pfg_gap_ms() after the previous one is a reset frame (nothing interpolated across).
++   - warm-up: after PFG_BASE_IDLE_FRAMES+ scene-less frames (loading screen, menu, movie), generation stays off until
++     PFG_BASE_STEADY_FRAMES frames in a row came within PFG_BASE_NEAR x the target frame time; after PFG_BASE_WARM_MS
++     of warm-up, frames without a gap count too (a base that never reaches the target still turns on, gaps reset).
++   pfg_base_step returns PFG_BASE_ON, PFG_BASE_RESET (generate, reset) or PFG_BASE_WARMUP (off this frame). */
++enum { PFG_BASE_ON = 0, PFG_BASE_RESET = 1, PFG_BASE_WARMUP = 2 };
++#define PFG_BASE_GAP_MIN_MS 66.0
++#define PFG_BASE_GAP_MULT 2.5
++#define PFG_BASE_NEAR 1.5
++#define PFG_BASE_STEADY_FRAMES 30u
++#define PFG_BASE_IDLE_FRAMES 10u
++#define PFG_BASE_WARM_MS 3000.0
++typedef struct { int warming; unsigned idle, steady; double warm_ms; } pfg_base;
++static inline double pfg_gap_ms(double target_ms)
++{
++    const double t = target_ms > 0.0 ? target_ms * PFG_BASE_GAP_MULT : 0.0;
++    return t > PFG_BASE_GAP_MIN_MS ? t : PFG_BASE_GAP_MIN_MS;
++}
++/* scene: this frame has a scene (or is held through a scene-less one); gate_on: every other gate passed;
++   dt_ms: time since the previous rendered frame (<= 0: unknown); target_ms: the frame-rate target's frame time */
++static inline int pfg_base_step(pfg_base* p, int mode, int scene, int gate_on, double dt_ms, double target_ms)
++{
++    if (!mode) return PFG_BASE_ON;
++    if (!scene)
++    {
++        if (++p->idle >= PFG_BASE_IDLE_FRAMES) { p->warming = 1; p->steady = 0; p->warm_ms = 0.0; }
++        return PFG_BASE_WARMUP;
++    }
++    p->idle = 0;
++    const int gap = dt_ms > pfg_gap_ms(target_ms);
++    if (p->warming)
++    {
++        if (dt_ms > 0.0) p->warm_ms += dt_ms;
++        const int near_ = dt_ms > 0.0 && target_ms > 0.0 && dt_ms <= target_ms * PFG_BASE_NEAR;
++        const int ok = near_ || (p->warm_ms >= PFG_BASE_WARM_MS && dt_ms > 0.0 && !gap);
++        p->steady = ok ? p->steady + 1u : 0u;
++        if (p->steady < PFG_BASE_STEADY_FRAMES || !gate_on) return PFG_BASE_WARMUP;
++        p->warming = 0;
++        return PFG_BASE_RESET;
++    }
++    return gap ? PFG_BASE_RESET : PFG_BASE_ON;
 +}
 +
 +/* R?_DLSS_FG_REAL_CAMERA: Streamline's camera constants (cameraPos / Right / Up / Fwd, FOV, aspect) from a

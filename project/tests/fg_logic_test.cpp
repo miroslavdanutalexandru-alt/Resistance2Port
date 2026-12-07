@@ -291,6 +291,42 @@ static void test_scene_hold()
 	CHECK(!pfg_scene_hold_step(&h, 0, 0, 0));
 }
 
+#ifndef PFG_R1
+// R2_DLSS_FG_BASE_GATE: warm-up after a load until the base is steady, resets across long gaps, 0 = old
+static void test_base_gate()
+{
+	const double t = 1000.0 / 60.0;
+	CHECK(pfg_gap_ms(t) == PFG_BASE_GAP_MIN_MS && pfg_gap_ms(1000.0 / 20.0) == 125.0);
+	pfg_base p{};
+	for (int i = 0; i < 20; ++i) CHECK(pfg_base_step(&p, 1, 0, 0, t, t) == PFG_BASE_WARMUP); // loading screen
+	// popping_run.log after the load: ~35 ms frames with 74-230 ms hitches; no generation in the first 3 s
+	int on_at = -1;
+	double ms = 0.0;
+	for (int i = 0; i < 400 && on_at < 0; ++i)
+	{
+		const double dt = (i % 40) == 5 ? 155.0 : 35.0;
+		ms += dt;
+		const int r = pfg_base_step(&p, 1, 1, 1, dt, t);
+		if (r != PFG_BASE_WARMUP) { CHECK(r == PFG_BASE_RESET); on_at = i; }
+	}
+	CHECK(on_at > 0 && ms >= PFG_BASE_WARM_MS); // a low base turns on after the timeout, at a frame without a gap
+	CHECK(pfg_base_step(&p, 1, 1, 1, 35.0, t) == PFG_BASE_ON);
+	CHECK(pfg_base_step(&p, 1, 1, 1, 155.0, t) == PFG_BASE_RESET); // a gap: reset, no interpolation across it
+	CHECK(pfg_base_step(&p, 1, 1, 1, t, t) == PFG_BASE_ON);
+	// short scene-less runs (cutscene frames without a scene, FSR 3) do not restart the warm-up
+	for (int i = 0; i < 50; ++i) pfg_base_step(&p, 1, i % 2, 1, t, t);
+	CHECK(pfg_base_step(&p, 1, 1, 1, t, t) == PFG_BASE_ON);
+	// a steady base at the target resumes after PFG_BASE_STEADY_FRAMES frames
+	for (int i = 0; i < 12; ++i) pfg_base_step(&p, 1, 0, 0, t, t);
+	unsigned n = 0;
+	while (pfg_base_step(&p, 1, 1, 1, t, t) == PFG_BASE_WARMUP) ++n;
+	CHECK(n == PFG_BASE_STEADY_FRAMES - 1);
+	// mode 0: always on
+	pfg_base o{};
+	for (int i = 0; i < 20; ++i) CHECK(pfg_base_step(&o, 0, 0, 0, 500.0, t) == PFG_BASE_ON);
+}
+#endif
+
 // R?_DLSS_FG_REAL_CAMERA: camera from a view-projection P * W (W: world -> view with a known pose)
 static void test_camera_from_vp()
 {
@@ -556,6 +592,7 @@ int main()
 #ifndef PFG_R1
 	test_gap();
 	test_scene_hold();
+	test_base_gate();
 	test_camera_from_vp();
 	test_deform();
 	test_vp_pick();
