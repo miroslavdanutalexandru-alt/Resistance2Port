@@ -1735,10 +1735,13 @@ extern "C" void vm_inline_refresh(void)
  *     estimates, bit-exact with RPCS3's PPU interpreter and LLVM recompiler.
  *     0 = the exact 1/x and 1/sqrt(x); the default, because the estimates make
  *     vegetation shimmer with DLSS frame generation.
- *   PS3_PPU_FMADDS_INTERP (default 1): fmadds rounds a*c to double before the add,
- *     as RPCS3's PPU interpreter does (hardware and RPCS3 LLVM fuse). With the fused
- *     form the Holar elevator crew never boards (R2 #36; RPCS3 LLVM soft-locks
- *     there too, its interpreter does not). 0 = fused. */
+ *   PS3_PPU_FMADDS_INTERP (default 0): 0 = fmadds fused, the exact a*c+b rounded
+ *     once to single like the Cell PPU (see PS3_PPU_FMAS_EXACT). 1 = a*c rounded to
+ *     double before the add, as RPCS3's PPU interpreter does (more roundings).
+ *   PS3_PPU_FMAS_EXACT (default 1): fmadds / fmsubs / fnmadds / fnmsubs round the
+ *     exact result once, to single, as the Cell does (round-to-odd double step,
+ *     ppu_fmas in the lifter preamble). 0 = fma to double, then to single (two
+ *     roundings, as RPCS3's LLVM recompiler; wrong on single halfway cases). */
 static int ppu_fp_env(const char* name, int def)
 {
     const char* e = getenv(name);
@@ -1749,7 +1752,8 @@ static int ppu_fp_env(const char* name, int def)
     return 1;
 }
 extern "C" int ppu_fp_hw_estimate = ppu_fp_env("PS3_PPU_HW_ESTIMATE", 0);
-extern "C" int ppu_fp_fmadds_interp = ppu_fp_env("PS3_PPU_FMADDS_INTERP", 1);
+extern "C" int ppu_fp_fmadds_interp = ppu_fp_env("PS3_PPU_FMADDS_INTERP", 0);
+extern "C" int ppu_fp_fmas_exact = ppu_fp_env("PS3_PPU_FMAS_EXACT", 1);
 /* PS3_PPU_VMX_NJ (default 1): new PPU contexts start with VSCR[NJ] = 1 like the Cell's (see ppu_vscr_reset_value()
  * in ppu_context.h), so VMX float ops flush denormals. 0 = the old zeroed VSCR (NJ = 0). */
 extern "C" int ppu_vmx_nj = ppu_fp_env("PS3_PPU_VMX_NJ", 1);

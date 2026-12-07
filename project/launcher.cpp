@@ -748,13 +748,20 @@ static void register_testing_options()
                "expects that. The PC version kept them, so some physics, animation and AI maths could come out "
                "slightly different from a PS3. On: like a PS3 (and RPCS3). Off: keep them, as before.",
                "PS3_PPU_VMX_NJ", on_off0, 0);
-    // ppu_recomp.h ppu_fmadds / ppu_loader.cpp ppu_fp_fmadds_interp (GH #36)
-    add_option(SEC_PC, "t_fmadds_interp", "Holar elevator: RPCS3 interpreter rounding (crew boarding fix)",
-               "In Holar Tower the crew could fail to walk onto the elevator, so the level never went on. RPCS3 "
-               "gets stuck there the same way with its fast CPU mode but not with its interpreter, whose only "
-               "maths difference is how one multiply-add instruction (fmadds) rounds. On: that instruction rounds "
-               "like RPCS3's interpreter. Off: rounds like the fast mode, as before.",
-               "PS3_PPU_FMADDS_INTERP", on_off0, 0);
+    // ppu_recomp.h ppu_fmadds / ppu_loader.cpp ppu_fp_fmadds_interp (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_fmadds_fused", "CPU maths: PS3-exact fused rounding (fmadds)",
+               "How one PS3 multiply-add instruction (fmadds) rounds. On: fused, the exact result rounded "
+               "once, as on a PS3 (with \"multiply-adds round once\" on). Off: the product is rounded first, "
+               "then added, as RPCS3's slower interpreter does. The results differ only in rare last-bit "
+               "cases.",
+               "PS3_PPU_FMADDS_INTERP", { {"On  (like a PS3)", ""}, {"Off  (RPCS3 interpreter rounding)", "1"} }, 0);
+    // ppu_lifter.py preamble ppu_fmas / ppu_loader.cpp ppu_fp_fmas_exact (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_fmas_exact", "CPU maths: multiply-adds round once (as on a PS3)",
+               "Accuracy fix. The PS3's single-precision multiply-adds (fmadds, fmsubs, fnmadds, fnmsubs) round "
+               "the exact result once. The PC version rounded twice (to double, then to single), which is one "
+               "step off in rare halfway cases; RPCS3 does the same. On: rounds once, like a PS3. Off: twice, "
+               "as before.",
+               "PS3_PPU_FMAS_EXACT", on_off0, 0);
     // ppu_vmx.h vmx_vexptefp / vmx_vlogefp (RPCS3 Common.h ppu_vexptefp / ppu_vlogefp)
     add_option(SEC_PC, "t_vexplog", "CPU maths: PS3 vector 2^x / log2 estimates",
                "Accuracy fix. Two PS3 vector instructions (vexptefp, vlogefp) only estimate 2^x and log2(x); the PS3 "
