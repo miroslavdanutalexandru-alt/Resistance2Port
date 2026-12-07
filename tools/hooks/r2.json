@@ -1185,6 +1185,20 @@
      "        if (((R_cr >> 1) & 1) || r2_unlock_extras()) goto loc_00271F7C;   /* PORT_CHEAT_UNLOCK: the RPCS3 \"Unlock All Extras\" branch (0x00271CF4 beq -> b) */"
     ]
    }
+  ],
+  "func_00645FF4": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_00645FF4(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r2x_malikov_tex(uint32_t ighw);   /* R2: Dr. Malikov uniform -> the shipped 1024 textures (project/r2_pcextra.cpp, R2_MALIKOV_TEX) */",
+     "void func_00645FF4(ppu_context* ctx) {",
+     "        r2x_malikov_tex((uint32_t)ctx->gpr[3]);   /* R2: before the IGHW pointer fixup of a material block */"
+    ]
+   }
   ]
  },
  "preamble": [],
