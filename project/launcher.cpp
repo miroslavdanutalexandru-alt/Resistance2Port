@@ -697,6 +697,18 @@ static void register_testing_options()
                "comparison. On: each copy's screen position and the list of copies are worked out once per frame. "
                "Exactly the same results, less renderer-helper time in busy scenes. Off: old behaviour.",
                "R2_OBJMV_CACHE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKR2Upscaler.cpp om_classify (indexed branch): RSX_DLSS_OBJMV_SKIN_XFORM
+    add_option(SEC_PC, "t_objmv_skin_xform", "Frame generation: weapon / character ghosting fix  (own motion)",
+               "The first-person weapon and arms (bob, sway, aim) and characters moved without a new pose that frame got "
+               "the camera's motion, so frame generation left ghosts around them. On: their own motion. "
+               "Off: old behaviour. The picture itself is the same.",
+               "RSX_DLSS_OBJMV_SKIN_XFORM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp prep pass r2_om_guard: RSX_DLSS_OBJMV_GUARD_TRUST
+    add_option(SEC_PC, "t_objmv_guard_trust", "Frame generation: moving-object ghosting fix  (far guard)",
+               "The grass guard replaced the motion of fast-moving objects (the weapon while turning, squad mates and "
+               "their backpacks, running enemies) with the camera's. On: it skips objects whose match with last frame is "
+               "certain. Off: old behaviour. The picture itself is the same.",
+               "RSX_DLSS_OBJMV_GUARD_TRUST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // port_guest_kick.h: RSX label / REF / flip writes wake parked guest polls (R2_LABEL_KICK)
     add_option(SEC_PC, "t_label_kick", "Wake the game when the renderer signals  (performance, test)",
                "The game often waits for the renderer to reach a marker (for example the end of the previous frame) "
