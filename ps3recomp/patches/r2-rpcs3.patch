@@ -22531,7 +22531,7 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..445a618
+index 0000000..15e7b32
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 @@ -0,0 +1,3482 @@
@@ -25792,9 +25792,9 @@ index 0000000..445a618
 +		}
 +		if (fgcfg().stats) fg_stats_present(gen && x.on, x.frame_reset);
 +		g_r2fg_active = gen && x.on ? 2 : 0;
++		f.prev_on = gen && x.on; // before x.on is cleared (it read false after, always)
 +		x.prev_gen = gen;
 +		x.gen = x.on = x.frame_reset = false;
-+		f.prev_on = gen && x.on;
 +		f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = false;
 +		return res;
 +	}
