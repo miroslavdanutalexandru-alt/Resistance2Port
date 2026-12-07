@@ -3965,6 +3965,49 @@ static uint64_t ppu_image_overlap_end(uint64_t addr, uint64_t end)
     return next;
 }
 
+/* PT_LOADs no CPU/SPU/RSX may write (RPCS3 ppu_load_exe: p_flags & 0x22000002
+ * == 0 -> page_writable cleared), page-rounded. Fixed-size and filled before
+ * ppu_guest_text_protect arms them, so the fault handler reads them lock-free. */
+static struct { uint32_t begin, end; } g_ppu_ro_ranges[8];
+static int g_ppu_ro_count = 0;
+static volatile int g_ppu_ro_armed = 0;
+
+extern "C" int ppu_guest_text_ro_contains(uint32_t addr)
+{
+    if (!g_ppu_ro_armed) return 0;
+    for (int i = 0; i < g_ppu_ro_count; i++)
+        if (addr >= g_ppu_ro_ranges[i].begin && addr < g_ppu_ro_ranges[i].end) return 1;
+    return 0;
+}
+
+/* Make the loaded image's non-writable segments read-only in vm_base, as on a
+ * PS3. Call once, after every port-side write into them (loader, boot patches);
+ * vm_sudo_base stays writable; port code that must write here has to use it (vm_base writes fault). Returns bytes protected. */
+extern "C" uint32_t ppu_guest_text_protect(void)
+{
+#ifdef _WIN32
+    if (!vm_base || g_ppu_ro_armed) return 0;
+    uint32_t total = 0;
+    for (int i = 0; i < g_ppu_ro_count; i++) {
+        const uint32_t b = g_ppu_ro_ranges[i].begin, len = g_ppu_ro_ranges[i].end - b;
+        /* Commit any still-reserved page (BSS never touched) so it reads as zero. */
+        for (uint32_t o = 0; o < len; o += 0x1000) {
+            MEMORY_BASIC_INFORMATION mbi;
+            if (VirtualQuery(vm_base + b + o, &mbi, sizeof mbi) && mbi.State == MEM_RESERVE)
+                VirtualAlloc(vm_base + b + o, 0x1000, MEM_COMMIT, PAGE_READWRITE);
+        }
+        DWORD old;
+        if (VirtualProtect(vm_base + b, len, PAGE_READONLY, &old)) total += len;
+        else fprintf(stderr, "[ppu] read-only protect of 0x%08X+0x%X failed (%lu)\n", b, len, GetLastError());
+    }
+    g_ppu_ro_armed = total != 0;
+    fprintf(stderr, "[ppu] guest code segment read-only: %d range(s), 0x%X bytes\n", g_ppu_ro_count, total);
+    return total;
+#else
+    return 0;
+#endif
+}
+
 extern "C" uint32_t ppu_load_elf(const char* path)
 {
     FILE* f = fopen(path, "rb");
@@ -3986,6 +4029,7 @@ extern "C" uint32_t ppu_load_elf(const char* path)
     uint16_t phnum = be16(file + 56);
 
     g_ppu_image_ranges.clear();
+    g_ppu_ro_count = 0;
     sys_memory_set_image_query(ppu_image_overlap_end);
     int loaded = 0;
     for (uint16_t i = 0; i < phnum; i++) {
@@ -4029,6 +4073,12 @@ extern "C" uint32_t ppu_load_elf(const char* path)
         if (p_memsz > p_filesz)
             memset(vm_base + (uint32_t)p_vaddr + (uint32_t)p_filesz, 0, (size_t)(p_memsz - p_filesz));
         g_ppu_image_ranges.push_back({p_vaddr, p_vaddr + (p_memsz > p_filesz ? p_memsz : p_filesz)});
+        if ((be32(ph + 4) & 0x22000002u) == 0 && g_ppu_ro_count < 8 && !g_ppu_ro_armed) {
+            const uint64_t ro_end = (p_vaddr + p_memsz + 0xFFFu) & ~0xFFFull;
+            g_ppu_ro_ranges[g_ppu_ro_count].begin = (uint32_t)(p_vaddr & ~0xFFFull);
+            g_ppu_ro_ranges[g_ppu_ro_count].end   = (uint32_t)(ro_end > 0xFFFFF000ull ? 0xFFFFF000ull : ro_end);
+            g_ppu_ro_count++;
+        }
         loaded++;
     }
     free(file);
