@@ -526,10 +526,11 @@ namespace
 			std::printf("[r2rsx] ZCULL counts: %s (%s; RSX_ZCULL_COUNT=approx|precise)\n",
 				approx ? "approximate (any visible pixel reports visible)" : "precise (exact pixel counts)", why);
 		}
-		// R2PORT accuracy first (2026-12): strict ZCULL sync by default, as RPCS3's accurate setting. Round 7 had made
-		// relaxed the default for speed (heli rp7 strict 33 fps vs rp8 relaxed 48 fps: 14 ms/f of blocking label
-		// drains), but relaxed lets the game read a report up to a frame old, and that is the distant-object popping
-		// Alex saw (WATER.md W4: strict stops it). R2_ZCULL=relaxed (or fast) = the old default.
+		// R2PORT round 7: relaxed by default (heli rp7 strict 33 fps vs rp8 relaxed 48 fps: 14 ms/f of blocking label
+		// drains). Accuracy first (2026-12, ACCURACY_GFX.md) keeps it: with R2_ZCULL_EXACTFAST and R2_ZCULL_DEFER (both
+		// default on, RSXThread.cpp) labels are queued behind their reports, so the guest sees the same values in the
+		// same order as under strict sync, without strict's per-flip/idle GPU waits. The one strict-only extra, the
+		// 308A colour sync, is done under RSX_STRICT when reports are pending (nv308a.cpp). R2_ZCULL=sync = strict.
 		if (const char* e = penv("R2_ZCULL"))
 		{
 			// relaxed/fast: report reads do not wait on the GPU (results may lag a frame);
@@ -539,7 +540,7 @@ namespace
 		}
 		else
 		{
-			g_cfg.video.relaxed_zcull_sync.set(false);
+			g_cfg.video.relaxed_zcull_sync.set(true);
 		}
 		if (const int b = penv_bool("R2_ASYNC_TEX"); b >= 0) g_cfg.video.vk.asynchronous_texture_streaming.set(b != 0);
 		if (const int b = penv_bool("R2_HOST_LABELS"); b >= 0) g_cfg.video.host_label_synchronization.set(b != 0);

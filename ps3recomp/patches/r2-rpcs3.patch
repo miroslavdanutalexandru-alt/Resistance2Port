@@ -6250,7 +6250,7 @@ index 311a8ec..6230113 100644
  				tile_func(
  					real_dst,
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv308a.cpp b/rpcs3/Emu/RSX/NV47/HW/nv308a.cpp
-index 8452579..45f639f 100644
+index 8452579..624e16a 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv308a.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv308a.cpp
 @@ -1,4 +1,5 @@
@@ -6259,16 +6259,18 @@ index 8452579..45f639f 100644
  #include "nv308a.h"
  
  #include "Emu/RSX/RSXThread.h"
-@@ -61,7 +62,7 @@ namespace rsx
+@@ -61,7 +62,9 @@ namespace rsx
  
  			// 308A::COLOR can be used to create custom sync primitives.
  			// Hide this behind strict mode due to the potential performance implications.
 -			if (count == 1 && g_cfg.video.strict_rendering_mode && !g_cfg.video.relaxed_zcull_sync)
-+			if (count == 1 && ::rsx::port_strict() && !g_cfg.video.relaxed_zcull_sync)
++			// PORT accuracy first: with relaxed ZCULL (the port default, made strict-equivalent by R2_ZCULL_EXACTFAST) the
++			// sync matters only for occlusion reports still pending: strict mode would land them before this write.
++			if (count == 1 && ::rsx::port_strict() && (!g_cfg.video.relaxed_zcull_sync || RSX(ctx)->zcull().has_pending()))
  			{
  				RSX(ctx)->sync();
  			}
-@@ -86,6 +87,7 @@ namespace rsx
+@@ -86,6 +89,7 @@ namespace rsx
  				const auto dst = vm::_ptr<u8>(dst_address);
  				const auto src = reinterpret_cast<const u8*>(fifo_span.data());
  
@@ -6276,7 +6278,7 @@ index 8452579..45f639f 100644
  				rsx::reservation_lock<true> rsx_lock(dst_address, data_length);
  
  				if (RSX(ctx)->fifo_ctrl->last_cmd() & RSX_METHOD_NON_INCREMENT_CMD_MASK) [[unlikely]]
-@@ -124,6 +126,7 @@ namespace rsx
+@@ -124,6 +128,7 @@ namespace rsx
  					return;
  				}
  

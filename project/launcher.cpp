@@ -872,13 +872,13 @@ static void register_testing_options()
                "On: when the game touches memory on the same page as a render target, the render target is written "
                "back first, as in RPCS3. Off: the old shortcut that skips it (faster, can show an older image).",
                "RSX_AV_NEIGHBOUR_SKIP", { {"On  (accurate, default)", ""}, {"Off  (old, faster)", "1"} }, 0);
-    // r2rsx_bridge.cpp: R2_ZCULL (unset = strict since 2026-12, accuracy first; relaxed was the default since round 7)
+    // r2rsx_bridge.cpp: R2_ZCULL (unset = relaxed, the default since round 7; strict-equivalent with R2_ZCULL_EXACTFAST)
     add_option(SEC_PC, "t_zcull_mode", "Background object visibility checks",
-               "The game asks the graphics card which objects are hidden behind others and skips drawing those. Fast: "
-               "the answer it reads can be up to a frame old, so distant objects and machines (The Bay intro) can pop "
-               "in and out. Exact: the game waits for the current answer; stops that popping but costs frame rate in "
-               "busy scenes (heli scene 48 to 33 fps); the default since 2026-12, as in RPCS3.",
-               "R2_ZCULL", { {"Exact  (stops popping, default)", ""}, {"Fast  (old default, can pop)", "relaxed"} }, 0);
+               "The game asks the graphics card which objects are hidden behind others and skips drawing those. Fast "
+               "(default): with \"Visibility checks: exact without the slowdown\" on, the game sees the same answers in "
+               "the same order as RPCS3's strict mode, without its waits. Exact: RPCS3's strict mode, the renderer waits "
+               "for the graphics card at every frame (heli scene 48 to 33 fps).",
+               "R2_ZCULL", { {"Fast, exact order  (default)", ""}, {"Exact  (RPCS3 strict, slower)", "sync"} }, 0);
     // RSXThread.cpp (patch): R2_ZCULL_EXACTFAST
     add_option(SEC_PC, "t_zcull_exactfast", "Visibility checks: exact without the slowdown  (stops popping)",
                "With Background object visibility checks: Fast, the renderer told the game \"done\" before the hidden-object "
