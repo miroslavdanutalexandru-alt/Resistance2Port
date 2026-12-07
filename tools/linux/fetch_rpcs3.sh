@@ -66,12 +66,30 @@ if [ -f "$DEST/$MARKER" ]; then
     fi
     if [ "$("${GIT[@]}" -C "$DEST" rev-parse -q --verify HEAD 2>/dev/null || true)" = "$COMMIT" ]; then
         log "   The RPCS3 source was patched by another version of the port. Applying this version's patch..."
-        "${GIT[@]}" -C "$DEST" -c user.name=PortSetup -c user.email=port-setup@localhost stash push -q --include-untracked \
-            -m "port setup: RPCS3 source before re-applying the port's patch $(date +%FT%T)" -- . ':(exclude)3rdparty' >> "$LOG" 2>&1 || true
+        # Intent-to-add entries (git add -N, left by an older regen_patches.ps1) make `git stash push` fail with
+        # "Entry '<file>' not uptodate". Drop only those from the index; the files stay and the stash takes them.
+        ITA=()
+        while IFS= read -r -d '' p; do ITA+=("$p"); done < <("${GIT[@]}" -C "$DEST" diff --name-only --diff-filter=A -z -- . ':(exclude)3rdparty' 2>> "$LOG")
+        if [ "${#ITA[@]}" -gt 0 ]; then
+            echo "$(date +%H:%M:%S)    Removing ${#ITA[@]} intent-to-add entries from the index there." >> "$LOG"
+            "${GIT[@]}" -C "$DEST" rm --cached -q -- "${ITA[@]}" >> "$LOG" 2>&1 || { log "   git rm --cached failed in $DEST (see $LOG)."; exit 1; }
+        fi
+        STASH0="$("${GIT[@]}" -C "$DEST" rev-parse -q --verify refs/stash 2>/dev/null || true)"
+        STASHED=0
+        if "${GIT[@]}" -C "$DEST" -c user.name=PortSetup -c user.email=port-setup@localhost stash push -q --include-untracked \
+            -m "port setup: RPCS3 source before re-applying the port's patch $(date +%FT%T)" -- . ':(exclude)3rdparty' >> "$LOG" 2>&1; then
+            [ "$("${GIT[@]}" -C "$DEST" rev-parse -q --verify refs/stash 2>/dev/null || true)" != "$STASH0" ] && STASHED=1
+        else
+            log "   Saving the old changes in git's stash failed (see $LOG); the source was not reset."
+        fi
         if "${GIT[@]}" -C "$DEST" apply --whitespace=nowarn "$PATCH" >> "$LOG" 2>&1 && [ -z "$(first_missing)" ]; then
             stamp patch "$PATCH_HASH"; log "   RPCS3 ${COMMIT:0:7} re-patched for this version of the port."; exit 0
         fi
-        log "   The port's patch did not apply to the reset RPCS3 source (the old changes are in git's stash there)."
+        if [ "$STASHED" = 1 ]; then
+            log "   The port's patch did not apply to the reset RPCS3 source (the old changes are in git's stash there)."
+        else
+            log "   The port's patch did not apply to the RPCS3 source."
+        fi
         log "   Delete the folder $DEST and run ./setup_linux.sh again."
         exit 1
     fi
