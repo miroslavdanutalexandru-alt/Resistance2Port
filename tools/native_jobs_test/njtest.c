@@ -143,11 +143,19 @@ static int compare(kstat* k, int nrc)
     k->ok++;
     return 1;
 }
+/* PS3_SPU_ACCURATE_XFLOAT for the lifted reference (default 1) and, with
+ * NJ_NATIVE_XF, a different one for the kernels: NJ_NATIVE_XF=0 runs the
+ * kernels in the old clamp mode against the accurate lifted code, which must
+ * then show differences on the extended-range (exponent 255 / overflow) cases. */
+extern int g_spu_xf_accurate;
+static int REF_XF = 1, NAT_XF = 1;
 static void run_case(kstat* k, int bench)
 {
     snapshot();
     memcpy(NLS, ILS, SPU_LS_SIZE); memcpy(NG, IG, sizeof NG);
+    g_spu_xf_accurate = NAT_XF;
     const int nrc = k->nat(NLS, NG);
+    g_spu_xf_accurate = REF_XF;
     run_lifted(k->lif);
     k->cases++;
     if (compare(k, nrc) && nrc && bench) {
@@ -185,7 +193,7 @@ static void fft_case(kstat* k, int col, int bench)
 {
     base_ls();
     uint8_t* ls = C->ls;
-    fill_floats(ls, 0xA980, 0xAE00, 5);
+    fill_floats(ls, 0xA980, 0xAE00, bench ? 0 : 5);   /* bench: game-like data, no specials */
     const int badctl = !bench && rr(20) == 0;
     wperm(ls, 0x33880, badctl); wperm(ls, 0xABE0, badctl); wperm(ls, 0xAAC0, badctl); wperm(ls, 0xAAD0, badctl);
     uint32_t n = bench ? (col ? 16 : 32) : 2 * (1 + rr(20));  /* lines; bench = the game's 0x9F70 calls ($r4 = 32) */
@@ -194,7 +202,7 @@ static void fft_case(kstat* k, int col, int bench)
     uint32_t p = bench ? 0x10000 : rr((SPU_LS_SIZE - foot) / 16) * 16;
     if (!bench && rr(4) == 0) p = 0xA000 + 16 * rr(0x100);     /* over the constant tables */
     if (p + foot > SPU_LS_SIZE) p = (SPU_LS_SIZE - foot) & ~15u;
-    fill_floats(ls, p, p + foot, rr(3) == 0 ? 50 : 2);
+    fill_floats(ls, p, p + foot, bench ? 0 : rr(3) == 0 ? 50 : 2);
     C->gpr[3]._u32[0] = p;
     C->gpr[4]._u32[0] = col ? 2 * n : n;
     run_case(k, bench);
@@ -374,6 +382,9 @@ int main(int argc, char** argv)
     if (cases <= 0) cases = 300;
     _mm_setcsr((_mm_getcsr() & ~0x6000u & ~0x8040u) | 0x6000u | 0x8040u);   /* RZ + FTZ + DAZ like the SPU threads */
     fp_modes();
+    if (getenv("PS3_SPU_ACCURATE_XFLOAT")) REF_XF = getenv("PS3_SPU_ACCURATE_XFLOAT")[0] != '0';
+    NAT_XF = getenv("NJ_NATIVE_XF") ? atoi(getenv("NJ_NATIVE_XF")) != 0 : REF_XF;
+    printf("xfloat: lifted %s, native %s\n", REF_XF ? "accurate" : "clamp", NAT_XF ? "accurate" : "clamp");
     C = (spu_context*)_aligned_malloc(sizeof(spu_context), 64);
     memset(C, 0, sizeof *C);
     C->ls = C->ls_store;

@@ -1753,6 +1753,9 @@ extern "C" int ppu_fp_fmadds_interp = ppu_fp_env("PS3_PPU_FMADDS_INTERP", 1);
 /* PS3_PPU_VMX_NJ (default 1): new PPU contexts start with VSCR[NJ] = 1 like the Cell's (see ppu_vscr_reset_value()
  * in ppu_context.h), so VMX float ops flush denormals. 0 = the old zeroed VSCR (NJ = 0). */
 extern "C" int ppu_vmx_nj = ppu_fp_env("PS3_PPU_VMX_NJ", 1);
+/* PS3_PPU_ACCURATE_VEXPLOG (default 1): vexptefp / vlogefp return the Cell's estimates (ppu_vmx.h,
+ * bit-exact with RPCS3, which always uses them). 0 = the exact exp2f / log2f, as before. */
+extern "C" int ppu_vmx_explog_hw = ppu_fp_env("PS3_PPU_ACCURATE_VEXPLOG", 1);
 static struct VmInlineInit {
     VmInlineInit() {
         static const char* const vars[] = {

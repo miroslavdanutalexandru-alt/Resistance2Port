@@ -36,12 +36,14 @@ OUT = os.path.join(ROOT, 'project', 'r2_native_jobs_fft.inc')
 FUNCS = ['4D88', '4430', '4030', '47B0']
 
 FOPS = {
-    'fa': (2, '_mm256_add_ps({0}, {1})'),
-    'fs': (2, '_mm256_sub_ps({0}, {1})'),
-    'fm': (2, '_mm256_mul_ps({0}, {1})'),
-    'fma': (3, '_mm256_fmadd_ps({0}, {1}, {2})'),
-    'fms': (3, '_mm256_fmsub_ps({0}, {1}, {2})'),
-    'fnms': (3, '_mm256_fnmadd_ps({0}, {1}, {2})'),
+    # njf_* (r2_native_jobs_kern.c): fast op + 0, then the
+    # PS3_SPU_ACCURATE_XFLOAT rare-lane guard
+    'fa': (2, 'njf_fa({0}, {1})'),
+    'fs': (2, 'njf_fs({0}, {1})'),
+    'fm': (2, 'njf_fm({0}, {1})'),
+    'fma': (3, 'njf_fma({0}, {1}, {2})'),
+    'fms': (3, 'njf_fms({0}, {1}, {2})'),
+    'fnms': (3, 'njf_fnms({0}, {1}, {2})'),
 }
 
 
@@ -274,7 +276,7 @@ def gen(lines, addr):
         elif op[0] == 'f':
             args = [fval(a) for a in op[3]]
             nm = new(op[1]); fin[nm] = True
-            w('        const __m256 %s = _mm256_add_ps(%s, z);' % (nm, FOPS[op[2]][1].format(*args)))
+            w('        const __m256 %s = %s;' % (nm, FOPS[op[2]][1].format(*args)))
         elif op[0] == 'shuf':
             a, b = rawval(op[2]), rawval(op[3])
             fa = fin.get(cur.get(op[2]), False) if op[2] in cur else False
