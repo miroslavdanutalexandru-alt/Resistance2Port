@@ -1748,6 +1748,9 @@ static int ppu_fp_env(const char* name, int def)
 }
 extern "C" int ppu_fp_hw_estimate = ppu_fp_env("PS3_PPU_HW_ESTIMATE", 0);
 extern "C" int ppu_fp_fmadds_interp = ppu_fp_env("PS3_PPU_FMADDS_INTERP", 0);
+/* PS3_PPU_VMX_NJ (default 1): new PPU contexts start with VSCR[NJ] = 1 like the Cell's (see ppu_vscr_reset_value()
+ * in ppu_context.h), so VMX float ops flush denormals. 0 = the old zeroed VSCR (NJ = 0). */
+extern "C" int ppu_vmx_nj = ppu_fp_env("PS3_PPU_VMX_NJ", 1);
 static struct VmInlineInit {
     VmInlineInit() {
         static const char* const vars[] = {
@@ -4323,6 +4326,7 @@ extern "C" uint64_t ppu_guest_call(uint32_t opd_addr,
 
     ppu_context ctx;
     memset(&ctx, 0, sizeof(ctx));
+    ctx.vscr = ppu_vmx_nj ? 0x00010000u : 0u;   /* VSCR[NJ], as on a PS3 thread */
     ctx.gpr[1]  = ppu_callback_sp();
     ctx.gpr[2]  = toc;
     ctx.gpr[3]  = a0; ctx.gpr[4] = a1; ctx.gpr[5] = a2; ctx.gpr[6] = a3;
@@ -4365,6 +4369,7 @@ extern "C" uint64_t ppu_guest_call_ct(uint32_t code, uint32_t toc,
 
     ppu_context ctx;
     memset(&ctx, 0, sizeof(ctx));
+    ctx.vscr = ppu_vmx_nj ? 0x00010000u : 0u;   /* VSCR[NJ], as on a PS3 thread */
     ctx.gpr[1]  = ppu_callback_sp();
     ctx.gpr[2]  = toc;
     ctx.gpr[3]  = a0; ctx.gpr[4] = a1; ctx.gpr[5] = a2; ctx.gpr[6] = a3;
@@ -4412,6 +4417,7 @@ extern "C" int ppu_run(uint32_t entry_opd, uint32_t stack_top)
 
     ppu_context ctx;
     memset(&ctx, 0, sizeof(ctx));
+    ctx.vscr = ppu_vmx_nj ? 0x00010000u : 0u;   /* VSCR[NJ], as on a PS3 thread */
     ctx.gpr[1] = stack_top;   /* stack pointer */
     ctx.gpr[2] = toc;         /* TOC base (r2) */
 

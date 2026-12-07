@@ -723,6 +723,12 @@ static void register_testing_options()
                "second, one [occ-stall] line in logs\\run.log (6 per run at most) says where the graphics thread is "
                "and what it waits for. Nothing changes in the game; nothing is written in normal play. Off: no line.",
                "R2_OCC_STALL_TRACE", on_off0, 0);
+    // ppu_context.h ppu_vscr_reset_value / ppu_loader.cpp ppu_vmx_nj: PPU threads start with VSCR[NJ] = 1
+    add_option(SEC_PC, "t_vmx_nj", "PS3 vector math: tiny values become zero  (accuracy)",
+               "On a PS3 the processor's vector unit turns extremely small numbers into zero; the game's code "
+               "expects that. The PC version kept them, so some physics, animation and AI maths could come out "
+               "slightly different from a PS3. On: like a PS3 (and RPCS3). Off: keep them, as before.",
+               "PS3_PPU_VMX_NJ", on_off0, 0);
     // stubs.cpp r2_note_kbm_layout
     add_option(SEC_PC, "t_kbm_game_layout", "Keys follow the game's controller layout  (separate crouch)",
                "Reads the button layout picked in the game's Options > Controls (presets, custom layout, "
