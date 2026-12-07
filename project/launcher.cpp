@@ -381,6 +381,14 @@ static int default_speaker_channels()
 static void register_testing_options()
 {
     const std::vector<Choice> on_off0 = { {"On  (new fix)", ""}, {"Off  (old behaviour)", "0"} };
+    // VKGSRender.cpp release_GCM_label RSX_HOSTLABEL_SYNC (drain the offloader before the host-label submit)
+    add_option(SEC_PC, "t_waitflush", "Freeze fix: GPU helper-thread deadlock",
+               "With Multithreaded RSX and Host GPU Labels on, the game could freeze for good (sound may go on). "
+               "A host-label update was handed to the GPU helper thread behind a memory copy that hit renderer-"
+               "watched memory; the renderer then waited for the label while the helper thread waited for the "
+               "renderer. On: the renderer lets the helper thread finish its queue before handing over the label, "
+               "as it already does for every other GPU submit. Off: the old behaviour (as RPCS3).",
+               "RSX_HOSTLABEL_SYNC", on_off0, 0, {}, "rpcs3");
     // stubs.cpp r2_gov_hostwait R2_GOV_HOSTWAIT (governor's limiter-sleep pool entry -> host pacing wait)
     add_option(SEC_PC, "t_gov_hostwait", "Lights stay on at 30 fps  (prison lights popping)",
                "The game switches off its smaller dynamic lights while a frame takes more than 30 ms of processor "
