@@ -66,11 +66,17 @@ def apply(stage, fp, hp):
             # keep the trailing #define/#undef/blank lines outside the edited body
             t = e
             while t > k + 1 and TAIL.match(L[t - 1]): t -= 1
+            was_cached = any('u128 S_' in l for l in L[k:t])
             body = apply_hunks(L[k:t], todo.pop(m.group(1)), m.group(1))
-            # a hook that brings in a register-cached body also needs the
-            # _SRC_RL macro spu_regcache.py writes around such bodies
+            # a hook that brings a register-cached body into an uncached one also
+            # needs the _SRC_RL macro spu_regcache.py writes around such bodies.
+            # A body that was already cached has it (above spu_writeback's _SWB
+            # macros, so not on the line before the function): a second, built
+            # from the initialised locals only, would stop reloading the others
+            # after channel ops and calls, and a merged-group entry (v191) would
+            # then read them uninitialised (4154 0x9A88's DMA EALs read as 0).
             regs = re.findall(r'^\s*u128 S_(\d+) = ctx->gpr\[\d+\];$', '\n'.join(body), re.M)
-            if regs and not (k > 0 and L[k - 1].startswith('#define _SRC_RL')):
+            if regs and not was_cached and not (k > 0 and L[k - 1].startswith('#define _SRC_RL')):
                 rl = ' '.join('S_%s = ctx->gpr[%s];' % (r, r) for r in regs)
                 body = ['#define _SRC_RL do { %s } while (0)' % rl] + body
                 if not (t < len(L) and L[t].startswith('#undef _SRC_RL')):
