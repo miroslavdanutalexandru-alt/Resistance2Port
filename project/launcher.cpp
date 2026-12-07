@@ -436,6 +436,13 @@ static void register_testing_options()
                "above on. On: the depth buffer and every colour image of a scaled half-size or 4-sample pass are checked "
                "for shared shadow-map memory, not only the first colour image. Off: the old check.",
                "RSX_FX_SMAP_SURF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // r2_pcextra.cpp R2_MALIKOV_TEX (malikov_upper_bod / lower_bod materials -> the shipped 1024 textures; hook in tools/hooks/r2.json)
+    add_option(SEC_PC, "t_malikov_tex", "Dark clothes fix 3  (Malikov uniform)",
+               "Dr. Malikov's uniform black (The Bay, Badlands, Iceland). The game's uniform materials name 2048x2048 "
+               "textures that are not on the disc, so the uniform gets no colour. On: they use the 1024x1024 uniform "
+               "textures that ship with the game (the ones his hands, badge and shoes already use). Changes only the "
+               "game's memory, not the game files. Off: as the game data says.",
+               "R2_MALIKOV_TEX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // rsx_cache.h / VKR2Preload.cpp R2_PIPE_RECENT (recent pipeline working set first)
     add_option(SEC_PC, "t_pipe_recent", "Faster start: recent shaders first  (try)",
                "\"Compiling shaders\" at start links every pipeline in the shader cache before the game starts, which "

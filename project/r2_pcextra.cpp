@@ -1477,6 +1477,58 @@ static void fb_drive_tick(ULONGLONG now)
         s_fb_step = -1; break;
     }
 }
+/* R2_MALIKOV_TEX (default 1; 0 = off): Dr. Malikov's uniform. The level shaders.dat materials malikov_upper_bod
+ * (tuid 0xABB1A36533CB8176) and malikov_lower_bod (0xF52A6E4733CB81AB) of bay area / badlands / iceland reference
+ * 2048x2048 _c/_n/_e textures that are in no game archive (only the 1024x1024 ones with the same art names, used by
+ * the hand / badge / shoe materials of the same moby, ship), so the game binds no albedo and the cloth renders
+ * black. Each material block is an 884-byte IGHW; before its pointer fixup (func_00645FF4 entry, hook in
+ * tools/hooks/r2.json) its texture refs (section 0x5A00 {ref, size} x3, section 0x5D00 refs) and its three GCM
+ * headers (section 0x5200) are replaced by the 1024 set's, byte for byte as the hand (upper) / badge (lower)
+ * materials carry them. Guest memory only; idempotent. */
+static int malikov_tex_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("R2_MALIKOV_TEX"); on = (e && *e) ? atoi(e) != 0 : 1; }
+    return on;
+}
+static inline uint32_t mk_rd32(const uint8_t* p) { return _byteswap_ulong(*(const uint32_t*)p); }
+static inline void mk_wr32(uint8_t* p, uint32_t v) { *(uint32_t*)p = _byteswap_ulong(v); }
+extern "C" void r2x_malikov_tex(uint32_t ighw)
+{
+    if (!vm_base || ighw < 0x10000u || ighw >= 0xE0000000u - 0x400u) return;
+    uint8_t* b = vm_base + ighw;
+    if (mk_rd32(b) != 0x49474857u || mk_rd32(b + 4) != 0x10001u || mk_rd32(b + 8) != 5u) return;
+    if (!malikov_tex_on()) return;
+    uint32_t s5a = 0, s5d = 0, s52 = 0;
+    for (uint32_t i = 0; i < 5; i++) {
+        const uint8_t* e = b + 0x20 + i * 16;
+        const uint32_t id = mk_rd32(e), off = mk_rd32(e + 4);
+        if (off >= 0x400u) return;
+        if (id == 0x5A00) s5a = off; else if (id == 0x5D00) s5d = off; else if (id == 0x5200) s52 = off;
+    }
+    if (!s5a || !s5d || !s52) return;
+    static const uint32_t up[3][2] = { { 0xB00E3962u, 0x155580u }, { 0x3D4033E4u, 0x155580u }, { 0x1EB0E64Du, 0xAAB00u } };
+    static const uint32_t lo[3][2] = { { 0x39C265EBu, 0xAAB00u }, { 0x5A3AAF17u, 0x155580u }, { 0x3EA55B0Du, 0xAAB00u } };
+    static const uint32_t up_hdr[3][8] = {
+        { 0x00000000u, 0x000B8829u, 0x00030101u, 0x80050000u, 0x0000A9E4u, 0x02042000u, 0x04000400u, 0x00100000u },
+        { 0x00155580u, 0x000B8829u, 0x00031121u, 0x80050010u, 0x00006AE0u, 0x02062000u, 0x04000400u, 0x00100000u },
+        { 0x002AAB00u, 0x000B8629u, 0x00030101u, 0x80050000u, 0x000029E4u, 0x02042000u, 0x04000400u, 0x00100000u } };
+    static const uint32_t lo_hdr[3][8] = {
+        { 0x00000000u, 0x000B8629u, 0x00030101u, 0x80050000u, 0x0000A9E4u, 0x02042000u, 0x04000400u, 0x00100000u },
+        { 0x000AAB00u, 0x000B8829u, 0x00031121u, 0x80050010u, 0x00006AE0u, 0x02062000u, 0x04000400u, 0x00100000u },
+        { 0x00200080u, 0x000B8629u, 0x00030101u, 0x80050000u, 0x000029E4u, 0x02042000u, 0x04000400u, 0x00100000u } };
+    const uint64_t tuid = ((uint64_t)mk_rd32(b + s5d) << 32) | mk_rd32(b + s5d + 4);
+    const uint32_t (*ref)[2], (*hdr)[8];
+    if (tuid == 0xABB1A36533CB8176ull) { ref = up; hdr = up_hdr; }
+    else if (tuid == 0xF52A6E4733CB81ABull) { ref = lo; hdr = lo_hdr; }
+    else return;
+    for (int i = 0; i < 3; i++) {
+        mk_wr32(b + s5a + i * 8, ref[i][0]);
+        mk_wr32(b + s5a + i * 8 + 4, ref[i][1]);
+        mk_wr32(b + s5d + 0x10 + i * 4, ref[i][0]);
+        for (int k = 0; k < 8; k++) mk_wr32(b + s52 + i * 0x20 + k * 4, hdr[i][k]);
+    }
+}
 /* PORT_BOOT_CHECKPOINT=<name|index> / PORT_BOOT_LEVEL=<name with an anchor checkpoint>: the start is redirected
  * once, at the game's "set the start checkpoint" (func_0012EC44(level, checkpoint), hook in tools/hooks/r2.json),
  * after the menu driver has picked Load Level's first entry (or on the first call without PORT_BOOT_LEVEL).
