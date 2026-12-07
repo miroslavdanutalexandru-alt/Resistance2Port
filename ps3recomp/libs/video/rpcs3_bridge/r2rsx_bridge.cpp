@@ -530,7 +530,9 @@ namespace
 		// drains). Accuracy first (2026-12, ACCURACY_GFX.md) keeps it: with R2_ZCULL_EXACTFAST and R2_ZCULL_DEFER (both
 		// default on, RSXThread.cpp) labels are queued behind their reports, so the guest sees the same values in the
 		// same order as under strict sync, without strict's per-flip/idle GPU waits. The one strict-only extra, the
-		// 308A colour sync, is done under RSX_STRICT when reports are pending (nv308a.cpp). R2_ZCULL=sync = strict.
+		// 308A colour sync, runs under RSX_STRICT as rsx::thread::r2_sync_exact() (nv308a.cpp): a blocking write of the
+		// claimed reports and of every deferred label before the 308A write, as strict sync() does (relaxed sync() only
+		// hints). R2_ZCULL=sync = strict.
 		if (const char* e = penv("R2_ZCULL"))
 		{
 			// relaxed/fast: report reads do not wait on the GPU (results may lag a frame);
