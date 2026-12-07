@@ -748,6 +748,13 @@ static void register_testing_options()
                "expects that. The PC version kept them, so some physics, animation and AI maths could come out "
                "slightly different from a PS3. On: like a PS3 (and RPCS3). Off: keep them, as before.",
                "PS3_PPU_VMX_NJ", on_off0, 0);
+    // ppu_recomp.h ppu_fmadds / ppu_loader.cpp ppu_fp_fmadds_interp (GH #36)
+    add_option(SEC_PC, "t_fmadds_interp", "Holar elevator: RPCS3 interpreter rounding (crew boarding fix)",
+               "In Holar Tower the crew could fail to walk onto the elevator, so the level never went on. RPCS3 "
+               "gets stuck there the same way with its fast CPU mode but not with its interpreter, whose only "
+               "maths difference is how one multiply-add instruction (fmadds) rounds. On: that instruction rounds "
+               "like RPCS3's interpreter. Off: rounds like the fast mode, as before.",
+               "PS3_PPU_FMADDS_INTERP", on_off0, 0);
     // stubs.cpp r2_note_kbm_layout
     add_option(SEC_PC, "t_kbm_game_layout", "Keys follow the game's controller layout  (separate crouch)",
                "Reads the button layout picked in the game's Options > Controls (presets, custom layout, "

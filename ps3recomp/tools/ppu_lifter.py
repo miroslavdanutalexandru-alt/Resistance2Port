@@ -410,18 +410,18 @@ static inline double ppu_fp_single(double r)
 {
     return (double)(float)r;
 }
-/* fmadds. Fused with one rounding to double, then to single (hardware, RPCS3's
- * LLVM recompiler). ppu_fp_fmadds_interp (PS3_PPU_FMADDS_INTERP=1): a*c is
+/* fmadds. ppu_fp_fmadds_interp (PS3_PPU_FMADDS_INTERP, R2 default 1): a*c is
  * rounded to double before the add, as RPCS3's PPU interpreter does for fmadds
- * only (its fmsubs / fnmadds / fnmsubs stay fused). Separate statements, so no
- * compiler contraction mode can fuse them back. */
+ * only (its fmsubs / fnmadds / fnmsubs stay fused); 0 = fused with one rounding
+ * to double, then to single (hardware, RPCS3's LLVM recompiler). The lifted
+ * code is built with -ffp-contract=off, so the two statements stay unfused. */
 static inline double ppu_fmadds(double a, double c, double b)
 {
-    if (__builtin_expect(ppu_fp_fmadds_interp, 0)) {
+    if (ppu_fp_fmadds_interp) {
         if (a != a) return ppu_fp_single(ppu_fp_quiet(a));
         if (b != b) return ppu_fp_single(ppu_fp_quiet(b));
         if (c != c) return ppu_fp_single(ppu_fp_quiet(c));
-        volatile double p = a * c;
+        double p = a * c;
         double r = p + b;
         if (r != r) return ppu_fp_default_qnan();
         return ppu_fp_single(r);
