@@ -1609,7 +1609,7 @@ namespace
 
 std::string r2_fifo_flow_rings(); // RSXFIFO.cpp (R2_DIAG_TRACE)
 namespace r2ft { const char* on_stall(std::uint32_t get, std::uint32_t pos, std::uint32_t last_cmd, const char* flow_rings); } // rpcs3_shim
-static int r2_stall_describe(u32 get, u32 put, std::string& o, char* out, unsigned cap);
+static int r2_stall_describe(u32 get, u32 put, std::string& o, char* out, unsigned cap, bool diag_dump);
 
 extern "C" int r2rsx_stall_poll(unsigned stall_ms, int may_report, char* out, unsigned cap)
 {
@@ -1636,7 +1636,7 @@ extern "C" int r2rsx_stall_poll(unsigned stall_ms, int may_report, char* out, un
 	s_told = true;
 	std::string o;
 	fmt::append(o, "[rsx-stall] GET 0x%x unchanged for %.1f s", get, (now - s_since) / 1000.0);
-	return r2_stall_describe(get, put, o, out, cap);
+	return r2_stall_describe(get, put, o, out, cap, true);
 }
 
 // R2PORT R2_OCC_STALL_TRACE: the same puller description at any moment (no stall condition), for the occlusion-report
@@ -1653,10 +1653,10 @@ extern "C" int r2rsx_stall_snapshot(const char* tag, char* out, unsigned cap)
 		rsx::reports::ZCULL_control& z = s_render->zcull();
 		fmt::append(o, " | zcull writes pending %s, critical reports %s", z.has_pending() ? "yes" : "no", z.r2_has_critical() ? "yes" : "no");
 	}
-	return r2_stall_describe(get, put, o, out, cap);
+	return r2_stall_describe(get, put, o, out, cap, false);
 }
 
-static int r2_stall_describe(u32 get, u32 put, std::string& o, char* out, unsigned cap)
+static int r2_stall_describe(u32 get, u32 put, std::string& o, char* out, unsigned cap, bool diag_dump)
 {
 	auto* f = s_render->fifo_ctrl.get();
 	const u32 pos = f->get_pos();
@@ -1705,7 +1705,7 @@ static int r2_stall_describe(u32 get, u32 put, std::string& o, char* out, unsign
 	// R2_DIAG_TRACE: the 16 words either side of GET (decoded control words, JUMP-to-self marked), the FIFO flow rings
 	// and a file with the recent fills / GET moves / SPU PUTs into IO memory / HLE GCM writes (who wrote the words)
 	static const bool s_diag = [] { const char* e = std::getenv("R2_DIAG_TRACE"); return e && *e && *e != '0'; }();
-	if (s_diag)
+	if (s_diag && diag_dump) // not from the occlusion snapshot (guest thread): the stall dump stays for the real stall
 	{
 		std::string w = "[rsx-stall] diag: words GET-0x40..GET+0x40:";
 		for (u32 i = 0; i < 32; i++)
