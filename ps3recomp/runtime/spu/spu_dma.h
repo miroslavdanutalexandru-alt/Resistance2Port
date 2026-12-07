@@ -703,7 +703,7 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
               }
           } }
         /* GET: main memory -> local store */
-        memcpy(ls_ptr, ea_ptr, size);
+        if (!spu_avnb_copy((uint32_t)ea, ls_ptr, size, 0)) memcpy(ls_ptr, ea_ptr, size);   /* RSX_AV_NEIGHBOUR_LAZY */
         /* SPU_STACKEA_WATCH (b): scan the just-loaded payload for a 0xD00Cxxxx
          * dword = the completion-word EA arriving in a job buffer. */
         { static int s_se = -1; if (s_se < 0) s_se = getenv("SPU_STACKEA_WATCH") ? 1 : 0;
