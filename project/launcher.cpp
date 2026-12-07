@@ -537,6 +537,12 @@ static void register_testing_options()
                "A thread that waits more than about 1 ms for an SPU memory lock sleeps instead of spinning, so the "
                "thread holding the lock gets a CPU core. Fewer short stalls. Off: it keeps spinning.",
                "SPU_LOCKLINE_SLEEP", on_off0, 0);
+    // spu_channels.c spu_overlay_note_get: a small SPU DMA read checks only the 4 address-matched code entries, not all 34 (SPU_OVL_GET_FAST)
+    add_option(SEC_PC, "t_ovlget_fast", "Faster SPU memory reads  (performance, test)",
+               "Every time an SPU job reads memory (about 16,000 times a frame), the port checks whether the read "
+               "brought in code it knows. Small reads can only be one of 4 known code blocks, but every one of the 34 "
+               "was checked. Now only those 4 are. Same result, less SPU time. Off: all 34 are checked, as before.",
+               "SPU_OVL_GET_FAST", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     add_option(SEC_PC, "t_spurs_poll", "Missed SPU wake-up costs 2 ms, not 1 s  (upstream fix)",
                "When an SPU task misses its wake-up signal it looks again after 2 ms instead of 1 second, so a missed "
                "wake-up no longer freezes the game for a second. Off: the old 1 s.",
