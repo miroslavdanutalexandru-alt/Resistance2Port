@@ -762,6 +762,13 @@ static void register_testing_options()
                "step off in rare halfway cases; RPCS3 does the same. On: rounds once, like a PS3. Off: twice, "
                "as before.",
                "PS3_PPU_FMAS_EXACT", on_off0, 0);
+    // ppu_lifter.py preamble ppu_fadds.. / ppu_loader.cpp ppu_fp_farith_exact (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_farith_exact", "CPU maths: add, multiply, divide round once (as on a PS3)",
+               "Accuracy fix. The PS3's single-precision add, subtract, multiply and divide (fadds, fsubs, fmuls, "
+               "fdivs) round the exact result once. The PC version rounded twice (to double, then to single), "
+               "which is one step off in rare halfway cases when an input is a full double. On: rounds once, "
+               "like a PS3. Off: twice, as before.",
+               "PS3_PPU_FARITH_EXACT", on_off0, 0);
     // ppu_vmx.h vmx_vexptefp / vmx_vlogefp (RPCS3 Common.h ppu_vexptefp / ppu_vlogefp)
     add_option(SEC_PC, "t_vexplog", "CPU maths: PS3 vector 2^x / log2 estimates",
                "Accuracy fix. Two PS3 vector instructions (vexptefp, vlogefp) only estimate 2^x and log2(x); the PS3 "

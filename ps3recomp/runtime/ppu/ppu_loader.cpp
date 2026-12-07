@@ -1741,7 +1741,11 @@ extern "C" void vm_inline_refresh(void)
  *   PS3_PPU_FMAS_EXACT (default 1): fmadds / fmsubs / fnmadds / fnmsubs round the
  *     exact result once, to single, as the Cell does (round-to-odd double step,
  *     ppu_fmas in the lifter preamble). 0 = fma to double, then to single (two
- *     roundings, as RPCS3's LLVM recompiler; wrong on single halfway cases). */
+ *     roundings, as RPCS3's LLVM recompiler; wrong on single halfway cases).
+ *   PS3_PPU_FARITH_EXACT (default 1): fadds / fsubs / fmuls / fdivs round the exact
+ *     result once, to single (round-to-odd double step from an exact error term,
+ *     ppu_fadds.. in the lifter preamble). Only double-precision inputs can differ.
+ *     0 = double operation, then to single (two roundings; the old behaviour). */
 static int ppu_fp_env(const char* name, int def)
 {
     const char* e = getenv(name);
@@ -1754,6 +1758,7 @@ static int ppu_fp_env(const char* name, int def)
 extern "C" int ppu_fp_hw_estimate = ppu_fp_env("PS3_PPU_HW_ESTIMATE", 0);
 extern "C" int ppu_fp_fmadds_interp = ppu_fp_env("PS3_PPU_FMADDS_INTERP", 0);
 extern "C" int ppu_fp_fmas_exact = ppu_fp_env("PS3_PPU_FMAS_EXACT", 1);
+extern "C" int ppu_fp_farith_exact = ppu_fp_env("PS3_PPU_FARITH_EXACT", 1);
 /* PS3_PPU_VMX_NJ (default 1): new PPU contexts start with VSCR[NJ] = 1 like the Cell's (see ppu_vscr_reset_value()
  * in ppu_context.h), so VMX float ops flush denormals. 0 = the old zeroed VSCR (NJ = 0). */
 extern "C" int ppu_vmx_nj = ppu_fp_env("PS3_PPU_VMX_NJ", 1);
