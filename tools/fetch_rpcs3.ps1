@@ -495,6 +495,16 @@ function Update-PatchedSource([string]$Dest, [string]$Patch) {
         }
         # Reset the files the port's patches change (not 3rdparty\, the libraries), keeping any change in git's stash
         # there instead of deleting it. Untracked files go too: an older patch may have added files this one doesn't.
+        # Intent-to-add entries (git add -N, left by an older regen_patches.ps1) make `git stash push` fail with
+        # "Entry '<file>' not uptodate. Cannot merge.". Drop only those from the index (other staged changes stay
+        # and go into the stash); the files stay on disk and the stash takes them as untracked files.
+        $ita = Invoke-GitRaw @('-C', $Dest, 'diff', '--name-only', '--diff-filter=A', '-z', '--', '.', ':(exclude)3rdparty')
+        if ($ita.Code -ne 0) { throw "git diff --diff-filter=A failed in $Dest (exit code $($ita.Code)): $($ita.Lines -join ' ')" }
+        $itaPaths = @((($ita.Out -join "`n") -split "`0") | Where-Object { $_ })
+        if ($itaPaths.Count) {
+            Write-FetchLog "   Removing $($itaPaths.Count) intent-to-add entr$(if ($itaPaths.Count -eq 1) { 'y' } else { 'ies' }) from the index there (left by an older regen_patches.ps1)." -Quiet
+            Invoke-Git -C $Dest rm --cached -q -- $itaPaths
+        }
         $before = "$((Invoke-GitRaw @('-C', $Dest, 'rev-parse', '-q', '--verify', 'refs/stash')).Lines)".Trim()
         Invoke-Git -C $Dest -c user.name=PortSetup -c user.email=port-setup@localhost -c apply.whitespace=nowarn stash push -q --include-untracked `
             -m "port setup: RPCS3 source before re-applying the port's patch $(Get-Date -Format s)" -- . ':(exclude)3rdparty'
