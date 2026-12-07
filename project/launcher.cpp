@@ -822,9 +822,11 @@ static void register_testing_options()
     // FragmentProgramDecompiler.cpp (patch): R2_WATER_SHADER, see VKR2Gfx.h water_shader_new
     add_option(SEC_PC, "t_water_shader", "Water shader  (new / original)",
                "New: ponds, rivers and the Bay get a new water surface: the game's own waves (made a little stronger), the "
-               "ground under the water seen bent by the waves and fading into murky water with depth, reflections that "
-               "are weak looking down and strong at low angles (Fresnel; uses Water reflections (SSR) when on, else the "
-               "game's sky picture), and a sun glint. Water the new shader cannot handle keeps the game's shader. "
+               "ground under the water seen bent by the waves and quickly fading into the game's own murky water colour "
+               "with depth (things under the water are gone within a couple of metres), reflections that are strongest at "
+               "low angles but never vanish, so the surface always shows (Fresnel; uses Water reflections (SSR) when on, "
+               "else the game's sky picture), and a sun glint (not in dark or indoor water). Water the new shader cannot "
+               "handle keeps the game's shader. "
                "How wavy it is follows Water reflections follow the waves. Original: the game's water shader (plus "
                "Water reflections if on).",
                "R2_WATER_SHADER", { {"New", ""}, {"Original", "0"} }, 0);
