@@ -495,6 +495,10 @@ function Update-PatchedSource([string]$Dest, [string]$Patch) {
         }
         # Reset the files the port's patches change (not 3rdparty\, the libraries), keeping any change in git's stash
         # there instead of deleting it. Untracked files go too: an older patch may have added files this one doesn't.
+        # Unstage first: intent-to-add entries (git add -N, left by an older regen_patches.ps1) make
+        # `git stash push` fail with "Entry '<file>' not uptodate. Cannot merge.". The files stay on disk
+        # and the stash below takes them as untracked files.
+        Invoke-GitRaw @('-C', $Dest, 'reset', '-q', '--', '.', ':(exclude)3rdparty') | Out-Null
         $before = "$((Invoke-GitRaw @('-C', $Dest, 'rev-parse', '-q', '--verify', 'refs/stash')).Lines)".Trim()
         Invoke-Git -C $Dest -c user.name=PortSetup -c user.email=port-setup@localhost -c apply.whitespace=nowarn stash push -q --include-untracked `
             -m "port setup: RPCS3 source before re-applying the port's patch $(Get-Date -Format s)" -- . ':(exclude)3rdparty'
