@@ -59410,10 +59410,10 @@ index 0000000..b580532
 +}
 diff --git a/rpcs3/Emu/RSX/port_avnb.h b/rpcs3/Emu/RSX/port_avnb.h
 new file mode 100644
-index 0000000..cbd0107
+index 0000000..8bfa49f
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_avnb.h
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,89 @@
 +#pragma once
 +
 +// R3PORT RSX_AV_NEIGHBOUR_LAZY (default 1; only with RSX_AV_NEIGHBOUR_SKIP=0, the accurate path).
@@ -59429,6 +59429,10 @@ index 0000000..cbd0107
 +// back then. Exactness: the accessed bytes belong to no cached object (the same bytes the accurate path's fault +
 +// unprotect would let the access read or write), every other byte of the page stays protected, and anything else
 +// (a section overlapping the bytes, ZCULL, an unhinted page, PPU code) takes the accurate fault path unchanged.
++// Result: the same data as the full write-back, or newer (as on PS3), never older. With a still-bound surface the
++// fault path writes it back, unprotects and discards it, and nothing re-locks it while bind_framebuffer takes its fast
++// path (RSXGraphEngine.cpp:993-998), so a later CPU/SPU read of it gets that older copy; here it stays locked and a
++// read of its own bytes gets its final GPU data.
 +// "lazy" in the [rb-attr] report: accesses served this way / refused (sent to the fault path).
 +
 +#include "port_rbattr.h"

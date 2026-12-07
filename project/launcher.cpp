@@ -876,8 +876,9 @@ static void register_testing_options()
     add_option(SEC_PC, "t_acc_avlazy", "Faster accurate aim readbacks",
                "With the row above on: when the game (its SPU jobs or the renderer's own vertex reads) only touches "
                "bytes next to a render target, it reads or writes them directly and the render target is not written "
-               "back; it is still written back the moment anything touches its own bytes, so the game sees exactly "
-               "the same data. Off: write back on every such access.",
+               "back; it is still written back the moment anything touches its own bytes, so the game sees the same "
+               "data as the full write-back, or newer (as on PS3), never older. Off: write back on every such "
+               "access.",
                "RSX_AV_NEIGHBOUR_LAZY", { {"On  (default)", ""}, {"Off  (old)", "0"} }, 0);
     // r2rsx_bridge.cpp: R2_ZCULL (unset = relaxed, the default since round 7; strict-equivalent with R2_ZCULL_EXACTFAST)
     add_option(SEC_PC, "t_zcull_mode", "Background object visibility checks",
