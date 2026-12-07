@@ -33096,10 +33096,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..6e056d4
+index 0000000..fb63b60
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13148 @@
+@@ -0,0 +1,13215 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -37249,19 +37249,29 @@ index 0000000..6e056d4
 +		return true;
 +	}
 +
-+	// Camera motion R = M_prev * M_cur^-1, voted over all draws present in both frames
-+	bool vote_camera(m4& R, u32& matched, u32& members, double zA = 1.0, double zB = 0.0, double rh = 0.0)
++	// The vote's prev_F key -> entry map. RSX_AA_VOTE_OM_PREV (default 1, 0 = off): with objmv on, om_prev is this exact
++	// map, built at the swap; else st.prev_index, built once per vote (by hook_pre_resolve when it ran first: g_prev_index_built)
++	bool g_prev_index_built = false;
++	flat_map<om_map_n>& vote_prev_index(bool build)
 +	{
 +		auto& st = g_r2;
-+		// RSX_AA_VOTE_OM_PREV (default 1, 0 = off): with objmv on, om_prev is this exact map, built at the swap
 +		static const bool use_om_prev = r2memo::env_switch("RSX_AA_VOTE_OM_PREV", true);
-+		auto& pidx = use_om_prev && r2cfg().objmv ? st.om_prev : st.prev_index;
-+		if (&pidx == &st.prev_index)
++		if (use_om_prev && r2cfg().objmv) return st.om_prev;
++		if (build)
 +		{
 +			st.prev_index.clear();
 +			for (u32 i = 0; i < st.prev_F.e.size(); ++i)
 +				if (u32* v = st.prev_index.find(st.prev_F.e[i].key, true)) *v = i;
 +		}
++		return st.prev_index;
++	}
++
++	// Camera motion R = M_prev * M_cur^-1, voted over all draws present in both frames
++	bool vote_camera(m4& R, u32& matched, u32& members, double zA = 1.0, double zB = 0.0, double rh = 0.0)
++	{
++		auto& st = g_r2;
++		auto& pidx = vote_prev_index(!g_prev_index_built);
++		g_prev_index_built = false;
 +		st.vote_loose = 0;
 +
 +		auto& rs = g_vote_rs;
@@ -38753,10 +38763,20 @@ index 0000000..6e056d4
 +	{
 +		static const int mode = [] { const char* v = std::getenv("RSX_AA_HOOK_OFFLOAD"); return v && *v ? std::atoi(v) : 1; }();
 +		auto& st = g_r2;
-+		if (!mode || !r2cfg().objmv || g_om_def_running) return;
++		// R2PORT: R2_VOTE_OFFLOAD (default on, 0 = old): also with objmv off (the Launcher default), where the vote did
++		// every extraction on the render thread (R3 631-919 us/run, R2 230-400 us/run in logs), and a dynamic split
++		static const bool vote_offload = r2memo::env_switch("R2_VOTE_OFFLOAD", true);
++		const bool om = r2cfg().objmv != 0;
++		if (!mode || (!om && !vote_offload) || g_om_def_running) return;
 +		const auto t0 = std::chrono::steady_clock::now();
 +		static std::vector<u32> todo;
 +		todo.clear();
++		// the vote's own map (om_prev with objmv, else prev_index, built here once for the vote that follows)
++		auto& pidx = vote_offload ? vote_prev_index(true) : st.om_prev;
++		if (vote_offload && &pidx == &st.prev_index) g_prev_index_built = true;
++		// with objmv off only the vote reads the matrices: skip the entries it does not resolve (RSX_AA_VOTE_STATIC_ONLY,
++		// a loose pair of another program)
++		const bool vote_only = vote_offload && !om;
 +		// vote_camera's RSX_AA_VOTE_MAX sampling
 +		static const u32 vote_max = [] { const char* v = std::getenv("RSX_AA_VOTE_MAX"); return v && *v ? static_cast<u32>(std::max(0, std::atoi(v))) : 0u; }();
 +		const u32 ne = static_cast<u32>(st.cur_F.e.size());
@@ -38765,13 +38785,59 @@ index 0000000..6e056d4
 +		{
 +			const auto& e = st.cur_F.e[i];
 +			if (e.state) continue;
-+			const u32* pi = st.om_prev.find(e.key, false);
-+			if (!pi && r2cfg().match_loose && e.lkey && !e.prog->indexed) pi = st.prev_loose.find(e.lkey, false);
-+			if (pi) todo.push_back(i);
++			const u32* pi = pidx.find(e.key, false);
++			if (!pi && r2cfg().match_loose && e.lkey && !e.prog->indexed)
++			{
++				pi = st.prev_loose.find(e.lkey, false);
++				if (vote_only && pi && (*pi >= st.prev_F.e.size() || st.prev_F.e[*pi].prog != e.prog)) pi = nullptr;
++			}
++			if (!pi) continue;
++			if (vote_only && r2cfg().vote_static && (e.prog->indexed || e.prog->reads.size() > 4 + r2cfg().vote_static_consts)) continue;
++			todo.push_back(i);
 +		}
 +		if (todo.size() < 32) return;
++		usz mid = todo.size() / 2;
++		if (vote_offload)
++		{
++			// the render thread takes entries from the bottom, the worker from the top, until they meet: balanced whatever
++			// the worker's wake-up delay or the memo / neighbour-reuse hit rate. The render thread only ever takes a
++			// prefix, so its neighbour reuse (entry index - 1) never reads an entry the worker writes.
++			static std::atomic<u64> s_range{0}; // render next (low 32) | worker's exclusive end (high 32)
++			s_range.store(static_cast<u64>(todo.size()) << 32);
++			const auto claim = [](bool top, usz& out)
++			{
++				u64 v = s_range.load(std::memory_order_relaxed);
++				for (;;)
++				{
++					const u32 lo = static_cast<u32>(v), hi = static_cast<u32>(v >> 32);
++					if (lo >= hi) return false;
++					const u64 nv = top ? (static_cast<u64>(hi - 1) << 32) | lo : (static_cast<u64>(hi) << 32) | (lo + 1);
++					if (s_range.compare_exchange_weak(v, nv, std::memory_order_acq_rel, std::memory_order_relaxed))
++					{
++						out = top ? hi - 1 : lo;
++						return true;
++					}
++				}
++			};
++			om_defer_w().start([claim]
++			{
++				alignas(16) static float s_scratch[512 * 4];
++				auto& f = g_r2.cur_F;
++				usz k;
++				while (claim(true, k))
++				{
++					auto& e = f.e[todo[k]];
++					if (!e.state) e.state = resolve_pure(f, e, s_scratch, e.M);
++				}
++			});
++			usz k;
++			while (claim(false, k)) resolve_entry(st.cur_F, todo[k]);
++			om_defer_w().wait();
++			mid = static_cast<u32>(s_range.load());
++		}
++		else
++		{
 +		// worker: the upper half (indices above every render-thread entry, whose neighbour reuse reads lower entries only)
-+		const usz mid = todo.size() / 2;
 +		om_defer_w().start([mid]
 +		{
 +			alignas(16) static float s_scratch[512 * 4];
@@ -38784,6 +38850,7 @@ index 0000000..6e056d4
 +		});
 +		for (usz k = 0; k < mid; ++k) resolve_entry(st.cur_F, todo[k]);
 +		om_defer_w().wait();
++		}
 +		if (mode == 2)
 +		{
 +			for (usz k = mid; k < todo.size(); ++k)
