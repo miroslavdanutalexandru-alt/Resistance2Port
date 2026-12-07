@@ -927,16 +927,49 @@ void occ_try_clear(uint32_t obj, uint32_t frame)
     }
 }
 
+/* R2_OCC_STALL_TRACE (default on; 0 = off). Issue #38 / report #153831: before the permanent "GPU sit and spin" the
+   main thread waited the full 1 s here for five frames in a row while rsx::thread sat idle. Once a wait passes 500 ms,
+   one [occ-stall] line (6 per run at most) says what the RSX puller is doing at that moment (r2rsx_stall_snapshot: GET/PUT,
+   puller state, jump-to-self park, semaphore, words at GET, zcull writes pending) and the report's own words. Nothing
+   is printed while waits stay under 500 ms. Read-only. */
+extern "C" int r2rsx_stall_snapshot(const char* tag, char* out, unsigned cap);   /* rpcs3_bridge */
+extern "C" int spu_raw_dbg_line(unsigned n, char* out, unsigned cap);            /* spu_raw.c */
+static void occ_stall_trace(const volatile uint64_t* ts, long long waited_us)
+{
+    static const int on = [] { const char* e = getenv("R2_OCC_STALL_TRACE"); return !(e && *e == '0'); }();
+    static std::atomic<int> n{0};
+    if (!on || n.fetch_add(1, std::memory_order_relaxed) >= 6) return;
+    const uint32_t ea = (uint32_t)((const uint8_t*)ts - (const uint8_t*)vm_base);
+    char buf[2048];
+    char tag[160];
+    snprintf(tag, sizeof tag, "[occ-stall] report 0x%08X still 0 after %lld ms (words %08X %08X %08X %08X) | RSX now:",
+             ea, waited_us / 1000, ld_be32(ea), ld_be32(ea + 4), ld_be32(ea + 8), ld_be32(ea + 12));
+    if (r2rsx_stall_snapshot(tag, buf, sizeof buf)) fprintf(stderr, "%s (R2_OCC_STALL_TRACE=0 off)\n", buf);
+    else fprintf(stderr, "%s (no RPCS3 renderer)\n", tag);
+    for (unsigned s = 0; s < 2; s++) {
+        char l[200];
+        spu_raw_dbg_line(s, l, sizeof l);
+        fprintf(stderr, "[occ-stall] %s\n", l);
+    }
+    fflush(stderr);
+}
+
 /* Native poll of a report timestamp (the lifted wait polls with sys_timer_usleep(30)). Returns 1 on timeout. */
 int occ_native_wait(const volatile uint64_t* ts, long long wait_us)
 {
     LARGE_INTEGER f, q0, q; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&q0);
     const long long lim = wait_us * f.QuadPart / 1000000;
+    const long long trace_at = f.QuadPart / 2;   /* R2_OCC_STALL_TRACE: 500 ms */
+    bool traced = false;
     int timed_out = 0;
     for (unsigned i = 0;; i++) {
         if (*ts) break;
         QueryPerformanceCounter(&q);
         if (q.QuadPart - q0.QuadPart >= lim) { timed_out = 1; break; }
+        if (!traced && q.QuadPart - q0.QuadPart >= trace_at) {
+            traced = true;
+            occ_stall_trace(ts, (q.QuadPart - q0.QuadPart) * 1000000 / f.QuadPart);
+        }
         if (i < 64) _mm_pause();
         else if (q.QuadPart - q0.QuadPart < f.QuadPart / 5000 || !occ_timer()) SwitchToThread();   /* first 200 us */
         else {   /* then poll every ~30 us like the lifted sys_timer_usleep(30), without burning the core */
