@@ -4,6 +4,7 @@
  * (/arch:AVX2, FMA contraction as in spu_helpers.h). */
 #include "r2_native_jobs.h"
 #include "native_edge_zlib.h"
+#include "spu_helpers.h"   /* PS3_SPU_ACCURATE_XFLOAT guard (spu__xf8_*) */
 #include <immintrin.h>
 #include <string.h>
 #include <stdlib.h>
@@ -54,12 +55,13 @@ static inline __m256i nj_shf_ap(const nj_shf* s, __m256i a, __m256i b)
 }
 
 /* ---- float ops: the spu_helpers.h SPU_XF_NO_EXACT fast path, 8 lanes ---- */
-static inline __m256 nj_xf_in(__m256i x)    /* clamp extended-range operands */
-{
-    const __m256i sm = _mm256_set1_epi32((int)0x80000000u);
-    const __m256i mag = _mm256_min_epu32(_mm256_andnot_si256(sm, x), _mm256_set1_epi32(0x7F7FFFFF));
-    return _mm256_castsi256_ps(_mm256_or_si256(_mm256_and_si256(x, sm), mag));
-}
+/* PS3_SPU_ACCURATE_XFLOAT (default on): exponent-255 operands stay as they
+ * are and every op below is followed by the helpers' rare-lane guard, which
+ * redoes the vector with the exact SPU lane forms when an operand or the
+ * result has |x| >= FLT_MAX -- bit-exact to the lifted spu_fa/fm/fma.. With
+ * the switch off nj_xf_in clamps them (the old behaviour) and the guard's
+ * cold path returns the fast result. */
+static inline __m256 nj_xf_in(__m256i x) { return spu__xf8_in(x); }
 static inline __m256 nj_xf_out(__m256 r)
 {
     const __m256 mx = _mm256_set1_ps(3.40282347e+38f);
@@ -71,12 +73,14 @@ static inline __m256 nj_xf_out(__m256 r)
 static inline __m256 nj_fma(__m256 a, __m256 b, __m256 c)
 {
 #if defined(__FMA__)
-    return nj_xf_out(_mm256_fmadd_ps(a, b, c));
+    __m256 r = nj_xf_out(_mm256_fmadd_ps(a, b, c));
 #else
-    return nj_xf_out(_mm256_add_ps(_mm256_mul_ps(a, b), c));
+    __m256 r = nj_xf_out(_mm256_add_ps(_mm256_mul_ps(a, b), c));
 #endif
+    SPU__XF8_3(r, a, b, c, 0, 0);
+    return r;
 }
-static inline __m256 nj_fa(__m256 a, __m256 b) { return nj_xf_out(_mm256_add_ps(a, b)); }
+static inline __m256 nj_fa(__m256 a, __m256 b) { __m256 r = nj_xf_out(_mm256_add_ps(a, b)); SPU__XF8_2(r, a, b, 0); return r; }
 /* fcgt: compare keys (zero/denormal = 0, sign-magnitude order) */
 static inline __m256i nj_key(__m256i x)
 {
@@ -195,16 +199,27 @@ int r2nj_dd413_xform4(uint8_t* ls, u128* gpr)
     return 1;
 }
 /* ---- helpers for the round-2 kernels ----------------------------------- */
-static inline __m256 nj_fs(__m256 a, __m256 b) { return nj_xf_out(_mm256_sub_ps(a, b)); }
-static inline __m256 nj_fm(__m256 a, __m256 b) { return nj_xf_out(_mm256_mul_ps(a, b)); }
+static inline __m256 nj_fs(__m256 a, __m256 b) { __m256 r = nj_xf_out(_mm256_sub_ps(a, b)); SPU__XF8_2(r, a, b, 1); return r; }
+static inline __m256 nj_fm(__m256 a, __m256 b) { __m256 r = nj_xf_out(_mm256_mul_ps(a, b)); SPU__XF8_2(r, a, b, 2); return r; }
 static inline __m256 nj_fms(__m256 a, __m256 b, __m256 c)      /* a*b - c */
 {
 #if defined(__FMA__)
-    return nj_xf_out(_mm256_fmsub_ps(a, b, c));
+    __m256 r = nj_xf_out(_mm256_fmsub_ps(a, b, c));
 #else
-    return nj_xf_out(_mm256_sub_ps(_mm256_mul_ps(a, b), c));
+    __m256 r = nj_xf_out(_mm256_sub_ps(_mm256_mul_ps(a, b), c));
 #endif
+    SPU__XF8_3(r, a, b, c, 0, 0x80000000u);
+    return r;
 }
+/* FFT ops (r2_native_jobs_fft.inc): the lifted fast path without the output
+ * clamp (SPU_XF_RZ_TRUST), plus the same guard. */
+#define NJ_FZ(e) _mm256_add_ps((e), _mm256_setzero_ps())
+static inline __m256 njf_fa(__m256 a, __m256 b) { __m256 r = NJ_FZ(_mm256_add_ps(a, b)); SPU__XF8_2(r, a, b, 0); return r; }
+static inline __m256 njf_fs(__m256 a, __m256 b) { __m256 r = NJ_FZ(_mm256_sub_ps(a, b)); SPU__XF8_2(r, a, b, 1); return r; }
+static inline __m256 njf_fm(__m256 a, __m256 b) { __m256 r = NJ_FZ(_mm256_mul_ps(a, b)); SPU__XF8_2(r, a, b, 2); return r; }
+static inline __m256 njf_fma(__m256 a, __m256 b, __m256 c) { __m256 r = NJ_FZ(_mm256_fmadd_ps(a, b, c)); SPU__XF8_3(r, a, b, c, 0, 0); return r; }
+static inline __m256 njf_fms(__m256 a, __m256 b, __m256 c) { __m256 r = NJ_FZ(_mm256_fmsub_ps(a, b, c)); SPU__XF8_3(r, a, b, c, 0, 0x80000000u); return r; }
+static inline __m256 njf_fnms(__m256 a, __m256 b, __m256 c) { __m256 r = NJ_FZ(_mm256_fnmadd_ps(a, b, c)); SPU__XF8_3(r, a, b, c, 0x80000000u, 0); return r; }
 static inline __m256 nj_in(__m256i x) { return nj_xf_in(x); }
 /* shufb with a different control in each 128-bit half */
 static inline void nj_shf_mk2(nj_shf* s, __m128i clo, __m128i chi)
@@ -226,12 +241,14 @@ static inline void nj_st32(uint8_t* ls, uint32_t a, __m256i v)
     _mm256_storeu_si256((__m256i*)(ls + (a & NJ_QM)), _mm256_shuffle_epi8(v, _mm256_broadcastsi128_si256(nj_wswap128())));
 }
 static inline __m256i nj_bc(const u128* r) { return _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i*)r->_u32)); }
-/* cflts(v, 149) = v * 2^24 truncated, saturating. v is an xf_out result
- * (finite, never denormal), so v * 2^24 is exact unless it is >= 2^31. */
+/* cflts(v, 149) = v * 2^24 truncated, saturating. v is an op result (never
+ * denormal), so v * 2^24 is exact unless it is >= 2^31; exponent-255 values
+ * (accurate xfloat) saturate like any |v| >= 128 (cvtt gives INT_MIN for the
+ * negative ones, the bit compare catches the positive ones). */
 static inline __m256i nj_cflts24(__m256 v)
 {
     const __m256i r = _mm256_cvttps_epi32(_mm256_mul_ps(v, _mm256_set1_ps(16777216.0f)));
-    const __m256i big = _mm256_castps_si256(_mm256_cmp_ps(v, _mm256_set1_ps(128.0f), _CMP_GE_OQ));
+    const __m256i big = _mm256_cmpgt_epi32(_mm256_castps_si256(v), _mm256_set1_epi32(0x42FFFFFF));
     return _mm256_blendv_epi8(r, _mm256_set1_epi32(0x7FFFFFFF), big);
 }
 /* [lo, hi) overlap of two byte ranges */
@@ -725,12 +742,12 @@ int r2nj_c91a_mark(uint8_t* ls, u128* gpr)
         if (base >= R2NJ_LS_SIZE || n > R2NJ_LS_SIZE - base) return 0;
         if (base < 0x35480u && base + n > 0x35340u) return 0;
         __m256 d = nj_bcw(nj_ldw(ls, 0x35430u));
-        if (nj_ldw(ls, 0x35420u) & 1u) d = nj_xf_out(_mm256_mul_ps(d, nj_bcw(0x3FB504F3u)));   /* * sqrt(2) */
-        d = nj_xf_out(_mm256_mul_ps(d, nj_bcw(0x3F8CCCCCu)));
+        if (nj_ldw(ls, 0x35420u) & 1u) d = nj_fm(d, nj_bcw(0x3FB504F3u));   /* * sqrt(2) */
+        d = nj_fm(d, nj_bcw(0x3F8CCCCCu));
         const __m256 xhi = nj_fa(d, nj_bcw(gpr[4]._u32[0]));                         /* S_13 */
         const __m256 zhi = nj_fa(d, nj_bcw(gpr[4]._u32[2]));                         /* S_15 */
-        const __m256 xlo = nj_xf_out(_mm256_sub_ps(nj_bcw(gpr[3]._u32[0]), d));      /* S_14 */
-        const __m256 zlo = nj_xf_out(_mm256_sub_ps(nj_bcw(gpr[3]._u32[2]), d));      /* S_12 */
+        const __m256 xlo = nj_fs(nj_bcw(gpr[3]._u32[0]), d);      /* S_14 */
+        const __m256 zlo = nj_fs(nj_bcw(gpr[3]._u32[2]), d);      /* S_12 */
         const __m256 b0 = nj_bcw(nj_ldw(ls, 0x35340u)), b2 = nj_bcw(nj_ldw(ls, 0x35348u));
         const __m256 a0 = nj_bcw(nj_ldw(ls, 0x35350u)), a2 = nj_bcw(nj_ldw(ls, 0x35358u));
         const __m256 c0 = nj_bcw(nj_ldw(ls, 0x35360u)), c2 = nj_bcw(nj_ldw(ls, 0x35368u));

@@ -1155,6 +1155,51 @@ SPU__X8_SLOW u128 spu__xf_fix3(u128 a, u128 b, u128 c, u128 r, uint32_t negp, ui
 }
 #define SPU__XF_ACC2(r, a, b, op) do { if (spu__xf_rare(a, b, b, r)) r = spu__xf_fix2(a, b, r, op); } while (0)
 #define SPU__XF_ACC3(r, a, b, c, np, nc) do { if (spu__xf_rare(a, b, c, r)) r = spu__xf_fix3(a, b, c, r, np, nc); } while (0)
+#if defined(__AVX2__)
+/* The same PS3_SPU_ACCURATE_XFLOAT rule for 8-lane native kernels (project\
+ * *_native_*.c), whose float values are kept as SPU bit patterns in ymm
+ * registers: spu__xf8_in leaves exponent-255 operands as they are when the
+ * switch is on (clamps them when off), and after each op spu__xf8_rare /
+ * spu__xf8_fix redo the vector with the exact lane forms when an operand or
+ * the result has |x| >= FLT_MAX. op: 0 fa, 1 fs, 2 fm, 3 (+-a*b) + (+-c). */
+SPU__X8_INLINE int spu_xf_accurate(void) {
+    return g_spu_xf_accurate > 0 || (g_spu_xf_accurate < 0 && spu__xf_acc_init());
+}
+SPU__X8_SLOW __m256 spu__xf8_in_slow(__m256i x) {
+    if (spu_xf_accurate()) return _mm256_castsi256_ps(x);
+    const __m256i sm = _mm256_set1_epi32((int)0x80000000u);
+    const __m256i mag = _mm256_min_epu32(_mm256_andnot_si256(sm, x), _mm256_set1_epi32(0x7F7FFFFF));
+    return _mm256_castsi256_ps(_mm256_or_si256(_mm256_and_si256(x, sm), mag));
+}
+SPU__X8_INLINE __m256 spu__xf8_in(__m256i x) {
+    const __m256i e = _mm256_set1_epi32(0x7F800000);
+    const __m256i big = _mm256_cmpeq_epi32(_mm256_and_si256(x, e), e);
+    if (__builtin_expect(!_mm256_testz_si256(big, big), 0)) return spu__xf8_in_slow(x);
+    return _mm256_castsi256_ps(x);
+}
+SPU__X8_INLINE int spu__xf8_rare(__m256 a, __m256 b, __m256 c, __m256 r) {
+    const __m256i sm = _mm256_set1_epi32(0x7FFFFFFF);
+    const __m256i m = _mm256_max_epu32(
+        _mm256_max_epu32(_mm256_and_si256(_mm256_castps_si256(a), sm), _mm256_and_si256(_mm256_castps_si256(b), sm)),
+        _mm256_max_epu32(_mm256_and_si256(_mm256_castps_si256(c), sm), _mm256_and_si256(_mm256_castps_si256(r), sm)));
+    const __m256i bad = _mm256_cmpgt_epi32(m, _mm256_set1_epi32(0x7F7FFFFE));
+    return __builtin_expect(!_mm256_testz_si256(bad, bad), 0);
+}
+SPU__X8_SLOW __m256 spu__xf8_fix(__m256 a, __m256 b, __m256 c, __m256 r, int op, uint32_t negp, uint32_t negc) {
+    if (!spu_xf_accurate()) return r;
+    uint32_t A[8], B[8], C[8], R[8];
+    _mm256_storeu_si256((__m256i*)A, _mm256_castps_si256(a));
+    _mm256_storeu_si256((__m256i*)B, _mm256_castps_si256(b));
+    _mm256_storeu_si256((__m256i*)C, _mm256_castps_si256(c));
+    for (int l = 0; l < 8; l++)
+        R[l] = op == 3 ? spu__fma_lane(A[l], B[l], C[l], negp, negc)
+             : op == 2 ? spu__fm_lane(A[l], B[l])
+                       : spu__fa_lane(A[l], B[l] ^ (op ? 0x80000000u : 0u));
+    return _mm256_castsi256_ps(_mm256_loadu_si256((const __m256i*)R));
+}
+#define SPU__XF8_2(r, a, b, op) do { if (spu__xf8_rare(a, b, b, r)) r = spu__xf8_fix(a, b, b, r, op, 0, 0); } while (0)
+#define SPU__XF8_3(r, a, b, c, np, nc) do { if (spu__xf8_rare(a, b, c, r)) r = spu__xf8_fix(a, b, c, r, 3, np, nc); } while (0)
+#endif
 SPU__X8_INLINE u128 spu_fa(u128 a, u128 b) {
     if (SPU__XF_EXACT()) return spu__x8_fa_ex(a, b, 0);
     u128 r = spu__xf_out(_mm_add_ps(spu__xf_in(a), spu__xf_in(b)));
