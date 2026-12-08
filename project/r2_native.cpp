@@ -229,7 +229,7 @@ void ncs_fp(NcsState& st, uint32_t fp, uint32_t& fp_cur)
 
 void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, uint32_t frame, uint32_t seq_rec)
 {
-    const uint32_t emitter = ld32(opd), toc = ld32(opd + 4);
+    const uint32_t emitter = ld32(opd), toc = ld32(ld32(opd + 4) - 0x6E88);   /* the emitter's r30 = [r2-0x6E88] (0xD70F00); TOC-0x7Fxx slots are r30-relative */
     const uint32_t recs = (uint32_t)ctx->gpr[3], n = (uint32_t)ctx->gpr[4];
     static std::mutex mu;   /* 005A6458 single-threaded is unverified */
     std::lock_guard<std::mutex> lk(mu);
