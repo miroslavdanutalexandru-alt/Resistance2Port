@@ -45822,8 +45822,8 @@ index 0000000..eb3d801
 +	// 3. Result (+ original alpha) -> scene colour target
 +	st.out->change_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 +	vk::viewable_image* result_img = st.out.get();
-+	// PORT_MBLUR: motion blur on the upscaled scene, before post-processing and the HUD (off: nothing runs)
-+	if (const int mb = vk::r2_mblur_get(); mb > 0 && r2cfg().view == 0) [[unlikely]]
++	// PORT_MBLUR: motion blur on the upscaled scene, before post-processing and the HUD (off, cuts / resets: nothing runs)
++	if (const int mb = vk::r2_mblur_get(); mb > 0 && r2cfg().view == 0 && !fg_reset) [[unlikely]]
 +	{
 +		if (!st.mblur || st.mblur->width() != ow || st.mblur->height() != oh)
 +		{
