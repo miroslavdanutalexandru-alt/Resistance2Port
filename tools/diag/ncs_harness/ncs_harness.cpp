@@ -390,13 +390,14 @@ int main(int argc, char** argv)
               {0xC, B, 0, 1, 3, 0, 0}, {0xD, C, 2, 0, 0, 1, 1}, {0xE, D, 0, 2, 9, 2, 0}, {0xF, C, 1, 3, 1, 0, 0}});
         ok &= run(k++, 0x00671B88u, 0x34, 11);
     }
-    /* 0x34 starting in the handoff, phase 2 straight away */
+    /* 0x34 starting in the handoff: phase 1 without flags&2 (FP +0x46C), then phase 2 */
     {
         vm_reset(); common(0x00671B88u, false);
         const uint32_t A = mesh(0, 1, 2, 4, 0x24), B = mesh(1, 2, 3, 0xFFFF, 0x140);
         inst(0, false, 0xFFFF); inst(1, false, 2);
-        recs({{0xC, A, 0, 0, 0, 1, 1}, {0xD, B, 1, 1, 1, 0, 0}, {0xE, B, 0, 0, 2, 0, 0}, {0xF, A, 0, 1, 0, 0, 1}});
-        ok &= run(k++, 0x00671B88u, 0x34, 4);
+        recs({{0x8, A, 0, 0, 0, 1, 1}, {0x9, B, 1, 1, 1, 0, 0}, {0xC, A, 0, 0, 0, 1, 1}, {0xD, B, 1, 1, 1, 0, 0},
+              {0xE, B, 0, 0, 2, 0, 0}, {0xF, A, 0, 1, 0, 0, 1}});
+        ok &= run(k++, 0x00671B88u, 0x34, 6);
     }
     /* 0x35: alpha-test 0x14 (formats once, sel & 0x1F always, FP +0x80 with fallback, 006686E0 for every record) */
     {
