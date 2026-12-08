@@ -144,7 +144,9 @@ def analyse_frame(fr, acc):
                 cbs[seq]['early' if flags & 1 else 'late'] = p[24:]
         elif t == REC_FOLLOW:
             jea, tio, tea, flags, bucket, seq = u32s(p, 6)
-            if seq in cbs and flags & 1: cbs[seq]['follow_draws'] += count_draws(p[24:])
+            if seq in cbs and flags & 1:
+                cbs[seq]['follow_draws'] += count_draws(p[24:])
+                cbs[seq].setdefault('follows', {})[jea] = p[24:]
         elif t == REC_JOB:
             acc['jobs'] += 1
         elif t == REC_NOTE:
@@ -161,6 +163,9 @@ def analyse_frame(fr, acc):
         if cb['early'] and cb['late'] and len(cb['early']) == len(cb['late']) and cb['early'] != cb['late']:
             acc['patched'][cb['bucket']] += sum(1 for i in range(0, len(data), 4) if cb['early'][i:i + 4] != cb['late'][i:i + 4])
         segment_and_correlate(fr, cb, acc)
+        state_deltas(cb, acc)
+        for a in cb['args']:
+            acc['mesh_buckets'][(fr.frame, cb['view'], a['id'], a['regs'][0])].add(cb['bucket'])
 
 
 # ---------------------------------------------------------------- correlation
@@ -260,6 +265,94 @@ def copied_runs(fr, a, seg, em, acc):
                 o += ln
 
 
+# ---------------------------------------------------------------- state deltas (M3 MDI input)
+DRAW_TRIGGERS = {0x1808, 0x1810, 0x1814, 0x1824, 0x0100, 0x1710, 0x1714, 0x1EFC}
+
+
+def packets(data, base):
+    """yield ('jump', ea_of_word, word) or ('pkt', ea_of_header, method, non_incrementing, [values])"""
+    n = len(data) // 4
+    i = 0
+    while i < n:
+        v = be32(data, 4 * i)
+        if is_jump(v) or is_call(v) or is_ret(v):
+            yield ('jump', base + 4 * i, v)
+            i += 1
+            continue
+        cnt = (v >> 18) & 0x7FF
+        vals = [be32(data, 4 * (i + 1 + j)) for j in range(min(cnt, n - i - 1))]
+        yield ('pkt', base + 4 * i, v & 0xFFFC, bool(v & 0x40000000), vals)
+        i += 1 + cnt
+
+
+def ranges(slots):
+    out, run = [], None
+    for x in sorted(slots):
+        if run and x == run[1] + 1: run[1] = x
+        else:
+            if run: out.append(run)
+            run = [x, x]
+    if run: out.append(run)
+    return ','.join(('c[%d]' % a) if a == b else ('c[%d..%d]' % (a, b)) for a, b in out) or '-'
+
+
+def state_deltas(cb, acc):
+    """register/constant file walk over one callback run (JUMP/CALL targets inlined at the jump word); at each
+    draw, records which c[] slots and which other registers differ from the previous draw of the same run"""
+    data = cb['early'] or b''
+    if not data: return
+    put0, follows = cb['put0'], cb.get('follows', {})
+    entries = sorted((a['put'], a['id']) for a in cb['args'])
+    regs, consts, load = {}, {}, [0]
+    last = None                                       # (regs, consts) snapshot at the previous draw
+
+    def owner(ea):
+        em = None
+        for put, i in entries:
+            if put <= ea: em = i
+            else: break
+        return em
+
+    def feed(stream, attr_ea):
+        nonlocal last
+        for it in stream:
+            if it[0] == 'jump':
+                tgt = follows.get(it[1])
+                if tgt is not None and attr_ea is None: feed(packets(tgt, 0), it[1])
+                continue
+            _, ea, m, ni, vals = it
+            if m == 0x1EFC and vals:
+                load[0] = vals[-1]
+            if 0x1F00 <= m < 0x1F80:
+                comp0 = (m - 0x1F00) // 4
+                for j, v in enumerate(vals):
+                    c = comp0 if ni else comp0 + j
+                    consts[(load[0] + c // 4, c % 4)] = v
+                if not ni: load[0] += (comp0 + len(vals)) // 4
+                continue
+            if m == 0x1808 and vals and vals[-1]:
+                cur_r, cur_c = dict(regs), dict(consts)
+                if last is not None:
+                    em = owner(attr_ea if attr_ea is not None else ea)
+                    pr, pc = last
+                    cs = {k[0] for k in set(cur_c) | set(pc) if cur_c.get(k) != pc.get(k)}
+                    rs = {k for k in set(cur_r) | set(pr) if cur_r.get(k) != pr.get(k)}
+                    d = acc['deltas'][em]
+                    d['draws'] += 1
+                    d['const_sig'][ranges(cs)] += 1
+                    for x in cs: d['slots'][x] += 1
+                    for x in rs: d['regs'][x] += 1
+                    if not rs: d['const_only'] += 1
+                    d['max_slots'] = max(d['max_slots'], len(cs))
+                last = (cur_r, cur_c)
+                continue
+            if m in DRAW_TRIGGERS: continue
+            for j, v in enumerate(vals):
+                regs[m if ni else m + 4 * j] = v
+
+    feed(packets(data, put0), None)
+
+
 # ---------------------------------------------------------------- report
 def new_acc():
     dd = collections.defaultdict
@@ -270,6 +363,9 @@ def new_acc():
         'occ': collections.Counter(), 'hits': collections.Counter(), 'runs': collections.Counter(),
         'methods': dd(collections.Counter), 'idx_dma': dd(collections.Counter), 'prims': dd(collections.Counter),
         'restart': dd(collections.Counter), 'wrapped': 0, 'jobs': 0, 'notes': [],
+        'deltas': dd(lambda: {'draws': 0, 'const_only': 0, 'max_slots': 0, 'const_sig': collections.Counter(),
+                              'slots': collections.Counter(), 'regs': collections.Counter()}),
+        'mesh_buckets': dd(set),
     }
 
 
@@ -342,6 +438,32 @@ def report(acc, frames, out, min_count, min_ratio):
         rs = ', '.join('%04X=%X x%d' % (k[0], k[1], c) for k, c in acc['restart'][em].most_common(4)) or 'none'
         L.append('| %08X %s | %s | %s | %s |' % (em, EMITTERS.get(em, ''), f(acc['idx_dma'][em]), f(acc['prims'][em]), rs))
 
+    L.append('\n## 7. State deltas between consecutive draws (input to the M3 MDI design)\n')
+    L.append('Per callback run, JUMP/CALL targets inlined; the draw is attributed to the emitter entry before it. '
+             '`c[]` = vertex-constant slots (0x1EFC load + 0x1F00 writes) whose value differs from the previous draw; '
+             'registers = any other method whose value differs (draw triggers excluded).\n')
+    L.append('| emitter | draw pairs | regs unchanged (consts only) | max slots changed | top c[] delta sets (share) | most changed c[] slots | most changed registers (share) |')
+    L.append('|---|---:|---:|---:|---|---|---|')
+    for em in sorted(acc['deltas'], key=lambda k: -acc['deltas'][k]['draws']):
+        d = acc['deltas'][em]
+        n = d['draws'] or 1
+        sig = '; '.join('%s %.0f %%' % (k, 100.0 * c / n) for k, c in d['const_sig'].most_common(4))
+        sl = ranges([k for k, c in d['slots'].items() if c >= 0.05 * n])
+        rg = ', '.join('%s %.0f %%' % (mname(k), 100.0 * c / n) for k, c in d['regs'].most_common(6)) or '-'
+        L.append('| %s %s | %d | %.0f %% | %d | %s | %s | %s |' % ('%08X' % em if em is not None else '(before entry)', EMITTERS.get(em, ''),
+                 d['draws'], 100.0 * d['const_only'] / n, d['max_slots'], sig or '-', sl, rg))
+
+    L.append('\n## 8. Meshes drawn in more than one bucket of the same view (pre-pass + EQUAL main pass check)\n')
+    L.append('Key = emitter first argument (r3 = mesh record for 00664B54 / 0069B894, batch descriptor for 00ADEC40).\n')
+    L.append('| emitter | bucket set | distinct meshes (all frames/views) |')
+    L.append('|---|---|---:|')
+    multi = collections.Counter()
+    for (f, v, em, r3), bs in acc['mesh_buckets'].items():
+        if len(bs) > 1: multi[(em, tuple(sorted(bs)))] += 1
+    for (em, bs), c in multi.most_common(30):
+        L.append('| %08X %s | %s | %d |' % (em, EMITTERS.get(em, ''), ', '.join('0x%02X' % b for b in bs), c))
+    if not multi: L.append('| - | no mesh appeared in two buckets of one view | 0 |')
+
     L.append('\n## 6. Emitter entries seen\n')
     for em, c in acc['args_count'].most_common():
         L.append('- %08X %s: %d calls (%.1f / frame)' % (em, EMITTERS.get(em, ''), c, c / nf))
@@ -394,18 +516,22 @@ def selftest():
             struct.pack_into('>2I', mb, 0x08, 0xC3000000 + 0x80 * (k * 977 + frame), 0x8A000109 + 0x100 * k)
             w.rec(REC_BLOB, [mat, len(mb), 0, 0x4B54], bytes(mb))
         mem_tex = {mat: (0xC3000000 + 0x80 * (k * 977 + frame), 0x8A000109 + 0x100 * k) for k, mat in enumerate(mats)}
-        total = 0
-        for bucket, emitter, ncalls in ((2, 0x00664B54, 30), (0x10, 0x00ADEC40, 25)):
+        total, pre = 0, {}
+        for bucket, emitter, ncalls in ((2, 0x00664B54, 30), (0x10, 0x00ADEC40, 25), (0x13, 0x00664B54, 30)):
             seq += 1
             put0 = put
             w.rec(REC_CB, [2, bucket, 0x00D00000 + bucket, 0x00664000 + bucket, 0x30000000, ncalls, put0, seq])
             fifo = bytearray()
             for i in range(ncalls):
-                obj = 0x30100000 + 0x1000 * i + 0x100 * bucket
-                mat = rnd.choice(mats)
+                obj = 0x30100000 + 0x1000 * i + 0x100 * (bucket if bucket != 0x13 else 2)
+                if bucket == 0x13:                      # main pass after the pre-pass: same mesh record, same words
+                    mat, vb, ib, mtx = pre[i]
+                else:
+                    mat = rnd.choice(mats)
+                    vb, ib = 0xC1000000 + rnd.randrange(1 << 20) * 16, 0xC2000000 + rnd.randrange(1 << 20) * 4
+                    mtx = [rnd.getrandbits(32) | 0x01010101 for _ in range(16)]
+                    if bucket == 2: pre[i] = (mat, vb, ib, mtx)
                 tex, fmt = mem_tex[mat]
-                vb, ib = 0xC1000000 + rnd.randrange(1 << 20) * 16, 0xC2000000 + rnd.randrange(1 << 20) * 4
-                mtx = [rnd.getrandbits(32) | 0x01010101 for _ in range(16)]
                 ob = bytearray(0x100)
                 struct.pack_into('>3I', ob, 0x10, vb, ib, 0); struct.pack_into('>I', ob, 0x20, mat)
                 struct.pack_into('>16I', ob, 0x40, *mtx)
@@ -440,13 +566,20 @@ def selftest():
         assert get(em, 0x1F00) == ('r3+0x40', 'id'), get(em, 0x1F00)
         assert any(k[0] == em and k[1] == 'r3+0x40' and k[2] == 64 and k[3] == 0x1F00 for k in acc['runs']), 'matrix run not found'
     assert acc['buckets'][2]['draws'] == 90 and acc['buckets'][0x10]['draws'] == 75, dict(acc['buckets'])
+    dt = acc['deltas'][0x00664B54]
+    assert dt['draws'] == 2 * 29 * 3, dt['draws']                     # pairs inside each run, 2 tie runs x 3 frames
+    assert set(dt['slots']) <= set(range(0x20, 0x26)) and dt['max_slots'] <= 6, dict(dt['slots'])
+    assert dt['regs'][0x1680] > 0 and 0x1F00 not in dt['regs'] and 0x1824 not in dt['regs']
+    assert acc['deltas'][0x00ADEC40]['draws'] == 24 * 3
+    assert sum(1 for (f, v, em, r3), bs in acc['mesh_buckets'].items() if em == 0x00664B54 and bs == {2, 0x13}) == 30 * 3
     assert all(acc['total_draws'][f] == expect[f] for f in expect)
     assert acc['patched'][2] == 3 and acc['patched'][0x10] == 3
-    assert acc['idx_dma'][0x00ADEC40][0x10] == 75 and acc['prims'][0x00664B54][5] == 90
+    assert acc['idx_dma'][0x00ADEC40][0x10] == 75 and acc['prims'][0x00664B54][5] == 180
     assert len(acc['views']) == 3 and all(v['kicks'] == [(0x00F00000, 3, 0x00F10000)] for v in acc['views'].values())
     assert len(acc['kicks_outside']) == 3
     rep = open(os.path.join(d, 'fifodiff_report.md'), encoding='utf-8').read()
     assert 'VERTEX_DATA_ARRAY_OFFSET[0]' in rep and '| 0x02 |' in rep and 'r3->[0x20]+0x08' in rep
+    assert '## 7. State deltas' in rep and '| 00664B54 ties | 0x02, 0x13 | 90 |' in rep, rep[rep.find('## 7'):rep.find('## 6. Emitter')]
     shutil.rmtree(d)
     print('selftest OK')
 
