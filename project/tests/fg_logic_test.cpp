@@ -571,7 +571,7 @@ static void test_nearest_copy()
 			return 1;
 		});
 	};
-	const auto counts = [](int cur, int prev, bool eq) { return r2om_trust_count_ok(cur - prev, eq); };
+	const auto counts = [](int cur, int prev) { return r2om_trust_count_ok(cur - prev); };
 
 	// two soldiers crossing paths, drawn in the other order this frame: each finds its own previous copy
 	const std::vector<sold> prev2 = { { 0, 0, 0, 0.1 }, { 10, 0, 0, 0.9 } };
@@ -579,7 +579,7 @@ static void test_nearest_copy()
 	CHECK(b.clear && b.best == 1 && r2om_nearest_trust(b, 1.0));
 	r2om_npick a = pick({ 0.2, 0, 0.1, 0.1 }, prev2, 1);
 	CHECK(a.clear && a.best == 0 && r2om_nearest_trust(a, 1.0));
-	CHECK(counts(2, 2, true));
+	CHECK(counts(2, 2));
 	// ... at the crossing point (both within 4x of each other): ambiguous, the old pairing and guard
 	const std::vector<sold> prevx = { { 5, 0, 0, 0.5 }, { 5.5, 0, 0, 0.5 } };
 	r2om_npick x = pick({ 5.3, 0, 0, 0.5 }, prevx, 0);
@@ -595,12 +595,13 @@ static void test_nearest_copy()
 	const std::vector<sold> prev1 = { { 0, 0, 0, 0.1 } };
 	r2om_npick n = pick({ 10, 0, 0, 0.9 }, prev1, 0);
 	CHECK(!n.clear && n.n == 1 && !r2om_nearest_trust(n, 1.0)); // one copy: nothing to choose from (old rules)
-	CHECK(!counts(2, 1, true) && !counts(2, 1, false));          // and the frame's trust is revoked either way
+	CHECK(!counts(2, 1));                                        // and the frame's trust is revoked
 
-	// a despawn: the remaining soldier is clearly its own copy, but its key lost a copy: the frame's trust is revoked
+	// a despawn (one culled or switching LOD): the remaining soldier is clearly its own copy and keeps its trust
 	r2om_npick d = pick({ 0.1, 0, 0, 0.1 }, prev2, 0);
 	CHECK(d.clear && d.best == 0 && r2om_nearest_trust(d, 1.0));
-	CHECK(!counts(1, 2, true) && counts(1, 2, false)); // the other trusted pairs only veto a new occurrence (old)
+	CHECK(counts(1, 2) && counts(0, 3)); // fewer copies never revoke (no flicker); only a new one does
+	CHECK(!counts(3, 2));
 
 	// incomparable / NaN candidates skipped, an exact copy clear against any other
 	r2om_npick e = r2om_nearest_pick(0, 32, 4.0, [](uint32_t k, double& l1, double& li) -> int
