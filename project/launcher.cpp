@@ -531,6 +531,18 @@ static void register_testing_options()
                "result came in late, because each frame the light was at a new spot. On: such a light keeps its result "
                "from up to 2 frames ago. Off: the old behaviour (the flashing may come back).",
                "R2_OCC_LATE_GLARE_SLOT", on_off0, 0);
+    // RSXZCULL.cpp r2_occ_aa_samples: RSX_OCC_AA_SAMPLES
+    add_option(SEC_PC, "t_occ_aa_samples", "Exact visibility counts without MSAA  (RPCS3 accuracy)",
+               "The PS3 counts visibility tests in anti-aliasing samples (2 or 4 per pixel). With DLSS / FSR / XeSS "
+               "(or MSAA off) the counts came out at half or a quarter of the PS3's, so small lights and characters "
+               "near the game's visibility threshold were hidden too early. On: counts in PS3 samples. Off: the old counts.",
+               "RSX_OCC_AA_SAMPLES", { {"On  (accurate, default)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKDraw.cpp: RSX_LOD_EXACT
+    add_option(SEC_PC, "t_lod_exact", "Exact texture detail levels  (RPCS3 accuracy)",
+               "The PS3 sets a texture's detail-level bias in 1/256 steps. RPCS3's Vulkan renderer rounded it to "
+               "half steps, and a texture without detail levels drawn smaller than its size always used its "
+               "close-up filter. On: the PS3's bias steps and filters. Off: the old rounding.",
+               "RSX_LOD_EXACT", { {"On  (accurate, default)", ""}, {"Off  (old)", "0"} }, 0);
     add_option(SEC_PC, "t_reflex_auto", "Skip Reflex wait when the game already waits  (frame rate)",
                "With frame generation / Reflex on, the game paused 6-8 ms at the start of every frame for Reflex, "
                "even in frames where it then also waited for the graphics side. On: that pause is skipped while "
