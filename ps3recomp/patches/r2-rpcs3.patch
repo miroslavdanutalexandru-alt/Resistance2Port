@@ -18213,7 +18213,7 @@ index c9bed75..2a9aa6b 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..bc74856 100644
+index 4afff84..ce59dd3 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,13 @@
@@ -18230,7 +18230,7 @@ index 4afff84..bc74856 100644
  #include "Emu/Cell/Modules/cellVideoOut.h"
  
  #include "upscalers/bilinear_pass.hpp"
-@@ -12,10 +15,148 @@
+@@ -12,10 +15,150 @@
  #include "upscalers/nearest_pass.hpp"
  #include "util/asm.hpp"
  #include "util/video_provider.h"
@@ -18369,6 +18369,8 @@ index 4afff84..bc74856 100644
 +}
 +// VKR2FrameGen.cpp: the Reflex cap under the refresh rate is for VRR; fixed-refresh pacing sets the rate itself
 +extern "C" int port_pds_fixed(void) { return pds_fixed() && s_pds_paced; }
++// stubs.cpp R2_PACE_LOCK: the last measured VRR verdict (2 = fixed refresh: VRR not following the frames)
++extern "C" int port_pds_verdict(void) { return (int)g_pds.verdict; }
 +// vkutils/swapchain.cpp swapchain_WSI::present: every present (frames it shows, phase of the real frame)
 +extern "C" void port_pds_note_present(void)
 +{
@@ -18379,7 +18381,7 @@ index 4afff84..bc74856 100644
  extern atomic_t<recording_mode> g_recording_mode;
  
  namespace
-@@ -52,9 +193,11 @@ bool VKGSRender::reinitialize_swapchain()
+@@ -52,9 +195,11 @@ bool VKGSRender::reinitialize_swapchain()
  	}
  
  	// NOTE: This operation will create a hard sync point
@@ -18391,7 +18393,7 @@ index 4afff84..bc74856 100644
  
  	for (auto &ctx : m_frame_context_storage)
  	{
-@@ -137,11 +280,13 @@ bool VKGSRender::reinitialize_swapchain()
+@@ -137,11 +282,13 @@ bool VKGSRender::reinitialize_swapchain()
  	vk::fence resize_fence(*m_device);
  
  	// Flush the command buffer
@@ -18405,7 +18407,7 @@ index 4afff84..bc74856 100644
  
  	swapchain_unavailable = false;
  	should_reinitialize_swapchain = false;
-@@ -152,13 +297,18 @@ bool VKGSRender::reinitialize_swapchain()
+@@ -152,13 +299,18 @@ bool VKGSRender::reinitialize_swapchain()
  void VKGSRender::present(vk::frame_context_t *ctx)
  {
  	ensure(ctx->present_image != umax);
@@ -18425,7 +18427,7 @@ index 4afff84..bc74856 100644
  		{
  		case VK_SUCCESS:
  			break;
-@@ -185,6 +335,8 @@ void VKGSRender::present(vk::frame_context_t *ctx)
+@@ -185,6 +337,8 @@ void VKGSRender::present(vk::frame_context_t *ctx)
  
  void VKGSRender::advance_queued_frames()
  {
@@ -18434,7 +18436,7 @@ index 4afff84..bc74856 100644
  	// Check all other frames for completion and clear resources
  	check_present_status();
  
-@@ -195,9 +347,13 @@ void VKGSRender::advance_queued_frames()
+@@ -195,9 +349,13 @@ void VKGSRender::advance_queued_frames()
  	if (const auto resources = res())
  	{
  		// Surface storage is double buffered and should be safe to tag on frame boundary
@@ -18449,7 +18451,7 @@ index 4afff84..bc74856 100644
  		resources->texture_cache.on_frame_end();
  	}
  	m_samplers_dirty.store(true);
-@@ -209,6 +365,8 @@ void VKGSRender::advance_queued_frames()
+@@ -209,6 +367,8 @@ void VKGSRender::advance_queued_frames()
  		resources->vertex_cache->purge();
  	}
  	m_current_frame->tag_frame_end();
@@ -18458,7 +18460,7 @@ index 4afff84..bc74856 100644
  
  	m_queued_frames.push_back(m_current_frame);
  	ensure(m_queued_frames.size() <= m_max_async_frames);
-@@ -228,10 +386,13 @@ void VKGSRender::queue_swap_request()
+@@ -228,10 +388,13 @@ void VKGSRender::queue_swap_request()
  	if (m_swapchain->is_headless())
  	{
  		m_swapchain->end_frame(*m_current_command_buffer, m_current_frame->present_image);
@@ -18472,7 +18474,7 @@ index 4afff84..bc74856 100644
  		close_and_submit_command_buffer(nullptr,
  			m_current_frame->acquire_signal_semaphore,
  			m_current_frame->present_wait_semaphore,
-@@ -245,6 +406,9 @@ void VKGSRender::queue_swap_request()
+@@ -245,6 +408,9 @@ void VKGSRender::queue_swap_request()
  	m_current_command_buffer = m_primary_cb_list.next();
  	m_current_command_buffer->reset();
  	m_current_command_buffer->begin();
@@ -18482,7 +18484,7 @@ index 4afff84..bc74856 100644
  
  	// Set up new pointers for the next frame
  	advance_queued_frames();
-@@ -253,13 +417,16 @@ void VKGSRender::queue_swap_request()
+@@ -253,13 +419,16 @@ void VKGSRender::queue_swap_request()
  void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
  {
  	ensure(ctx->swap_command_buffer);
@@ -18499,7 +18501,7 @@ index 4afff84..bc74856 100644
  
  	// Resource cleanup.
  	{
-@@ -315,6 +482,9 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
+@@ -315,6 +484,9 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
  vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surface_info* info, const rsx::avconf& avconfig)
  {
  	vk::viewable_image* image_to_flip = nullptr;
@@ -18509,7 +18511,7 @@ index 4afff84..bc74856 100644
  
  	// @FIXME: This entire function needs to be rewritten to go through the texture cache's "upload_texture" routine.
  	// That method is not a 1:1 replacement due to handling of insets that is done differently here.
-@@ -329,11 +499,13 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -329,11 +501,13 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		const auto& section = overlap_info.back();
  		auto surface = vk::as_rtt(section.surface);
  		bool viable = false;
@@ -18523,7 +18525,7 @@ index 4afff84..bc74856 100644
  
  			if (section.base_address == info->address)
  			{
-@@ -356,9 +528,29 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -356,9 +530,29 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  			if (viable)
  			{
  				image_to_flip = section.surface->get_surface(rsx::surface_access::transfer_read);
@@ -18554,7 +18556,7 @@ index 4afff84..bc74856 100644
  					std::min(surface_width, info->width),
  					std::min(surface_height, info->height));
  			}
-@@ -370,6 +562,11 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -370,6 +564,11 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		// Hack - this should be the first location to check for output
  		// The render might have been done offscreen or in software and a blit used to display
  		image_to_flip = dynamic_cast<vk::viewable_image*>(surface->get_raw_texture());
@@ -18566,7 +18568,7 @@ index 4afff84..bc74856 100644
  	}
  
  	// The correct output format is determined by the AV configuration set in CellVideoOutConfigure by the game.
-@@ -398,8 +595,10 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -398,8 +597,10 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  			flush_command_queue();
  		}
  
@@ -18577,7 +18579,7 @@ index 4afff84..bc74856 100644
  	}
  	else if (image_to_flip->format() != expected_format)
  	{
-@@ -429,17 +628,35 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -429,17 +630,35 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		}
  	}
  
@@ -18613,7 +18615,7 @@ index 4afff84..bc74856 100644
  	if (!info.emu_flip)
  	{
  		// Native UI flips are requested from the local task. Submit outstanding work first.
-@@ -456,6 +673,11 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -456,6 +675,11 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -18625,7 +18627,7 @@ index 4afff84..bc74856 100644
  	if (m_vsync_mode != g_cfg.video.vsync)
  	{
  		swapchain_unavailable = true;
-@@ -484,9 +706,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -484,9 +708,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -18643,7 +18645,7 @@ index 4afff84..bc74856 100644
  
  	if (m_current_frame == &m_aux_frame_context)
  	{
-@@ -566,6 +794,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -566,6 +796,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (res() && info.buffer < m_ctx->display_buffers_count && buffer_width && buffer_height)
  	{
@@ -18651,7 +18653,7 @@ index 4afff84..bc74856 100644
  		vk::present_surface_info present_info
  		{
  			.address = rsx::get_address(m_ctx, display_buffer.offset, CELL_GCM_LOCATION_LOCAL),
-@@ -605,14 +834,18 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -605,14 +836,18 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (info.emu_flip)
  	{
@@ -18670,7 +18672,7 @@ index 4afff84..bc74856 100644
  	while (VkResult status = m_swapchain->acquire_next_swapchain_image(m_current_frame->acquire_signal_semaphore, timeout, &m_current_frame->present_image))
  	{
  		switch (status)
-@@ -655,6 +888,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -655,6 +890,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	// Confirm that the driver did not silently fail
  	ensure(m_current_frame->present_image != umax);
@@ -18679,7 +18681,7 @@ index 4afff84..bc74856 100644
  
  	// Calculate output dimensions. Done after swapchain acquisition in case it was recreated.
  	areai aspect_ratio;
-@@ -847,9 +1082,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -847,9 +1084,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	{
  		const bool use_full_rgb_range_output = g_cfg.video.full_rgb_range_output.get();
  
@@ -18698,7 +18700,7 @@ index 4afff84..bc74856 100644
  			if (image_to_flip2) calibration_src.push_back(image_to_flip2);
  
  			if (m_output_scaling == output_scaling_mode::fsr && !avconfig.stereo_enabled) // 3D will be implemented later
-@@ -890,11 +1132,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -890,11 +1134,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		else
  		{
  			// Do raw transfer here as there is no image object associated with textures owned by the driver (TODO)
@@ -18715,7 +18717,7 @@ index 4afff84..bc74856 100644
  			rgn.dstOffsets[0] = { aspect_ratio.x1, aspect_ratio.y1, 0 };
  			rgn.dstOffsets[1] = { aspect_ratio.x2, aspect_ratio.y2, 1 };
  
-@@ -904,10 +1150,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -904,10 +1152,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				target_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
  			}
  
@@ -18729,7 +18731,7 @@ index 4afff84..bc74856 100644
  	if (g_cfg.video.debug_overlay || has_overlay)
  	{
  		if (target_layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-@@ -997,6 +1245,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -997,6 +1247,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		direct_fbo->release();
  	}
  

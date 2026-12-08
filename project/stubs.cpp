@@ -1419,9 +1419,13 @@ static void r2_gov_hostwait(int floors, uint64_t ticks)
  * end, so the wait itself never counts. On a VRR display any target / k is presented evenly.
  * Fixed-refresh pacing (R2_DISPLAY_SYNC) is left alone: its limiter runs just above the refresh so the
  * vsync block, not this hook, holds the frame, and PORT_PACING_ADAPT already steps it down. With a
- * blocking (FIFO) vsync a frame on time can still wait up to the next refresh inside the game (present
- * back-pressure), so a miss needs the work to pass the slot by half a refresh; a frame that really
- * missed waits a whole refresh more. */
+ * blocking (FIFO) vsync on a display measured as fixed refresh ("[display] VRR effective: no") a frame
+ * on time can still wait up to the next refresh inside the game (present back-pressure), so there a miss
+ * needs the work to pass the slot by half a refresh; a frame that really missed waits a whole refresh
+ * more. With VRR effective, or not measured, FIFO does not hold frames under the refresh: no margin. */
+extern "C" int port_pds_verdict(void);   /* VKPresent.cpp: 2 = fixed refresh measured */
+extern "C" int port_pds_verdict_default(void) { return 0; }
+#pragma comment(linker, "/alternatename:port_pds_verdict=port_pds_verdict_default")
 static uint64_t s_pace_exit = 0;
 static int r2_pace_lock_div(double eff, double pace_fps, uint64_t frame_end, int discard)
 {
@@ -1436,12 +1440,12 @@ static int r2_pace_lock_div(double eff, double pace_fps, uint64_t frame_end, int
         fprintf(stderr, "[fps] steady cadence when the target is missed (R2_PACE_LOCK): %s\n", on ? "on" : "off");
     }
     if (!on || !(eff > 0.0) || pace_fps > 0.0) { k = 1; miss = 0; fit = 0; return 1; }
-    static double vs_margin = -1.0;   /* ticks */
-    if (vs_margin < 0.0) {
+    static int fifo = -1;
+    if (fifo < 0) {
         const char* v = getenv("RSX_VSYNC");
-        const int fifo = v && _stricmp(v, "adaptive") && atoi(v) > 0;
-        vs_margin = fifo ? 0.5 * 79800000.0 / r2_display_refresh_hz() : 0.0;
+        fifo = v && _stricmp(v, "adaptive") && atoi(v) > 0;
     }
+    const double vs_margin = fifo && port_pds_verdict() == 2 ? 0.5 * 79800000.0 / r2_display_refresh_hz() : 0.0;
     int kmax = (int)(eff / 29.5);
     if (kmax < 1) kmax = 1;
     if (eff != last_eff) { last_eff = eff; k = 1; miss = 0; fit = 0; }
