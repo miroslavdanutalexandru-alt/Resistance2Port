@@ -210,7 +210,8 @@ static void register_options()
                "(below about 27 fps) and restores it under 30 ms. Earlier (30 ms) steps in from about 33 fps: on "
                "4-core processors (Ryzen 5 3400G, Core i5 quad-cores) big fights stay smoother and the game's sound "
                "keeps its speed, with the game's reduced detail in those moments. Never (default) keeps full detail "
-               "and stops lights such as the med bay caustics flickering on and off when a frame runs long.",
+               "and stops lights such as the med bay caustics flickering on and off when a frame runs long. "
+               "Recommended for this PC picks Original on 4-core processors and Never on faster ones.",
                "R2_GOVERNOR_MS", { {"Never", ""}, {"Original  (36.6 ms)", "orig"}, {"Earlier  (30 ms, weak CPUs)", "30"} }, 0);
     add_option(SEC_GAME_QUALITY, "fov", "Field of view",
                "Widens the view (RPCS3's \"Extended FOV\" patch). Only the 3D camera is widened, so shadows stay "
@@ -743,6 +744,13 @@ static void register_testing_options()
                "with last frame's copy at its own position when that is unambiguous. Off: old behaviour. "
                "The picture itself is the same.",
                "RSX_DLSS_OBJMV_NEAREST_PAIR", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp history copy (held) / flip om_mage: RSX_AA_OBJMV_DEFER_HOLD_HIST also without RSX_AA_OBJMV_DEFER
+    add_option(SEC_PC, "t_fgholdhist", "Frame Generation: own motion for objects moving every other frame",
+               "Objects the game animates at 30 Hz (doors, machinery, props) kept no motion history on their still frames, "
+               "so each move got the camera's motion and ghosted. This was fixed only with deferred classification on; "
+               "now also with RSX_AA_OBJMV_DEFER=0. Needs Object motion vectors on. Off: old behaviour (also turns the "
+               "deferred-classification hold copy off).",
+               "RSX_AA_OBJMV_DEFER_HOLD_HIST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // port_guest_kick.h: RSX label / REF / flip writes wake parked guest polls (R2_LABEL_KICK)
     add_option(SEC_PC, "t_label_kick", "Wake the game when the renderer signals  (performance, test)",
                "The game often waits for the renderer to reach a marker (for example the end of the previous frame) "
@@ -835,6 +843,20 @@ static void register_testing_options()
                "still ordinary numbers there. The PC version clamped them to the largest PC float. Now those rare values are "
                "computed exactly as on a PS3 (RPCS3's Accurate xfloat); ordinary maths is unchanged. On: like a PS3. Off: clamp, as before.",
                "PS3_SPU_ACCURATE_XFLOAT", on_off0, 0);
+    // lv2_register.c lv2_spu_run_fb_sync (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_fpmode", "CPU maths: SPU float mode for SPU code on game threads (as on a PS3)",
+               "Accuracy fix. SPU co-processor maths rounds toward zero and turns extremely small numbers into zero. "
+               "Every SPU thread is set up that way, but SPU code that the port re-runs on a game (PowerPC) thread, "
+               "e.g. after the game sends a message to an SPU worker that had already finished, used the PC's "
+               "rounding instead. On: SPU rounding there too. Off: PC rounding, as before.",
+               "PS3_SPU_FP_MODE_SYNC", on_off0, 0);
+    // spu_helpers.h spu__dp_enter (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_dpnear", "CPU maths: SPU double precision rounds to nearest (as on a PS3)",
+               "Accuracy fix. The SPU co-processors round their rare double-precision maths to nearest, like a PC. "
+               "The port runs SPU code with round-toward-zero (correct for their single-precision maths), which also "
+               "truncated the double-precision results by one last bit. On: round to nearest, as on a PS3 (RPCS3 truncates here). "
+               "Off: truncate, as before.",
+               "PS3_SPU_DP_NEAREST", on_off0, 0);
     // ppu_loader.cpp ppu_guest_text_protect, main.cpp vm_commit_veh
     add_option(SEC_PC, "t_guest_text_ro", "Game code memory read-only (PS3 accurate)",
                "On a PS3 the memory holding the game's program code and constant data (including the code "
@@ -1529,6 +1551,8 @@ static void detect_hardware(const char* sim = nullptr)
     pick(S_SHADER, g_rec.shader);
     for (size_t i = S_COUNT; i < g_set.size(); i++)
         if (const char* v = g_set[i].tier_val[g_rec.tier]) pick((int)i, v);
+    for (size_t i = S_COUNT; i < g_set.size(); i++)
+        if (!strcmp(g_set[i].key, "governor")) pick((int)i, g_rec.governor);
     char b[512];
     r2ac::describe_hw(g_hwi, b, sizeof b); g_hw_desc = b;
     r2ac::describe(g_rec, b, sizeof b); g_rec_desc = b;

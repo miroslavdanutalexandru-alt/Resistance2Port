@@ -23020,10 +23020,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..27431c9
+index 0000000..01ea4ed
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,3509 @@
+@@ -0,0 +1,3519 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -25077,17 +25077,27 @@ index 0000000..27431c9
 +		return f == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || f == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
 +	}
 +
-+	// R2_DLSS_FG_BASE_GATE: frame time of the frame-rate target (r2_fps_target publishes PORT_FPS_EFFECTIVE; 0 = uncapped:
-+	// the display refresh, PORT_DISPLAY_HZ)
++	// R2_DLSS_FG_BASE_GATE: the expected frame time of RENDERED (base) frames, per call (the multiplier and the Reflex limit
++	// change at runtime): the game's frame-rate target (r2_fps_target publishes PORT_FPS_EFFECTIVE; 0 = uncapped: the
++	// display refresh, PORT_DISPLAY_HZ), and, while generation was on last present, the caps on PRESENTED frames scaled
++	// by the multiplier: the Reflex frame limit (VRR cap / DLSS_FG_LIMIT_FPS, fg_set_reflex_cap) and display sync's
++	// fixed-refresh pacing (presents at most at the refresh), or FSR 3's own pacer. Warm-up runs with generation off, so it keeps the target.
 +	double fg_target_ms()
 +	{
-+		static double ms = 0.0;
-+		if (ms > 0.0) return ms;
++		const auto& f = g_fg;
 +		double fps = 0.0;
 +		if (const char* e = std::getenv("PORT_FPS_EFFECTIVE")) fps = std::atof(e);
 +		if (!(fps > 1.0)) if (const char* e = std::getenv("PORT_DISPLAY_HZ")) fps = std::atof(e);
-+		if (!(fps > 1.0)) return 1000.0 / 60.0; // not published yet
-+		ms = 1000.0 / fps;
++		double ms = fps > 1.0 ? 1000.0 / fps : 1000.0 / 60.0; // 60: not published yet
++		if (f.prev_on)
++		{
++			const double n = static_cast<double>(std::max<u32>(2, f.mult));
++			if (f.reflex_limit != ~0u && f.reflex_limit) ms = std::max(ms, f.reflex_limit / 1000.0 * n);
++			if (port_pds_fixed() && f.refresh_hz > 1.0) ms = std::max(ms, 1000.0 / f.refresh_hz * n);
++			// FSR 3 paces rendered presents itself (pfg_fx_step_s, its counterpart of the Reflex limit x 2; reflex_limit
++			// stays off under FSR 3)
++			if (fx_usable()) ms = std::max(ms, pfg_fx_step_s(fgcfg().cap, fgcfg().pace, f.refresh_hz, f.sc_fifo) * 1000.0);
++		}
 +		return ms;
 +	}
 +
@@ -33740,10 +33750,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..6e16310
+index 0000000..94d8f8c
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13709 @@
+@@ -0,0 +1,13712 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -34325,7 +34335,9 @@ index 0000000..6e16310
 +		// were static last frame on every moving frame: each move was a late start with camera motion only (FB3/FB6/FB7
 +		// run.log: 30-40 late starts per frame).
 +		u32 om_defer_hold = 8;
-+		// RSX_AA_OBJMV_DEFER_HOLD_HIST (default 1; 0 = FB12 behaviour): those held draws keep a GPU history copy while static
++		// RSX_AA_OBJMV_DEFER_HOLD_HIST (default 1; 0 = FB12 behaviour): those held draws keep a GPU history copy while static.
++		// Also with RSX_AA_OBJMV_DEFER=0: a draw classified at draw time that moved in the last RSX_AA_OBJMV_DEFER_HOLD frames
++		// keeps its copy on its still frames too (it had none, so each alternate-frame move was "no-history": camera motion).
 +		bool om_defer_hold_hist = true;
 +		// RSX_AA_FAST_EXIT (default: on with RSX_AA_OBJMV_DEFER; 1 / 0 force): a draw outside the scene surfaces with the
 +		// targets, depth / stencil / colour state and frame state of the previous draw, which needed nothing (no jitter,
@@ -42399,8 +42411,9 @@ index 0000000..6e16310
 +	if (r2live_on()) [[unlikely]] r2live_flip(); // R2_LIVE: counters for an attached tool, live variant requests
 +
 +	// Next frame
-+	// RSX_AA_OBJMV_DEFER_HOLD: frames since each draw last moved (after om_defer_late_flush classified the deferred ones)
-+	if (r2cfg().om_defer)
++	// RSX_AA_OBJMV_DEFER_HOLD: frames since each draw last moved (after om_defer_late_flush classified the deferred ones);
++	// also tracked without the deferral for RSX_AA_OBJMV_DEFER_HOLD_HIST
++	if (r2cfg().om_defer || (r2cfg().om_defer_hold && r2cfg().om_defer_hold_hist))
 +	{
 +		const u32 np = size32(st.prev_F.e);
 +		for (auto& e : st.cur_F.e)
@@ -46986,7 +46999,7 @@ index 0000000..6e16310
 +		// motion only, the same ghost as the late start it replaced (FB12 run.log: late starts 47 -> 6 per frame,
 +		// no-history 35 -> 62 per frame). Lowest priority: only while a quarter of the slots is still free.
 +		const bool static_now = !(e.om & (om_skin | om_rigid)) && (e.om & om_matched) && !e.prog->indexed && !dfm;
-+		bool held = static_now && r2cfg().om_defer && r2cfg().om_defer_hold && r2cfg().om_defer_hold_hist &&
++		bool held = static_now && r2cfg().om_defer_hold && r2cfg().om_defer_hold_hist &&
 +			e.prev < st.prev_F.e.size() && st.prev_F.e[e.prev].om_mage < r2cfg().om_defer_hold;
 +		if (held && o.cap && o.hn >= o.cap - o.cap / 4)
 +		{
