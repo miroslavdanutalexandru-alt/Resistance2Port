@@ -281,6 +281,13 @@ static void register_options()
                "the game in big fights); cloth and other dynamic meshes only get partial motion. Off uses camera "
                "motion only and is the better choice when big fights slow down.",
                "RSX_DLSS_OBJMV", { {"Off", "0"}, {"On", "1"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp RSX_FSR_FX_REACTIVE: effect-draw coverage as FSR 3.1's reactive mask (remaster, opt-in)
+    add_option(SEC_RENDER_QUALITY, "fsr_fxreactive", "FSR: steadier smoke and sparks (reactive mask)",
+               "FSR only (Anti-aliasing = AMD FSR). On: smoke, fire, sparks and muzzle flashes are marked in FSR's "
+               "reactive mask, as Resistance 1 does and DLSS already gets, so FSR leans on the current frame there "
+               "instead of dragging them along the surface behind them (less smearing and trailing). "
+               "Off: as before.",
+               "RSX_FSR_FX_REACTIVE", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp r2cfg RSX_DLSS_PRESET (NVSDK_NGX_DLSS_Hint_Render_Preset, DLSS 310.x)
     add_option(SEC_RENDER_QUALITY, "dlsspreset", "DLSS preset",
                "Which DLSS model to use (Anti-aliasing = NVIDIA DLSS only). Auto: CNN preset E on RTX 20/30 (the "
