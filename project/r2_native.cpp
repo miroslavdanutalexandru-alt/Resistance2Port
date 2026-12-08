@@ -248,6 +248,8 @@ void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, 
                     st.r181c = ld32(inst + 0xDC) & 0x1FFFFFFFu;
                     st.r1820 = (ld32(inst + 0xDC) >> 31) | 0x10u;
                     st.has_181c = true;
+                } else {
+                    st.has_181c = false; /* the deferred patch writes 181C/1820 later: unknown until the next direct write */
                 }
                 if (st.has_181c) { tok(d, "181C=%08X", st.r181c); tok(d, "1820=%08X", st.r1820); }
                 if (st.has_1834) tok(d, "1834=%08X", st.r1834);
@@ -266,7 +268,8 @@ void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, 
                         snprintf(hb, sizeof hb, "%s%X+%X", c ? "," : "", (base + c) & 0xFFFFFFu, cnt - c < 256 ? cnt - c : 256u);
                         r += hb;
                     }
-                    tok(d, "%s", r.c_str());
+                    d += ' ';
+                    d += r; /* not through tok(): its 256-byte buffer would cut long range lists */
                 }
                 if (first && rep) tok(d, "clr=1");
                 if (first && !unp.empty()) tok(d, "unp=%s", unp.c_str());
