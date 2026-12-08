@@ -23020,10 +23020,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..27431c9
+index 0000000..35bcd07
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,3509 @@
+@@ -0,0 +1,3516 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -25077,17 +25077,24 @@ index 0000000..27431c9
 +		return f == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || f == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
 +	}
 +
-+	// R2_DLSS_FG_BASE_GATE: frame time of the frame-rate target (r2_fps_target publishes PORT_FPS_EFFECTIVE; 0 = uncapped:
-+	// the display refresh, PORT_DISPLAY_HZ)
++	// R2_DLSS_FG_BASE_GATE: the expected frame time of RENDERED (base) frames, per call (the multiplier and the Reflex limit
++	// change at runtime): the game's frame-rate target (r2_fps_target publishes PORT_FPS_EFFECTIVE; 0 = uncapped: the
++	// display refresh, PORT_DISPLAY_HZ), and, while generation was on last present, the caps on PRESENTED frames scaled
++	// by the multiplier: the Reflex frame limit (VRR cap / DLSS_FG_LIMIT_FPS, fg_set_reflex_cap) and display sync's
++	// fixed-refresh pacing (presents at most at the refresh). Warm-up runs with generation off, so it keeps the target.
 +	double fg_target_ms()
 +	{
-+		static double ms = 0.0;
-+		if (ms > 0.0) return ms;
++		const auto& f = g_fg;
 +		double fps = 0.0;
 +		if (const char* e = std::getenv("PORT_FPS_EFFECTIVE")) fps = std::atof(e);
 +		if (!(fps > 1.0)) if (const char* e = std::getenv("PORT_DISPLAY_HZ")) fps = std::atof(e);
-+		if (!(fps > 1.0)) return 1000.0 / 60.0; // not published yet
-+		ms = 1000.0 / fps;
++		double ms = fps > 1.0 ? 1000.0 / fps : 1000.0 / 60.0; // 60: not published yet
++		if (f.prev_on)
++		{
++			const double n = static_cast<double>(std::max<u32>(2, f.mult));
++			if (f.reflex_limit != ~0u && f.reflex_limit) ms = std::max(ms, f.reflex_limit / 1000.0 * n);
++			if (port_pds_fixed() && f.refresh_hz > 1.0) ms = std::max(ms, 1000.0 / f.refresh_hz * n);
++		}
 +		return ms;
 +	}
 +
