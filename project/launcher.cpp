@@ -1249,6 +1249,13 @@ static void register_testing_options()
                "stutters for a moment while a frame is written. Send the whole logs\\fifodiff folder (zipped) and "
                "logs\\run.log. Changes nothing on screen. Off: nothing recorded.",
                "R2_FIFO_DIFF", { {"Off", ""}, {"On  (Pause key records 3 frames)", "1"} }, 0);
+    // r2_native.cpp + VKR2Native.cpp: native renderer, Sprint 1 (tmp NATIVE_RE.md §6.1, §9)
+    add_option(SEC_PC, "native_r", "Native renderer  (experimental, in development)",
+               "Work in progress on a faster native graphics path. Nothing is drawn natively yet. \"Markers\" only "
+               "tags the game's scene drawing; \"Self-check\" also compares, every 10 seconds, what each tagged part "
+               "of the scene drew and writes the result to logs\\r2native_shadow.log (costs a short stutter each "
+               "time). Changes nothing on screen. Off: the normal renderer, nothing changed.",
+               "R2_NATIVE", { {"Off", ""}, {"Markers", "1"}, {"Self-check  (writes a log)", "shadow"} }, 0);
     // cpu_profile.inc port_pgo_start; build_cpu.bat pgo-gen
     add_option(SEC_PC, "t_pgo_train", "PGO training run  (record a speed profile)",
                "Plays the special measuring build build_pgo_gen\\Resistance2.exe instead of the normal game, which "
