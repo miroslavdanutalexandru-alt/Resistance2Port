@@ -32600,10 +32600,10 @@ index 0000000..268ccb4
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp b/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp
 new file mode 100644
-index 0000000..11965d5
+index 0000000..54eb468
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp
-@@ -0,0 +1,633 @@
+@@ -0,0 +1,670 @@
 +// R2PORT PC extras (not upstream RPCS3): HDR output, colour-blind filter, NVIDIA Reflex.
 +//
 +//  * HDR (R2_HDR=0 / auto / 1 HDR10 / scrgb, R2_HDR_PAPER nits, R2_HDR_PEAK nits, R2_HDR_SAT 0..2;
@@ -32710,6 +32710,7 @@ index 0000000..11965d5
 +		PFN_vkSetLatencySleepModeNV set_sleep_mode = nullptr;
 +		PFN_vkLatencySleepNV sleep = nullptr;
 +		PFN_vkSetLatencyMarkerNV set_marker = nullptr;
++		PFN_vkGetLatencyTimingsNV get_timings = nullptr; // F3 overlay latency line (r2pc_latency_stats)
 +		PFN_vkAntiLagUpdateAMD anti_lag = nullptr;
 +		PFN_vkWaitSemaphores wait = nullptr;
 +		PFN_vkSetHdrMetadataEXT set_hdr = nullptr;
@@ -32953,6 +32954,41 @@ index 0000000..11965d5
 +	if (kind == 1) lat_sim_start(next);
 +}
 +
++// F3 overlay (r2_pcfeat.cpp), as R1's rfom_reflex_stats: average latency (input sample / simulation start ->
++// GPU render end), render submit time and GPU render time over the driver's last 64 frame reports
++// (vkGetLatencyTimingsNV). Only while the Reflex markers run (s_lat_kind 1); 0 otherwise. Read every 0.5 s
++// by the overlay's UI thread, so nothing is queried while the overlay is hidden.
++extern "C" int r2pc_latency_stats(double* total_ms, double* render_ms, double* gpu_ms)
++{
++	if (s_lat_kind.load(std::memory_order_relaxed) != 1) return 0;
++	static VkLatencyTimingsFrameReportNV rep[64]; // overlay UI thread only
++	u32 got = 0;
++	{
++		std::lock_guard lk(g_pc.mu);
++		if (!g_pc.swapchain || !g_pc.get_timings) return 0;
++		for (auto& r : rep) r = { .sType = VK_STRUCTURE_TYPE_LATENCY_TIMINGS_FRAME_REPORT_NV };
++		VkGetLatencyMarkerInfoNV gi{ .sType = VK_STRUCTURE_TYPE_GET_LATENCY_MARKER_INFO_NV, .timingCount = 64, .pTimings = rep };
++		g_pc.get_timings(g_pc.dev, g_pc.swapchain, &gi);
++		got = std::min<u32>(gi.timingCount, 64);
++	}
++	double tot = 0, ren = 0, gpu = 0;
++	int n = 0;
++	for (u32 i = 0; i < got; i++)
++	{
++		const auto& f = rep[i];
++		if (!f.presentID || !f.simStartTimeUs || f.gpuRenderEndTimeUs <= f.simStartTimeUs) continue;
++		const u64 t0 = f.inputSampleTimeUs && f.inputSampleTimeUs < f.simStartTimeUs + 1000000 ? f.inputSampleTimeUs : f.simStartTimeUs;
++		if (f.gpuRenderEndTimeUs <= t0 || f.gpuRenderEndTimeUs - t0 > 1000000) continue;
++		tot += static_cast<double>(f.gpuRenderEndTimeUs - t0) / 1000.0;
++		if (f.renderSubmitEndTimeUs > f.renderSubmitStartTimeUs) ren += static_cast<double>(f.renderSubmitEndTimeUs - f.renderSubmitStartTimeUs) / 1000.0;
++		if (f.gpuRenderEndTimeUs > f.gpuRenderStartTimeUs && f.gpuRenderStartTimeUs) gpu += static_cast<double>(f.gpuRenderEndTimeUs - f.gpuRenderStartTimeUs) / 1000.0;
++		n++;
++	}
++	if (!n) return 0;
++	*total_ms = tot / n; *render_ms = ren / n; *gpu_ms = gpu / n;
++	return 1;
++}
++
 +// RSX thread: 0 = a draw (RENDERSUBMIT_START on the first one of the frame), 1 = just before present, 2 = after it
 +extern "C" void r2pc_latency_render(int ev)
 +{
@@ -33137,6 +33173,7 @@ index 0000000..11965d5
 +				g_pc.sleep = reinterpret_cast<PFN_vkLatencySleepNV>(vkGetDeviceProcAddr(dev, "vkLatencySleepNV"));
 +				g_pc.wait = reinterpret_cast<PFN_vkWaitSemaphores>(vkGetDeviceProcAddr(dev, "vkWaitSemaphores"));
 +				g_pc.set_marker = reinterpret_cast<PFN_vkSetLatencyMarkerNV>(vkGetDeviceProcAddr(dev, "vkSetLatencyMarkerNV"));
++				g_pc.get_timings = reinterpret_cast<PFN_vkGetLatencyTimingsNV>(vkGetDeviceProcAddr(dev, "vkGetLatencyTimingsNV"));
 +			}
 +			if (!g_pc.timeline)
 +			{

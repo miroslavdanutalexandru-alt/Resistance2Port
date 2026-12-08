@@ -13,6 +13,7 @@ This is a **beta**. The campaign has been played through the opening Iceland lev
 Launcher > Advanced > *Testing (new fixes)* turns each fix below on or off without test files, and *Testing (diagnostic logs)* holds the logs (all off by default).
 
 ### New
+- **Reflex latency in the F3 overlay.** With NVIDIA Reflex on (Compatible renderer, no frame generation), the F3 performance overlay now shows a *Reflex* line: PC latency, render-submit and GPU time from the driver's latency reports, as in Resistance 1. Read only while the overlay is shown; nothing changes otherwise.
 - **Colour grading (LUT) (remaster option, off by default).** Launcher *Graphics › PC remaster › Colour grading (LUT)* and *Colour grading strength* (`R2_LUT`, `R2_LUT_MIX`): grades the picture with a `.cube` LUT from the new `luts` folder (`original.cube` = identity template, `custom.cube` = yours). Compatible renderer.
 - **Verify game files.** Launcher *Saves & tools › Game files folder* button (`tools\verify_gamefiles.ps1`): SHA-256 of every game file against a known-good dump; lists what to copy again. Read-only.
 - **Export discovered shader pipelines (for testers).** Launcher *Saves & tools* button: writes `shadercache\my_pipeline_seed.bin` from your own shader cache (identifiers and render state only, same format as `tools\pipeline_seed.bin`) to send in. Nothing is uploaded.

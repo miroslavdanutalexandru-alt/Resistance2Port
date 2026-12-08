@@ -1362,7 +1362,7 @@ static void register_pc_options()
                "that does (144 -> 120 Hz) while the game has focus. Not needed with G-Sync / FreeSync. Experimental: the screen goes black on every switch, which also happens when you alt-tab.",
                "PORT_REFRESH_SWITCH", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "overlay", "Performance overlay",
-               "Frame rate, frame time and GPU draw statistics in a corner of the game window. F3 shows or hides it "
+               "Frame rate, frame time and GPU draw statistics (with NVIDIA Reflex on: PC latency too) in a corner of the game window. F3 shows or hides it "
                "in game. Not visible in exclusive fullscreen.",
                "R2_OVERLAY", { {"Off  (F3 shows it)", ""}, {"On at start", "1"}, {"Disabled  (F3 does nothing)", "0"} }, 0);
     add_option(SEC_PC, "ovgraph", "Frame-time graph",
