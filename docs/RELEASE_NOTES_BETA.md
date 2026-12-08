@@ -329,7 +329,7 @@ The first update focused on performance and stability. Every option below is in 
 - Lower CPU use while waiting (`PORT_NOSPIN`, default on), a menu frame cap (`PORT_MENU_FPS`, default 90), better behaviour on 4-core CPUs and many renderer fast paths.
 - **Faster big fights:** scaled depth copies are one GPU blit instead of a slow colour round trip (`RSX_DEPTH_BLIT_DIRECT`, default on), the DLSS feature is created once and reused when the render size changes (`RSX_AA_DYNRES`), and an occlusion wait is capped at 50 ms, with objects drawn visible on timeout.
 - **Thread placement:** on Intel hybrid CPUs the busy game threads prefer P-cores (`PORT_CPU_PCORES`, on); optional raised priority (`PORT_THREAD_PRIORITY`, off); game threads opt out of Windows power throttling (`PORT_ECOQOS=1` keeps the Windows default).
-- **Reduce detail when the CPU is slow** (`R2_GOVERNOR_MS`): the game's own governor at its original 36.6 ms, earlier (30 ms, weak CPUs) or never.
+- **Reduce detail when the CPU is slow** (`R2_GOVERNOR_MS`): now **Never** by default (stops the med bay caustics and other lights flickering when a frame runs long); Original (36.6 ms) and Earlier (30 ms, weak CPUs) remain.
 
 ### Settings
 - `RSX_GPU_TIME` (GPU timing in the hitch log) is now off by default; `RSX_GPU_TIME=1` turns it on.
