@@ -12682,7 +12682,7 @@ index 3cc0855..3b1be32 100644
  	void clear_dma_resources();
  
 diff --git a/rpcs3/Emu/RSX/VK/VKDraw.cpp b/rpcs3/Emu/RSX/VK/VKDraw.cpp
-index 2c736de..7fda48c 100644
+index 2c736de..4de2089 100644
 --- a/rpcs3/Emu/RSX/VK/VKDraw.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKDraw.cpp
 @@ -5,14 +5,224 @@
@@ -13690,7 +13690,7 @@ index 2c736de..7fda48c 100644
  
  	for (u32 textures_ref = m_ctx->program.fp_metadata.referenced_textures_mask, i = 0; textures_ref; textures_ref >>= 1, ++i)
  	{
-@@ -697,7 +1484,19 @@ bool VKGSRender::bind_texture_env()
+@@ -697,7 +1484,20 @@ bool VKGSRender::bind_texture_env()
  
  		if (view) [[likely]]
  		{
@@ -13707,11 +13707,12 @@ index 2c736de..7fda48c 100644
 +				}
 +			}
 +			vk::sampler* r2_smp = r2gx_screen_sampler(i, view, sampler_state); // R2PORT: RSX_AA_SCREEN_LINEAR (VKR2Gfx.cpp)
++			if (vk::r2nv_hash) [[unlikely]] vk::r2nv_note_sampler(i, r2_smp ? r2_smp : fs_sampler_handles[i], view); // R2PORT: R2_NATIVE=shadow
 +			m_program->bind_uniform({ *view, r2_smp ? *r2_smp : *fs_sampler_handles[i] },
  				vk::glsl::binding_set_index_fragment,
  				m_fs_binding_table->ftex_location[i]);
  
-@@ -740,6 +1539,11 @@ bool VKGSRender::bind_texture_env()
+@@ -740,6 +1540,11 @@ bool VKGSRender::bind_texture_env()
  		}
  	}
  
@@ -13723,7 +13724,15 @@ index 2c736de..7fda48c 100644
  	for (u32 textures_ref = m_ctx->program.vp_metadata.referenced_textures_mask, i = 0; textures_ref; textures_ref >>= 1, ++i)
  	{
  		if (!(textures_ref & 1))
-@@ -995,6 +1799,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -789,6 +1594,7 @@ bool VKGSRender::bind_texture_env()
+ 
+ 		validate_image_layout_for_read_access(*m_current_command_buffer, image_ptr, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, sampler_state);
+ 
++		if (vk::r2nv_hash) [[unlikely]] vk::r2nv_note_sampler(16 + i, vs_sampler_handles[i], image_ptr); // R2PORT: R2_NATIVE=shadow
+ 		m_program->bind_uniform({ *image_ptr, *vs_sampler_handles[i] },
+ 			vk::glsl::binding_set_index_vertex,
+ 			m_vs_binding_table->vtex_location[i]);
+@@ -995,6 +1801,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
  {
  	auto &draw_call = REGS(m_ctx)->current_draw_clause;
  	m_profiler.start();
@@ -13731,7 +13740,7 @@ index 2c736de..7fda48c 100644
  
  	const rsx::flags32_t vertex_state_mask = rsx::vertex_base_changed | rsx::vertex_arrays_changed;
  	const rsx::flags32_t state_flags = (sub_index == 0) ? rsx::vertex_arrays_changed : draw_call.execute_pipeline_dependencies(m_ctx);
-@@ -1026,6 +1831,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1026,6 +1833,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
  	{
  		// No vertex inputs enabled
  		// Execute remainining pipeline barriers with NOP draw
@@ -13739,7 +13748,7 @@ index 2c736de..7fda48c 100644
  		do
  		{
  			draw_call.execute_pipeline_dependencies(m_ctx);
-@@ -1037,19 +1843,45 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1037,19 +1845,45 @@ void VKGSRender::emit_geometry(u32 sub_index)
  	}
  
  	// Programs data is dependent on vertex state
@@ -13785,7 +13794,7 @@ index 2c736de..7fda48c 100644
  		u32 occlusion_id = m_occlusion_query_manager->allocate_query(*m_current_command_buffer);
  		if (occlusion_id == umax)
  		{
-@@ -1079,12 +1911,19 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1079,12 +1913,19 @@ void VKGSRender::emit_geometry(u32 sub_index)
  		m_occlusion_query_manager->begin_query(*m_current_command_buffer, occlusion_id);
  
  		auto& data = m_occlusion_map[m_active_query_info->slot_index];
@@ -13805,7 +13814,7 @@ index 2c736de..7fda48c 100644
  
  	VkDescriptorBufferViewEx persistent_buffer = m_persistent_attribute_storage ? *m_persistent_attribute_storage : *null_buffer_view;
  	VkDescriptorBufferViewEx volatile_buffer = m_volatile_attribute_storage ? *m_volatile_attribute_storage : *null_buffer_view;
-@@ -1100,7 +1939,11 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1100,7 +1941,11 @@ void VKGSRender::emit_geometry(u32 sub_index)
  	}
  
  	// Update vertex fetch parameters
@@ -13818,7 +13827,7 @@ index 2c736de..7fda48c 100644
  
  	if (update_descriptors)
  	{
-@@ -1152,10 +1995,16 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1152,10 +1997,16 @@ void VKGSRender::emit_geometry(u32 sub_index)
  
  	// Bind both pipe and descriptors in one go
  	// FIXME: We only need to rebind the pipeline when reload state is set. Flags?
@@ -13836,7 +13845,7 @@ index 2c736de..7fda48c 100644
  		update_draw_state();
  		begin_render_pass();
  
-@@ -1166,6 +2015,11 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1166,6 +2017,11 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			VkConditionalRenderingBeginInfoEXT info{};
  			info.sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT;
  			info.buffer = m_cond_render_buffer->value;
@@ -13848,7 +13857,7 @@ index 2c736de..7fda48c 100644
  
  			_vkCmdBeginConditionalRenderingEXT(*m_current_command_buffer, &info);
  			m_current_command_buffer->flags |= vk::command_buffer::cb_has_conditional_render;
-@@ -1174,10 +2028,27 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1174,10 +2030,27 @@ void VKGSRender::emit_geometry(u32 sub_index)
  
  	// Bind the new set of descriptors for use with this draw call
  	m_ctx->stats.setup_time += m_profiler.duration();
@@ -13876,7 +13885,7 @@ index 2c736de..7fda48c 100644
  	if (!upload_info.index_info)
  	{
  		if (draw_call.is_trivial_instanced_draw)
-@@ -1210,15 +2081,30 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1210,15 +2083,30 @@ void VKGSRender::emit_geometry(u32 sub_index)
  		const VkIndexType index_type = std::get<1>(*upload_info.index_info);
  		const VkDeviceSize offset = std::get<0>(*upload_info.index_info);
  
@@ -13910,7 +13919,7 @@ index 2c736de..7fda48c 100644
  		}
  		else if (m_device->get_multidraw_support())
  		{
-@@ -1229,7 +2115,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1229,7 +2117,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			m_multidraw_parameters_buffer.resize(allocation_size);
  			auto base_ptr = utils::bless<VkMultiDrawIndexedInfoEXT>(m_multidraw_parameters_buffer.data());
  
@@ -13919,7 +13928,7 @@ index 2c736de..7fda48c 100644
  			auto _ptr = base_ptr;
  
  			for (const auto& range : subranges)
-@@ -1246,7 +2132,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1246,7 +2134,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
  		}
  		else
  		{
@@ -13928,7 +13937,7 @@ index 2c736de..7fda48c 100644
  			const auto& subranges = draw_call.get_subranges();
  			for (const auto& range : subranges)
  			{
-@@ -1256,6 +2142,64 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1256,6 +2144,64 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			}
  		}
  	}
@@ -13993,7 +14002,7 @@ index 2c736de..7fda48c 100644
  
  	m_ctx->stats.draw_exec_time += m_profiler.duration();
  }
-@@ -1292,35 +2236,193 @@ bool VKGSRender::resolve_sampler_state(rsx::flags32_t& invalidated_programs)
+@@ -1292,35 +2238,193 @@ bool VKGSRender::resolve_sampler_state(rsx::flags32_t& invalidated_programs)
  		m_current_frame->flags &= ~frame_context_state::dirty;
  	}
  
@@ -14194,7 +14203,7 @@ index 2c736de..7fda48c 100644
  			// We actually need to end the subpass as a minimum. Without this, early-Z optimiazations in following draws will clobber reads from previous draws and cause flickering.
  			// Since we're ending the subpass, might as well restore DCC/HiZ for extra performance
  			ds->change_layout(*m_current_command_buffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-@@ -1339,9 +2441,12 @@ bool VKGSRender::end_draw()
+@@ -1339,9 +2443,12 @@ bool VKGSRender::end_draw()
  		}
  	}
  
@@ -14207,7 +14216,7 @@ index 2c736de..7fda48c 100644
  	for (int retry = 0; retry < 3; ++retry)
  	{
  		if (retry > 0 && m_samplers_dirty) [[ unlikely ]]
-@@ -1370,7 +2475,83 @@ bool VKGSRender::end_draw()
+@@ -1370,7 +2477,83 @@ bool VKGSRender::end_draw()
  		}
  	}
  
@@ -14291,7 +14300,7 @@ index 2c736de..7fda48c 100644
  	m_ctx->stats.textures_upload_time += m_profiler.duration();
  
  	u32 sub_index = 0;               // RSX subdraw ID
-@@ -1392,6 +2573,7 @@ bool VKGSRender::end_draw()
+@@ -1392,6 +2575,7 @@ bool VKGSRender::end_draw()
  
  		if (draw_call.is_trivial_instanced_draw)
  		{
@@ -14299,7 +14308,7 @@ index 2c736de..7fda48c 100644
  			// We already completed. End the draw.
  			draw_call.end();
  		}
-@@ -1400,11 +2582,17 @@ bool VKGSRender::end_draw()
+@@ -1400,11 +2584,17 @@ bool VKGSRender::end_draw()
  
  	if (m_current_command_buffer->flags & vk::command_buffer::cb_has_conditional_render)
  	{
@@ -14456,7 +14465,7 @@ index 439cd37..81ddd8a 100644
  	decompiler.device_props.has_low_precision_rounding = vk::is_NVIDIA(vk::get_driver_vendor());
  	decompiler.Task();
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.cpp b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
-index b101a27..f5f9601 100644
+index b101a27..9ce7ba8 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 @@ -5,6 +5,7 @@
@@ -15919,7 +15928,7 @@ index b101a27..f5f9601 100644
 +			}
 +		}
  
-+		if (vk::r2nv_hash) [[unlikely]] vk::r2nv_hash_bytes(buf, 96); // R2PORT: R2_NATIVE=shadow run state hash
++		if (vk::r2nv_mode == 2) [[unlikely]] vk::r2nv_note_env(0, buf, 96); // R2PORT: R2_NATIVE=shadow per-draw state hash
  		m_vertex_env_ring_info.unmap();
  		m_vertex_env_dynamic_offset = mem;
  
@@ -16030,7 +16039,7 @@ index b101a27..f5f9601 100644
 +		{
 +			RSX(m_ctx)->draw_processor()->fill_fragment_state_buffer(buf, m_ctx->program.fragment_program);
 +		}
-+		if (vk::r2nv_hash) [[unlikely]] vk::r2nv_hash_bytes(buf, 32); // R2PORT: R2_NATIVE=shadow run state hash
++		if (vk::r2nv_mode == 2) [[unlikely]] vk::r2nv_note_env(1, buf, 32); // R2PORT: R2_NATIVE=shadow per-draw state hash
  		m_fragment_env_ring_info.unmap();
  
  		m_fragment_env_buffer_info = m_fragment_env_ring_info.window<32>(m_fragment_env_dynamic_offset, 32, gpu_limits.maxUniformBufferRange);
@@ -16570,7 +16579,7 @@ index b101a27..f5f9601 100644
  		for (usz i = first; i < last; ++i)
  		{
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.h b/rpcs3/Emu/RSX/VK/VKGSRender.h
-index 07a6b7d..e611570 100644
+index 07a6b7d..985f12a 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.h
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.h
 @@ -23,6 +23,8 @@
@@ -16582,20 +16591,23 @@ index 07a6b7d..e611570 100644
  #include <functional>
  #include <initializer_list>
  
-@@ -43,6 +45,12 @@ namespace vk
+@@ -43,6 +45,15 @@ namespace vk
  		vk::texture_cache texture_cache;
  		vk::surface_cache surface_cache;
  	};
 +
 +	// R2PORT: R2_NATIVE (VKR2Native.cpp). r2nv_mode: 0 off, 1 markers, 2 shadow oracle; r2nv_hash: the shadow oracle is
-+	// hashing the state of the draws of the open run (load_program_env feeds the vertex / fragment env bytes)
++	// hashing the state of the draws of the open run (bind_texture_env reports the final samplers)
 +	extern int r2nv_mode;
 +	extern bool r2nv_hash;
-+	void r2nv_hash_bytes(const void* p, usz n);
++	// shadow mode: the last uploaded vertex (which 0, 96 bytes) / fragment (which 1, 32 bytes) env, uploaded or not this draw
++	void r2nv_note_env(int which, const void* p, usz n);
++	// r2nv_hash: unit U (16 + i for vertex texture i) of the current draw samples view through smp
++	void r2nv_note_sampler(u32 unit, const vk::sampler* smp, const vk::image_view* view);
  }
  
  class VKGSRender : public rsx::render_backend, public ::rsx::reports::occlusion_query_provider
-@@ -68,6 +76,35 @@ private:
+@@ -68,6 +79,35 @@ private:
  	vk::pipeline_props m_pipeline_properties;           // Decoded pipeline properties cached
  	u32 m_pipeline_properties_ctrl = 0;                 // Fragment program control bits that m_pipeline_properties was decoded with
  
@@ -16631,7 +16643,7 @@ index 07a6b7d..e611570 100644
  	const vs_binding_table_t* m_vs_binding_table = nullptr;
  	const fs_binding_table_t* m_fs_binding_table = nullptr;
  
-@@ -80,10 +117,16 @@ private:
+@@ -80,10 +120,16 @@ private:
  
  	std::unique_ptr<vk::buffer> m_cond_render_buffer;
  	u64 m_cond_render_sync_tag = 0;
@@ -16648,7 +16660,7 @@ index 07a6b7d..e611570 100644
  	std::array<vk::sampler*, rsx::limits::fragment_textures_count> fs_sampler_handles{};
  	std::array<vk::sampler*, rsx::limits::vertex_textures_count> vs_sampler_handles{};
  
-@@ -105,6 +148,7 @@ private:
+@@ -105,6 +151,7 @@ private:
  	std::unique_ptr<vk::swapchain_base> m_swapchain;
  	vk::instance m_instance;
  	vk::render_device *m_device;
@@ -16656,7 +16668,7 @@ index 07a6b7d..e611570 100644
  
  	//Vulkan internals
  	std::unique_ptr<vk::query_pool_manager> m_occlusion_query_manager;
-@@ -193,6 +237,11 @@ private:
+@@ -193,6 +240,11 @@ private:
  
  	ullong m_last_cond_render_eval_hint = 0;
  
@@ -16668,7 +16680,7 @@ index 07a6b7d..e611570 100644
  	// Offloader thread deadlock recovery
  	rsx::atomic_bitmask_t<flush_queue_state> m_queue_status;
  	// A fault has no owning context: the core asks every context in turn. This is the one whose cache the pending deadlock replay invalidates.
-@@ -202,6 +251,12 @@ private:
+@@ -202,6 +254,12 @@ private:
  
  	vk::draw_call_t m_current_draw {};
  	u64 m_current_renderpass_key = 0;
@@ -16681,7 +16693,7 @@ index 07a6b7d..e611570 100644
  	VkRenderPass m_cached_renderpass = VK_NULL_HANDLE;
  	std::vector<vk::image*> m_fbo_images;
  
-@@ -247,6 +302,9 @@ private:
+@@ -247,6 +305,9 @@ private:
  	void invalidate_render_pass();
  
  	void update_draw_state();
@@ -16691,7 +16703,7 @@ index 07a6b7d..e611570 100644
  	void check_present_status();
  
  	vk::vertex_upload_info upload_vertex_data();
-@@ -267,7 +325,84 @@ private:
+@@ -267,7 +328,85 @@ private:
  	static vk::context_resources* res(rsx::context* ctx) { return static_cast<vk::context_resources*>(ctx->resources.get()); }
  	vk::context_resources* res() const { return res(m_ctx); }
  
@@ -16739,6 +16751,7 @@ index 07a6b7d..e611570 100644
 +private:
 +	void r2nv_init();                          // on_init_thread: reads R2_NATIVE, installs the NOP marker handler
 +	void r2nv_on_draw();                       // end_draw, program loaded (only called when R2_NATIVE is on)
++	u64 r2nv_state_hash();                     // the current draw's full state snapshot (shadow oracle frames)
 +	void r2nv_before_bind();                   // on_framebuffer_bound: the surface set changes inside an open run
 +	void r2nv_flip();                          // present_frame: frame boundary
 +	void r2nv_run_close(int why);              // diff + log the open run (0 end marker, 1 bind, 2 flip, 3 next begin)
@@ -16776,7 +16789,7 @@ index 07a6b7d..e611570 100644
  	void set_viewport();
  	void set_scissor();
  	void bind_viewport();
-@@ -337,6 +472,7 @@ protected:
+@@ -337,6 +476,7 @@ protected:
  	void notify_tile_unbound(u32 tile) override;
  
  	bool on_access_violation(rsx::context* ctx, u32 address, bool is_writing) override;
@@ -30739,10 +30752,10 @@ index 0000000..e50602a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Native.cpp b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 new file mode 100644
-index 0000000..9a15b84
+index 0000000..281188f
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
-@@ -0,0 +1,680 @@
+@@ -0,0 +1,871 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +//
 +// R2_NATIVE: native renderer, Sprint 1 (tmp NATIVE_RE.md §6.1 / §9 / §10). Inert unless R2_NATIVE is set.
@@ -30758,12 +30771,16 @@ index 0000000..9a15b84
 +//  R2_NATIVE_DUMP=<dir>  shadow: also write <dir>\rsx and <dir>\priv, one "pass" per diffed run, in the lossless v2
 +//                        layout tools\diag\native_oracle.py reads (NATIVE_RE.md §10.3):
 +//                          passes.txt                     "pass NNN: draws G backend B | <targets> | run RRRR bucket 0xBB
-+//                                                         emitter 0xEEEEEEEE frame F draw0 D seq S wire WWWW hashes h,..
-+//                                                         [rep=OOOOOO:V ..]"
++//                                                         emitter 0xEEEEEEEE frame F draw0 D seq S wire WWWW aa SXxSY
++//                                                         hashes h,.. samp h,.. [rep=OOOOOO:V ..]"
++//                                                         (priv side: rep= are the native path's reports; none in Sprint 1)
++//                          samplers.txt                   R2_NATIVE_SAMPLERS=1: "pass NNN draw K unit U mag=.. min=.. mip=..
++//                                                         wrap=.. bias=.. minlod=.. maxlod=.. aniso=.. cmp=.. border=.. fmt=..
++//                                                         view=.. remap=.. mips=.. size=.." (unit 16+i: vertex texture i)
 +//                          passNNN_tK.img                 colour target K;  passNNN_z.img / passNNN_s.img depth / stencil
 +//                          stepNNN_kKKKK_<tK|z|s>.img     R2_NATIVE_STEP: the targets after guest draw KKKK (rsx side)
 +//                        .img: 32-byte header '<4s7I' 'R2IM', 1, VkFormat, w, h, bytes per texel, aspect (1 colour,
-+//                        2 depth, 4 stencil), 0; then w * h * bpp bytes. Multisampled targets are on RPCS3's sample
++//                        2 depth, 4 stencil), samples_x | samples_y << 8; then w * h * bpp bytes. Multisampled targets are on RPCS3's sample
 +//                        grid (w * samples_x, h * samples_y), i.e. per sample.
 +//  R2_NATIVE_STEP=<bucket>:<run>  shadow + DUMP: the run with this bucket and per-frame ordinal (passes.txt "bucket" and
 +//                        "run", run in hex) in the first oracle frame that has it is drawn without the flattener (one
@@ -30786,10 +30803,14 @@ index 0000000..9a15b84
 +// no changed pixel is reported (wrong pairing, culled or masked run). Sprint 2 renders the run natively into the private
 +// image, and the same diff becomes native vs RSX.
 +// Each guest draw (SET_BEGIN_END(0) in the FIFO, counted before the flattener merges draws; RSXFIFO.cpp g_r2nv_fifo)
-+// gets a state hash: the pipeline properties plus the vertex / fragment environment bytes uploaded for the backend draw
-+// that covers it (merged guest draws repeat it; guest draws with no backend draw, e.g. a program not ready, fold into
-+// the next backend draw, and a tail with none gets 0). The run's GET_REPORT values are read after a zcull sync at the end
-+// marker. All of this happens only in oracle frames; nothing is written in the other modes.
++// gets a state hash of the backend draw that covers it, taken in full at every draw (independent of the dirty flags, so
++// not of the previous draw; r2nv_state_hash): the pipeline properties, VP / FP ucode (FP inline constants included),
++// the transform constants the VP reads, the vertex layout / constant attributes, viewport / scissor / clip, the blend /
++// depth / stencil / raster registers, the referenced texture units' registers, the last uploaded vertex / fragment env
++// bytes and the final samplers + views (also listed per draw as "samp"). Merged guest draws repeat it; guest draws with
++// no backend draw, e.g. a program not ready, fold into the next backend draw, and a tail with none gets 0. D24S8 / X8D24
++// depth is compared on its low 24 bits (the top byte of the readback is undefined). The run's GET_REPORT values are read
++// after a zcull sync at the end marker. All of this happens only in oracle frames; nothing is written in the other modes.
 +
 +#include "stdafx.h"
 +#include "VKGSRender.h"
@@ -30826,6 +30847,17 @@ index 0000000..9a15b84
 +	bool r2nv_hash = false;
 +}
 +
++namespace
++{
++	// One bound unit's final sampler + view (VKDraw.cpp bind_texture_env, after VKDraw.cpp:1247-1265's LOD clamp /
++	// RSX_AA_MIPBIAS / 0.5 rounding and RSX_AA_SCREEN_LINEAR's replacement sampler)
++	struct smp_rec
++	{
++		u32 unit, mag, min, mip, wu, wv, ww, aniso_on, cmp_on, cmp, border, unnorm, fmt, view_type, remap[4], base_mip, mips, w, h;
++		f32 bias, minlod, maxlod, aniso;
++	};
++}
++
 +struct VKGSRender::r2nv_snap
 +{
 +	vk::render_target* rt = nullptr;
@@ -30836,6 +30868,7 @@ index 0000000..9a15b84
 +	std::unique_ptr<vk::buffer> sbuf; // its stencil aspect (depth-stencil targets)
 +	VkFormat fmt = VK_FORMAT_UNDEFINED;
 +	u32 w = 0, h = 0;
++	u32 sx = 1, sy = 1;     // the target's sample grid (w, h are already w * sx, h * sy)
 +	bool depth = false, ok = false;
 +};
 +
@@ -30866,7 +30899,15 @@ index 0000000..9a15b84
 +		key_t key{};
 +		u32 guest0 = 0, guest_last = 0, cov = 0; // guest END count at the run's begin / at the last backend draw; its coverage
 +		std::vector<u64> hashes;                // one per guest draw
++		std::vector<u64> samps;                 // one per guest draw: hash of its final samplers
++		std::string smp_lines;                  // R2_NATIVE_SAMPLERS: "draw K unit U k=v .." per guest draw and unit
++		std::vector<smp_rec> smp;               // the current backend draw's samplers (bind order, one per unit)
 +		std::vector<u32> reps;                  // GET_REPORT arguments in the run
++		std::string priv_reps;                  // native-path report values (" rep=OOOOOO:V"; none before Sprint 2 draws)
++		// the last uploaded vertex / fragment env (load_program_env uploads them only when dirty)
++		u8 venv[96]{}, fenv[32]{};
++		bool samplers_txt = false;
++		FILE* smp_idx[2]{};
 +		// frame
 +		u64 frame = 0;
 +		u32 frame_guest0 = 0;
@@ -30923,11 +30964,12 @@ index 0000000..9a15b84
 +		va_end(ap);
 +	}
 +
-+	void write_img(const std::string& path, u32 fmt, u32 w, u32 h, u32 bpp, u32 aspect, const void* data)
++	void write_img(const std::string& path, u32 fmt, u32 w, u32 h, u32 bpp, u32 aspect, const void* data, u32 sx = 1, u32 sy = 1)
 +	{
 +		FILE* f = std::fopen(path.c_str(), "wb");
 +		if (!f) return;
-+		const u32 hdr[8] = { 0x4D493252u /* 'R2IM' little endian */, 1, fmt, w, h, bpp, aspect, 0 };
++		// reserved word: the sample grid, samples_x | samples_y << 8 (native_oracle.py; 0 would mean "not recorded")
++		const u32 hdr[8] = { 0x4D493252u /* 'R2IM' little endian */, 1, fmt, w, h, bpp, aspect, (sx & 0xFF) | (sy & 0xFF) << 8 };
 +		std::fwrite(hdr, sizeof(hdr), 1, f);
 +		std::fwrite(data, 1, usz{w} * h * bpp, f);
 +		std::fclose(f);
@@ -30945,12 +30987,12 @@ index 0000000..9a15b84
 +			char path[1024];
 +			if (x.depth) std::snprintf(path, sizeof(path), "%s/%s_z.img", dir.c_str(), prefix);
 +			else std::snprintf(path, sizeof(path), "%s/%s_t%u.img", dir.c_str(), prefix, k - 1);
-+			write_img(path, static_cast<u32>(x.fmt), x.w, x.h, bpp, x.depth ? aspect_depth : aspect_color, x.buf->map(0, u64{x.w} * x.h * bpp));
++			write_img(path, static_cast<u32>(x.fmt), x.w, x.h, bpp, x.depth ? aspect_depth : aspect_color, x.buf->map(0, u64{x.w} * x.h * bpp), x.sx, x.sy);
 +			x.buf->unmap();
 +			if (x.sbuf)
 +			{
 +				std::snprintf(path, sizeof(path), "%s/%s_s.img", dir.c_str(), prefix);
-+				write_img(path, vk_s8_uint, x.w, x.h, 1, aspect_stencil, x.sbuf->map(0, u64{x.w} * x.h));
++				write_img(path, vk_s8_uint, x.w, x.h, 1, aspect_stencil, x.sbuf->map(0, u64{x.w} * x.h), x.sx, x.sy);
 +				x.sbuf->unmap();
 +			}
 +		}
@@ -30973,9 +31015,11 @@ index 0000000..9a15b84
 +		u32 x0 = umax, y0 = umax, x1 = 0, y1 = 0, maxd = 0;
 +	};
 +
-+	plane_diff diff_plane(const u8* pb, const u8* pa, u32 w, u32 h, u32 bpp)
++	// mask: for 4-byte texels, the bits compared (D24S8 / X8D24 readbacks: the top byte is undefined, & 0x00FFFFFF)
++	plane_diff diff_plane(const u8* pb, const u8* pa, u32 w, u32 h, u32 bpp, u32 mask = ~0u)
 +	{
 +		plane_diff d;
++		const bool masked = bpp == 4 && mask != ~0u;
 +		for (u32 y = 0; y < h; y++)
 +		{
 +			const u8* rb = pb + usz{y} * w * bpp;
@@ -30985,6 +31029,18 @@ index 0000000..9a15b84
 +			{
 +				const u8* tb = rb + usz{x} * bpp;
 +				const u8* ta = ra + usz{x} * bpp;
++				if (masked)
++				{
++					u32 vb, va;
++					std::memcpy(&vb, tb, 4);
++					std::memcpy(&va, ta, 4);
++					vb &= mask; va &= mask;
++					if (vb == va) continue;
++					d.changed++;
++					d.x0 = std::min(d.x0, x); d.x1 = std::max(d.x1, x); d.y0 = std::min(d.y0, y); d.y1 = std::max(d.y1, y);
++					for (u32 c = 0; c < 4; c++) d.maxd = std::max<u32>(d.maxd, static_cast<u32>(std::abs(int((vb >> (c * 8)) & 0xFF) - int((va >> (c * 8)) & 0xFF))));
++					continue;
++				}
 +				if (!std::memcmp(tb, ta, bpp)) continue;
 +				d.changed++;
 +				d.x0 = std::min(d.x0, x); d.x1 = std::max(d.x1, x); d.y0 = std::min(d.y0, y); d.y1 = std::max(d.y1, y);
@@ -30994,11 +31050,53 @@ index 0000000..9a15b84
 +		return d;
 +	}
 +
-+	// The previous backend draw of the run is complete: its hash for the guest draws it covered
++	// D24S8 / X8D24 depth reads back as a u32 with the depth in the low 24 bits; the top byte is undefined
++	u32 depth_mask(const VKGSRender::r2nv_snap& x)
++	{
++		return x.depth && (x.fmt == VK_FORMAT_D24_UNORM_S8_UINT || x.fmt == VK_FORMAT_X8_D24_UNORM_PACK32) ? 0x00FFFFFFu : ~0u;
++	}
++
++	u64 fnv(u64 h, const void* p, usz n)
++	{
++		const u8* b = static_cast<const u8*>(p);
++		for (usz i = 0; i < n; i++) h = (h ^ b[i]) * 0x100000001b3ull;
++		return h;
++	}
++
++	constexpr u64 fnv_basis = 0xcbf29ce484222325ull;
++
++	const char* filter_name(u32 f) { return f == VK_FILTER_NEAREST ? "nearest" : f == VK_FILTER_LINEAR ? "linear" : "other"; }
++
++	// The previous backend draw of the run is complete: its state hash (the snapshot taken at r2nv_on_draw plus the env
++	// it uploaded / inherited and its final samplers) for the guest draws it covered
 +	void finish_draw(nv_state_t& s)
 +	{
-+		s.hashes.insert(s.hashes.end(), s.cov, s.hash);
++		u64 smp = fnv_basis;
++		for (const auto& r : s.smp) smp = fnv(smp, &r, sizeof(r));
++		u64 h = fnv(s.hash, s.venv, sizeof(s.venv));
++		h = fnv(h, s.fenv, sizeof(s.fenv));
++		h = fnv(h, &smp, sizeof(smp));
++		if (s.samplers_txt)
++		{
++			for (u32 g = 0; g < s.cov; g++)
++			{
++				const u32 k = static_cast<u32>(s.hashes.size()) + g;
++				char t[512];
++				for (const auto& r : s.smp)
++				{
++					std::snprintf(t, sizeof(t), "draw %u unit %u mag=%s min=%s mip=%s wrap=%u/%u/%u bias=%g minlod=%g maxlod=%g"
++						" aniso=%g cmp=%s border=%u unnorm=%u fmt=%u view=%u remap=%u,%u,%u,%u mips=%u+%u size=%ux%u\n",
++						k, r.unit, filter_name(r.mag), filter_name(r.min), r.mip ? "linear" : "nearest", r.wu, r.wv, r.ww,
++						r.bias, r.minlod, r.maxlod, r.aniso_on ? r.aniso : 0.f, r.cmp_on ? std::to_string(r.cmp).c_str() : "off",
++						r.border, r.unnorm, r.fmt, r.view_type, r.remap[0], r.remap[1], r.remap[2], r.remap[3], r.base_mip, r.mips, r.w, r.h);
++					s.smp_lines += t;
++				}
++			}
++		}
++		s.hashes.insert(s.hashes.end(), s.cov, h);
++		s.samps.insert(s.samps.end(), s.cov, smp);
 +		s.cov = 0;
++		s.smp.clear();
 +	}
 +
 +	// The NOP method while R2_NATIVE is on. Count-1 and non-incrementing NOP packets both arrive here word by word.
@@ -31037,12 +31135,39 @@ index 0000000..9a15b84
 +	}
 +}
 +
-+void vk::r2nv_hash_bytes(const void* p, usz n)
++void vk::r2nv_note_env(int which, const void* p, usz n)
 +{
-+	u64 h = g_nv.hash ? g_nv.hash : 0xcbf29ce484222325ull;
-+	const u8* b = static_cast<const u8*>(p);
-+	for (usz i = 0; i < n; i++) h = (h ^ b[i]) * 0x100000001b3ull;
-+	g_nv.hash = h;
++	auto& s = g_nv;
++	if (which == 0) std::memcpy(s.venv, p, std::min(n, sizeof(s.venv)));
++	else std::memcpy(s.fenv, p, std::min(n, sizeof(s.fenv)));
++}
++
++void vk::r2nv_note_sampler(u32 unit, const vk::sampler* smp, const vk::image_view* view)
++{
++	auto& s = g_nv;
++	smp_rec r{};
++	r.unit = unit;
++	if (smp)
++	{
++		const auto& c = smp->info;
++		r.mag = c.magFilter; r.min = c.minFilter; r.mip = c.mipmapMode;
++		r.wu = c.addressModeU; r.wv = c.addressModeV; r.ww = c.addressModeW;
++		r.bias = c.mipLodBias; r.minlod = c.minLod; r.maxlod = c.maxLod;
++		r.aniso_on = c.anisotropyEnable; r.aniso = c.maxAnisotropy;
++		r.cmp_on = c.compareEnable; r.cmp = c.compareOp;
++		r.border = c.borderColor; r.unnorm = c.unnormalizedCoordinates;
++	}
++	if (view)
++	{
++		const auto& v = view->info;
++		r.fmt = v.format; r.view_type = v.viewType;
++		r.remap[0] = v.components.r; r.remap[1] = v.components.g; r.remap[2] = v.components.b; r.remap[3] = v.components.a;
++		r.base_mip = v.subresourceRange.baseMipLevel; r.mips = v.subresourceRange.levelCount;
++		if (auto* img = view->image()) { r.w = img->width(); r.h = img->height(); }
++	}
++	// bind_texture_env can run again for the same draw (OOM retry): the last bind of a unit wins
++	for (auto& x : s.smp) if (x.unit == unit) { x = r; return; }
++	s.smp.push_back(r);
 +}
 +
 +void VKGSRender::r2nv_init()
@@ -31076,6 +31201,11 @@ index 0000000..9a15b84
 +		{
 +			std::filesystem::create_directories(g_nv.dump + sub[i], ec);
 +			g_nv.dump_idx[i] = std::fopen((g_nv.dump + sub[i] + "/passes.txt").c_str(), "w");
++		}
++		if (env_u32("R2_NATIVE_SAMPLERS", 0))
++		{
++			g_nv.samplers_txt = true;
++			for (int i = 0; i < 2; i++) g_nv.smp_idx[i] = std::fopen((g_nv.dump + sub[i] + "/samplers.txt").c_str(), "w");
 +		}
 +		if (const char* st = std::getenv("R2_NATIVE_STEP"); st && *st)
 +		{
@@ -31130,13 +31260,13 @@ index 0000000..9a15b84
 +		auto rt = sc.m_bound_render_targets[index].second;
 +		if (!rt) continue;
 +		auto& s = out.emplace_back();
-+		s.rt = rt; s.index = index; s.address = rt->base_addr;
++		s.rt = rt; s.index = index; s.address = rt->base_addr; s.sx = rt->samples_x; s.sy = rt->samples_y;
 +		s.ok = r2pd_record_raw(rt, umax, umax, s.tmp, s.buf, s.fmt, s.w, s.h, s.depth, &s.sbuf);
 +	}
 +	if (auto ds = sc.m_bound_depth_stencil.second)
 +	{
 +		auto& s = out.emplace_back();
-+		s.rt = ds; s.index = ~0u; s.address = ds->base_addr;
++		s.rt = ds; s.index = ~0u; s.address = ds->base_addr; s.sx = ds->samples_x; s.sy = ds->samples_y;
 +		s.ok = r2pd_record_raw(ds, umax, umax, s.tmp, s.buf, s.fmt, s.w, s.h, s.depth, &s.sbuf);
 +	}
 +}
@@ -31149,7 +31279,7 @@ index 0000000..9a15b84
 +	for (auto& b : g_snaps)
 +	{
 +		auto& a = v.emplace_back();
-+		a.rt = b.rt; a.index = b.index; a.address = b.address;
++		a.rt = b.rt; a.index = b.index; a.address = b.address; a.sx = b.sx; a.sy = b.sy;
 +		if (b.ok) a.ok = r2pd_record_raw(b.rt, umax, umax, a.tmp, a.buf, a.fmt, a.w, a.h, a.depth, &a.sbuf);
 +	}
 +	flush_command_queue(true);
@@ -31200,8 +31330,55 @@ index 0000000..9a15b84
 +	const u32 ends = rsx::g_r2nv_guest_ends;
 +	s.cov = ends - s.guest_last;
 +	s.guest_last = ends;
-+	s.hash = 0;
-+	vk::r2nv_hash_bytes(&m_pipeline_properties, sizeof(m_pipeline_properties));
++	s.smp.clear();
++	s.hash = r2nv_state_hash();
++}
++
++// The draw's full guest state, independent of the dirty flags (so not of the previous draw): pipeline properties,
++// VP / FP ucode (the FP ucode carries its inline constants), the transform constants the VP reads, the vertex layout and
++// constant attributes, viewport / scissor / clip, the blend / depth / stencil / raster registers (dynamic state included)
++// and the referenced texture units' registers. The env bytes and final samplers are added in finish_draw.
++u64 VKGSRender::r2nv_state_hash()
++{
++	const auto& r = REGS(m_ctx)->registers;
++	u64 h = fnv(fnv_basis, &m_pipeline_properties, sizeof(m_pipeline_properties));
++	auto regs = [&](u32 first, u32 count) { h = fnv(h, &r[first], usz{count} * 4); };
++
++	const auto& vp = m_ctx->program.vertex_program;
++	const usz vp_len = std::min<usz>(m_ctx->program.vp_metadata.ucode_length, vp.data.size() * 4);
++	h = fnv(h, &vp.ctrl, sizeof(vp.ctrl));
++	if (vp_len) h = fnv(h, vp.data.data(), vp_len);
++	const auto& fp = m_ctx->program.fragment_program;
++	h = fnv(h, &fp.ctrl, sizeof(fp.ctrl));
++	if (fp.ucode_length) h = fnv(h, fp.get_data(), fp.ucode_length);
++
++	const auto& tc = REGS(m_ctx)->transform_constants;
++	if (!m_vertex_prog || m_shader_interpreter.is_interpreter(m_program) || m_vertex_prog->has_indexed_constants)
++		h = fnv(h, tc.data(), sizeof(tc));
++	else
++		for (u16 id : m_vertex_prog->constant_ids) if (id < tc.size()) { h = fnv(h, &id, 2); h = fnv(h, tc[id], 16); }
++
++	regs(NV4097_SET_VERTEX_DATA_ARRAY_OFFSET, 16);
++	regs(NV4097_SET_VERTEX_DATA_ARRAY_FORMAT, 16);
++	regs(NV4097_SET_VERTEX_DATA_BASE_OFFSET, 2);
++	regs(NV4097_SET_VERTEX_DATA4F_M, 64);
++	regs(NV4097_SET_FREQUENCY_DIVIDER_OPERATION, 1);
++	regs(NV4097_SET_VERTEX_ATTRIB_INPUT_MASK, 2);
++	regs(NV4097_SET_TRANSFORM_PROGRAM_START, 1);
++	regs(NV4097_SET_SHADER_PROGRAM, 1);
++	regs(NV4097_SET_SHADER_CONTROL, 1);
++	regs(0x0300 >> 2, 0x40);                       // alpha / blend / colour mask / stencil / shade / clip range
++	regs(NV4097_SET_SCISSOR_HORIZONTAL, 2);
++	regs(0x0A00 >> 2, 0x20);                       // viewport, offset / scale, polygon offset, depth func / mask / test
++	regs(0x1828 >> 2, 6);                          // polygon modes, cull face, front face, polygon smooth
++	const u32 fmask = m_ctx->program.fp_metadata.referenced_textures_mask, vmask = m_ctx->program.vp_metadata.referenced_textures_mask;
++	h = fnv(h, &fmask, 4);
++	h = fnv(h, &vmask, 4);
++	for (u32 i = 0; i < 16; i++)
++		if (fmask & (1u << i)) { regs(NV4097_SET_TEXTURE_OFFSET + i * 8, 8); regs(NV4097_SET_TEXTURE_CONTROL3 + i, 1); }
++	for (u32 i = 0; i < 4; i++)
++		if (vmask & (1u << i)) regs(NV4097_SET_VERTEX_TEXTURE_OFFSET + i * 8, 8);
++	return h;
 +}
 +
 +void VKGSRender::r2nv_before_bind()
@@ -31238,7 +31415,10 @@ index 0000000..9a15b84
 +		rsx::g_r2nv_fifo &= ~2u;
 +	}
 +	if (const u32 ends = rsx::g_r2nv_guest_ends; ends != s.guest_last)
++	{
 +		s.hashes.insert(s.hashes.end(), ends - s.guest_last, 0); // guest draws after the last backend draw
++		s.samps.insert(s.samps.end(), ends - s.guest_last, 0);
++	}
 +
 +	// read back the RSX targets next to the private images
 +	std::vector<r2nv_snap> after;
@@ -31246,7 +31426,7 @@ index 0000000..9a15b84
 +	for (auto& b : g_snaps)
 +	{
 +		auto& a = after.emplace_back();
-+		a.rt = b.rt; a.index = b.index; a.address = b.address;
++		a.rt = b.rt; a.index = b.index; a.address = b.address; a.sx = b.sx; a.sy = b.sy;
 +		if (b.ok) a.ok = r2pd_record_raw(b.rt, umax, umax, a.tmp, a.buf, a.fmt, a.w, a.h, a.depth, &a.sbuf);
 +	}
 +	flush_command_queue(true);
@@ -31280,7 +31460,7 @@ index 0000000..9a15b84
 +		}
 +		const u32 bpp = r2pd_io_texel_bytes(b.fmt, b.depth);
 +		const plane_diff d = diff_plane(static_cast<const u8*>(b.buf->map(0, u64{b.w} * b.h * bpp)),
-+			static_cast<const u8*>(a.buf->map(0, u64{a.w} * a.h * bpp)), b.w, b.h, bpp);
++			static_cast<const u8*>(a.buf->map(0, u64{a.w} * a.h * bpp)), b.w, b.h, bpp, depth_mask(b));
 +		b.buf->unmap();
 +		a.buf->unmap();
 +		if (d.changed) touched = true;
@@ -31315,19 +31495,43 @@ index 0000000..9a15b84
 +		std::snprintf(prefix, sizeof(prefix), "pass%03u", s.dump_pass);
 +		write_set(s.dump + "/rsx", prefix, after);
 +		write_set(s.dump + "/priv", prefix, g_snaps);
-+		std::string hs;
++		std::string hs, ss;
 +		for (usz i = 0; i < s.hashes.size(); i++)
 +		{
 +			std::snprintf(tmp, sizeof(tmp), "%s%016llx", i ? "," : "", static_cast<unsigned long long>(s.hashes[i]));
 +			hs += tmp;
 +		}
-+		std::snprintf(tmp, sizeof(tmp), "pass %03u: draws %u backend %u |%s | run %04x bucket 0x%02X emitter 0x%08X frame %llu draw0 %u seq %u wire %04x hashes ",
-+			s.dump_pass, guest, s.draws, targets.c_str(), s.ord, s.bucket, s.emitter,
-+			static_cast<unsigned long long>(s.fd_mode ? s.fd_frame : s.frame), s.guest0 - s.frame_guest0, s.seq, s.run);
++		for (usz i = 0; i < s.samps.size(); i++)
++		{
++			std::snprintf(tmp, sizeof(tmp), "%s%016llx", i ? "," : "", static_cast<unsigned long long>(s.samps[i]));
++			ss += tmp;
++		}
++		const u32 sx = g_snaps.empty() ? 1 : g_snaps[0].sx, sy = g_snaps.empty() ? 1 : g_snaps[0].sy;
++		std::snprintf(tmp, sizeof(tmp), " run %04x bucket 0x%02X emitter 0x%08X frame %llu draw0 %u seq %u wire %04x aa %ux%u hashes ",
++			s.ord, s.bucket, s.emitter, static_cast<unsigned long long>(s.fd_mode ? s.fd_frame : s.frame), s.guest0 - s.frame_guest0,
++			s.seq, s.run, sx, sy);
++		char pn[24];
++		std::snprintf(pn, sizeof(pn), "pass %03u: draws ", s.dump_pass);
++		std::string head = pn + std::to_string(guest) + " backend " +
++			std::to_string(s.draws) + " |" + targets + " |" + tmp;
++		// the rsx side carries RPCS3's report values; the priv side the native path's (Sprint 2: its occlusion queries)
 +		for (int d = 0; d < 2; d++)
 +		{
-+			std::fprintf(s.dump_idx[d], "%s%s%s\n", tmp, hs.empty() ? "-" : hs.c_str(), d == 0 ? reps.c_str() : "");
++			std::fprintf(s.dump_idx[d], "%s%s samp %s%s\n", head.c_str(), hs.empty() ? "-" : hs.c_str(), ss.empty() ? "-" : ss.c_str(),
++				d == 0 ? reps.c_str() : s.priv_reps.c_str());
 +			std::fflush(s.dump_idx[d]);
++			if (s.smp_idx[d] && !s.smp_lines.empty())
++			{
++				std::snprintf(tmp, sizeof(tmp), "pass %03u ", s.dump_pass);
++				usz p = 0;
++				while (p < s.smp_lines.size())
++				{
++					const usz e = s.smp_lines.find('\n', p);
++					std::fprintf(s.smp_idx[d], "%s%.*s\n", tmp, static_cast<int>(e - p), s.smp_lines.c_str() + p);
++					p = e + 1;
++				}
++				std::fflush(s.smp_idx[d]);
++			}
 +		}
 +		s.dump_pass++;
 +	}
@@ -31353,7 +31557,7 @@ index 0000000..9a15b84
 +		s.ord = s.f_bucket_begun[bucket & 0xFF]++;
 +		s.draws = 0; s.hash = 0; s.snapped = false; s.split = false; s.stepping = false;
 +		s.guest0 = s.guest_last = rsx::g_r2nv_guest_ends; s.cov = 0;
-+		s.hashes.clear(); s.reps.clear();
++		s.hashes.clear(); s.samps.clear(); s.smp.clear(); s.smp_lines.clear(); s.reps.clear(); s.priv_reps.clear();
 +		s.f_runs++;
 +		if (vk::r2nv_mode == 2)
 +		{
