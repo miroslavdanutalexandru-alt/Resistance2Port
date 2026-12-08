@@ -1416,6 +1416,12 @@ static void register_input_options()
     add_option(SEC_INPUT, "gyrocal", "Gyro calibration",
                "Learns the gyro's resting drift when a controller connects (keep it still for a second).",
                "PAD_GYRO_CALIBRATE", { {"On connect", ""}, {"Off", "0"} }, 0);
+    add_option(SEC_INPUT, "sixaxis", "Sixaxis motion (tilt / shake prompts)",
+               "Remaster option, off by default. Sends the controller's real motion sensors to the game as a PS3 "
+               "Sixaxis (tilt, shake, turn), so the game's own motion prompts work on a DualShock 4, DualSense, "
+               "Switch Pro, Joy-Con or Steam Deck (SDL3 controller support). Off = the controller reports lying "
+               "still, as before. Separate from Gyro aiming.",
+               "PAD_SIXAXIS", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_INPUT, "lightbar", "Light bar",
                "DualShock 4 / DualSense light bar in the player's colour (player 1 blue, player 2 red).",
                "PAD_LIGHTBAR", { {"Player colour", ""}, {"Off", "0"} }, 0);
