@@ -15,7 +15,7 @@ static const CatGroup g_cat[] = {
     { P_GRAPHICS, "VIEW",                          "fov" },
     { P_GRAPHICS, "EFFECTS AND ACCESSIBILITY",     "fx_* colorblind" },
     { P_GRAPHICS, "RENDERER",                      "renderer" },
-    { P_GRAPHICS, "PC REMASTER (OFF = PS3 LOOK)",  "mblur" },
+    { P_GRAPHICS, "PC REMASTER (OFF = PS3 LOOK)",  "mblur lut lutmix texhd" },
     { P_UPSCALE,  "ANTI-ALIASING AND UPSCALING",   "fsr upscale dlsspreset sharpen objmv fsr_fxreactive" },
     { P_UPSCALE,  "FRAME GENERATION AND LATENCY",  "dlss_fg fg_backend reflex latency" },
     { P_PERF,     "PROCESSOR",                     "cpu governor helperthreads" },
@@ -24,12 +24,14 @@ static const CatGroup g_cat[] = {
     { P_CONTROLS, "CONTROLLER",                    "padbackend padglyphs nswap enterbtn rumble p1pad lightbar pad_disconnect_pause pad_southpaw" },
     { P_CONTROLS, "GYRO",                          "gyro gyrosens gyroinvy gyrospace gyrocal" },
     { P_CONTROLS, "LOCAL CO-OP",                   "coop p2pad p2kb" },
+    { P_CONTROLS, "PC REMASTER (OFF = PS3 LOOK)",  "sixaxis adtrig" },
     { P_CONTROLS, "CONTROLLER BUTTONS",            "padmap_*" },
     { P_AUDIO,    "SOUND",                         "volume audio_mono speakers audio_channels audio_buffer" },
     { P_AUDIO,    "IN THE BACKGROUND",             "background padbg" },
+    { P_AUDIO,    "PC REMASTER (OFF = PS3 LOOK)",  "spatial fullrange" },
     { P_UI,       "NOTIFICATIONS",                 "trophytoast trophystyle" },
     { P_UI,       "MOVIES",                        "cutscene_skip cutscene_skip_all skiphint" },
-    { P_UI,       "OVERLAYS",                      "overlay ovgraph uiscale benchkey" },
+    { P_UI,       "OVERLAYS",                      "overlay ovgraph uiscale benchkey benchclock benchwarm" },
     { P_UI,       "PHOTO MODE AND DISCORD",        "photo discord" },
     { P_ADVANCED, "START-UP",                      "skipintro language" },
     { P_ADVANCED, "GAMEPLAY",                      "gore dyndiff" },
@@ -97,6 +99,13 @@ static void layout_cat_groups(float x, float& y, float w, int page, bool first =
         if (g.page != page) continue;
         std::vector<int> rows;
         cat_each(g.keys, [&](int i) { rows.push_back(i); });
+        if (page == P_GRAPHICS && !strncmp(g.head, "PC REMASTER", 11)) {
+            // the handheld preset is a button, so this group is shown even when no remaster row exists
+            if (rows.empty()) { if (!first) y += SF(18); first = false; deco(D_H2, RectF(x, y, w, SF(22)), g.head); y += SF(26); }
+            else cat_group(x, y, w, g.head, rows, first);
+            layout_remaster_graphics_buttons(x, y, w);
+            continue;
+        }
         cat_group(x, y, w, g.head, rows, first);
     }
     if (page == P_ADVANCED) {
