@@ -17,7 +17,9 @@
  *   R2_NATIVE=shadow      markers + the shadow-mode oracle on the RSX side; with R2_FIFO_DIFF capturing, also the S2a
  *                         word-oracle records <R2_FIFO_DIFF dir>\ncs_f<frame>.txt for the bucket 2/4 tie runs
  *                         (NATIVE_RE §9.8 2a/2b; checked by tools\diag\word_oracle.py), and since slice 2 the
- *                         bucket 0x13 / 0x14 tie runs of 00670A78 (+ its 0066B9D4 handoff) / 0066E324 (§9.11)
+ *                         bucket 0x13 / 0x14 tie runs of 00670A78 (+ its 0066B9D4 handoff) / 0066E324 (§9.11), and the
+ *                         shrub / foliage runs (buckets 3 / 5, 0x11, 0x12, 0x20, 0x21, 0x26, 0x2E, 0x32, 0x33, 0x42-0x44;
+ *                         §12, r2_native_shrub.cpp; 0x2A not modelled)
  *   R2_NATIVE_BUCKETS=<list>   optional: only these bucket ids, e.g. "0x11,0x12,0x42-0x4B" (default all)
  *   R2_NATIVE_RECORD=<dir>     shadow: records for every tie run (implies R2_NATIVE_EMIT), keyed by an own seq
  *                         0x80000000 | n that the markers carry (cap = 1) instead of the FIFO-diff seq; the RSX side keeps
@@ -31,6 +33,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdarg>
+#include <cmath>
 #include <mutex>
 #include <atomic>
 #include <string>
@@ -951,6 +954,8 @@ void s2_run(ppu_context* ctx, uint32_t kind, uint32_t bucket, uint32_t opd, uint
     fflush(g_ncs.f);
 }
 
+#include "r2_native_shrub.cpp"
+
 } // namespace
 
 /* 005A6458, before / after a record-run callback cb(records, n) (kind 2; R_24 bucket, R_7 the callback's OPD). The
@@ -972,6 +977,10 @@ extern "C" void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint
             else if (emitter == 0x0066E324u) s2_run(ctx, 0x14, bucket, opd, fseq, fd_frame, seq);
             else if (emitter == 0x00671B88u) s2_run(ctx, 0x34, bucket, opd, fseq, fd_frame, seq);
             else if (emitter == 0x0066D830u) s2_run(ctx, 0x35, bucket, opd, fseq, fd_frame, seq);
+            else if (emitter == 0x00675F70u || emitter == 0x00679760u || emitter == 0x0067BB94u || emitter == 0x00677A6Cu ||
+                     emitter == 0x0067B5C4u || emitter == 0x00674D98u || emitter == 0x00675228u || emitter == 0x006773B4u ||
+                     emitter == 0x0067AFC0u || emitter == 0x0067472Cu || emitter == 0x00678F18u || emitter == 0x0067AA3Cu)
+                sh_run(ctx, emitter, bucket, opd, fseq, fd_frame, seq);   /* shrubs (§12, r2_native_shrub.cpp) */
         }
         const uint32_t w[6] = { 0x40000000u | 5u << 18 | 0x0100u, 0x4E415456u, 1u << 31 | (seq ? 1u << 30 : 0u) | bucket << 16 | run,
                                 emitter, seq, fd_frame };
