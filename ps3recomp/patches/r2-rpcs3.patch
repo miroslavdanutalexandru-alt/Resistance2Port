@@ -23141,7 +23141,7 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..9b85e13
+index 0000000..cc56c93
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 @@ -0,0 +1,3542 @@
@@ -26025,7 +26025,7 @@ index 0000000..9b85e13
 +			{
 +				g_sl.vsync_ok = true;
 +				fglog("frame generation: DLSS-G vsync support is available after all; restoring vsync (FIFO)");
-+				g_fg_rebuild_req.store(true, std::memory_order_release);
++				vk::g_fg_rebuild_req.store(true, std::memory_order_release);
 +				if (res == VK_SUCCESS) res = VK_SUBOPTIMAL_KHR; // the presenter recreates the swapchain on the next flip
 +			}
 +			else fglog("frame generation: DLSS-G vsync support still unavailable while running; keeping the Reflex frame cap");
