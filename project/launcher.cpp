@@ -406,6 +406,14 @@ static void register_testing_options()
                "the target (30 fps at 60), every frame two refreshes and two physics steps as on the PS3, and goes back "
                "to the full rate after 2 seconds with room to spare. Off: the old behaviour.",
                "R2_PACE_LOCK", on_off0, 0);
+    // stubs.cpp r2_pace_lock_div: R2_PACE_LOCK_FG (the lock stands aside while frame generation paces the base rate)
+    add_option(SEC_PC, "t_pace_lock_fg", "Frame Generation: no 25 ms hitch from steady frame pacing",
+               "With frame generation on, its own frame cap sets the game rate (about 0.95 x refresh / 2: 35 ms at 60 Hz). "
+               "Steady frame pacing (R2_PACE_LOCK) then rounded every frame that cap delayed up to its 16.7 ms grid, so "
+               "every ~10th game frame took 50 ms instead of 33 ms: a periodic hitch in the generated frames. On: the "
+               "steady pacing stands aside while frame generation runs (it still works with frame generation off). "
+               "Off: old behaviour.",
+               "R2_PACE_LOCK_FG", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // ppu_loader.cpp ps3_indirect_call: one-flag fast dispatch (PPU_ICALL_FAST) and 2-way hit cache (PPU_ICALL_2WAY)
     add_option(SEC_PC, "t_icall_fast", "Faster game function calls  (performance)",
                "The game code calls about 9,000 of its functions a frame through tables. Each such call used to "
