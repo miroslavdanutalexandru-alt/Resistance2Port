@@ -348,6 +348,12 @@ extern "C" uint32_t r2fd_cur_seq(uint32_t* frame)
     return g_cb.seq;
 }
 
+/* R2_NATIVE shadow (r2_native.cpp): the capture folder, for its ncs_f<frame>.txt word-oracle records */
+extern "C" const char* r2fd_dir(void)
+{
+    return g_dir.c_str();
+}
+
 /* entry of an emitter / RT setup / job submit: id = its guest address */
 extern "C" void r2fd_emit(ppu_context* ctx, uint32_t id)
 {
