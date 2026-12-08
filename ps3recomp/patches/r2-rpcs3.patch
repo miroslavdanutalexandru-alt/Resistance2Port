@@ -16552,7 +16552,7 @@ index b101a27..f5f9601 100644
  		for (usz i = first; i < last; ++i)
  		{
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.h b/rpcs3/Emu/RSX/VK/VKGSRender.h
-index 07a6b7d..5248c7d 100644
+index 07a6b7d..3b5a780 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.h
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.h
 @@ -23,6 +23,8 @@
@@ -16673,7 +16673,7 @@ index 07a6b7d..5248c7d 100644
  	void check_present_status();
  
  	vk::vertex_upload_info upload_vertex_data();
-@@ -267,7 +325,79 @@ private:
+@@ -267,7 +325,81 @@ private:
  	static vk::context_resources* res(rsx::context* ctx) { return static_cast<vk::context_resources*>(ctx->resources.get()); }
  	vk::context_resources* res() const { return res(m_ctx); }
  
@@ -16715,7 +16715,9 @@ index 07a6b7d..5248c7d 100644
 +	void r2pd_finish(std::vector<r2pd_job>& jobs);
 +	// R2PORT: native renderer, Sprint 1 (VKR2Native.cpp), inert unless R2_NATIVE is set: run markers from the game's
 +	// bucket dispatcher (NOP 'NATV' packets), shared surface_store targets, R2_NATIVE=shadow oracle
-+	struct r2nv_snap;
++public:
++	struct r2nv_snap;                          // public: VKR2Native.cpp keeps the snapshots in file-scope state
++private:
 +	void r2nv_init();                          // on_init_thread: reads R2_NATIVE, installs the NOP marker handler
 +	void r2nv_on_draw();                       // end_draw, program loaded (only called when R2_NATIVE is on)
 +	void r2nv_before_bind();                   // on_framebuffer_bound: the surface set changes inside an open run
@@ -16753,7 +16755,7 @@ index 07a6b7d..5248c7d 100644
  	void set_viewport();
  	void set_scissor();
  	void bind_viewport();
-@@ -337,6 +467,7 @@ protected:
+@@ -337,6 +469,7 @@ protected:
  	void notify_tile_unbound(u32 tile) override;
  
  	bool on_access_violation(rsx::context* ctx, u32 address, bool is_writing) override;
