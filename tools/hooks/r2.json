@@ -1249,8 +1249,8 @@
      "        ctx->gpr[2] = R_2 = 0x00DED008ULL; /*TOCFIX ld r2,N(r1)*/"
     ],
     "add": [
-     "        if (__builtin_expect(g_r2nv_on, 0)) r2nv_run(ctx, 1, (uint32_t)R_24, (uint32_t)R_7, (uint32_t)R_30);   /* R2: native renderer, run begin marker */",
      "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_cb(ctx, 2, (uint32_t)R_24, (uint32_t)R_7, (uint32_t)R_3, (uint32_t)R_4, (uint32_t)R_30);   /* R2: FIFO-diff, record run */",
+     "        if (__builtin_expect(g_r2nv_on, 0)) r2nv_run(ctx, 1, (uint32_t)R_24, (uint32_t)R_7, (uint32_t)R_30);   /* R2: native renderer, run begin marker */",
      "        ctx->lr = R_lr = 0x005A67EC; ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;",
      "        ctx->gpr[2] = R_2 = 0x00DED008ULL; /*TOCFIX ld r2,N(r1)*/",
      "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_cb_end(ctx, 2, (uint32_t)R_24);",

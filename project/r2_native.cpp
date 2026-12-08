@@ -4,7 +4,9 @@
  * Around every record-run callback of the bucket dispatcher 005A6458 (cb(records, n), kind 2) the hooks in
  * tools\hooks\r2.json write two NV4097 NO_OPERATION packets into the game's own command buffer:
  *
- *   begin: 0x40000000 | 3 << 18 | 0x0100, 'NATV', 1 << 31 | bucket << 16 | run, emitter (the callback's address)
+ *   begin: 0x40000000 | 5 << 18 | 0x0100, 'NATV', 1 << 31 | cap << 30 | bucket << 16 | run, emitter (the callback's
+ *          address), seq, frame. With R2_FIFO_DIFF capturing this frame cap = 1 and seq / frame are the callback's
+ *          fifodiff_index.csv seq and frame (else 0), so the oracle's passes join the FIFO-diff records.
  *   end:   0x40000000 | 2 << 18 | 0x0100, 'NATV', 0 << 31 | bucket << 16 | run
  *
  * The RSX side (VKR2Native.cpp, R2_NATIVE as well) sees them in FIFO order between the run's draws. The game's own
@@ -15,7 +17,7 @@
  *   R2_NATIVE=shadow      markers + the shadow-mode oracle on the RSX side
  *   R2_NATIVE_BUCKETS=<list>   optional: only these bucket ids, e.g. "0x11,0x12,0x42-0x4B" (default all)
  *
- * The markers take 28 bytes of the command buffer per run. When the space between current and end is short they
+ * The markers take 36 bytes of the command buffer per run. When the space between current and end is short they
  * are skipped (never the guest's reserve callback): the end marker only follows a written begin marker.
  */
 #include <cstdint>
@@ -88,18 +90,25 @@ struct Init {
 
 } // namespace
 
-/* 005A6458, before / after a record-run callback cb(records, n) (kind 2; R_24 bucket, R_7 the callback's OPD) */
+extern "C" int g_r2fd_on;
+extern "C" uint32_t r2fd_cur_seq(uint32_t* frame);   /* r2_fifodiff.cpp */
+
+/* 005A6458, before / after a record-run callback cb(records, n) (kind 2; R_24 bucket, R_7 the callback's OPD). The
+   begin hook runs after r2fd_cb, so the FIFO-diff callback seq is known. */
 extern "C" void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd, uint32_t r30)
 {
     (void)ctx;
     const uint32_t b = bucket & 0xFF;
     if (begin) {
         g_open_bucket = ~0u;
-        if (bucket > 0x7FFF || !g_buckets[b]) return;
+        if (bucket > 0x3FFF || !g_buckets[b]) return;
         const uint32_t run = g_run++ & 0xFFFF;
         const uint32_t emitter = (opd >= 0x10000 && !(opd & 3)) ? ld32(opd) : 0;
-        const uint32_t w[4] = { 0x40000000u | 3u << 18 | 0x0100u, 0x4E415456u, 1u << 31 | bucket << 16 | run, emitter };
-        if (emit(r30, w, 4)) { g_open_bucket = bucket; g_open_run = run; }
+        uint32_t fd_frame = 0;
+        const uint32_t seq = g_r2fd_on ? r2fd_cur_seq(&fd_frame) : 0;
+        const uint32_t w[6] = { 0x40000000u | 5u << 18 | 0x0100u, 0x4E415456u, 1u << 31 | (seq ? 1u << 30 : 0u) | bucket << 16 | run,
+                                emitter, seq, fd_frame };
+        if (emit(r30, w, 6)) { g_open_bucket = bucket; g_open_run = run; }
     } else {
         if (g_open_bucket != bucket) return;
         g_open_bucket = ~0u;

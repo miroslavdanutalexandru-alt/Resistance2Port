@@ -8909,10 +8909,10 @@ index fa7671f..1063ce7 100644
  			break;
  		}
 diff --git a/rpcs3/Emu/RSX/RSXFIFO.cpp b/rpcs3/Emu/RSX/RSXFIFO.cpp
-index 107f5b2..1cbec4a 100644
+index 107f5b2..e9f8e84 100644
 --- a/rpcs3/Emu/RSX/RSXFIFO.cpp
 +++ b/rpcs3/Emu/RSX/RSXFIFO.cpp
-@@ -8,16 +8,176 @@
+@@ -8,16 +8,180 @@
  #include "Emu/Memory/vm_reservation.h"
  #include "Emu/Cell/lv2/sys_rsx.h"
  #include "NV47/HW/context.h"
@@ -8945,6 +8945,10 @@ index 107f5b2..1cbec4a 100644
 +	const char* e = std::getenv("RSX_FIFO_HOOKS_FAST");
 +	return !(e && e[0] == '0');
 +}();
++
++// R2PORT: R2_NATIVE=shadow (VK/VKR2Native.cpp), 0 otherwise: bit 0 counts the guest's SET_BEGIN_END(0) (before the
++// flattener rewrites them), bit 1 bypasses the flattener (the R2_NATIVE_STEP run: one backend draw per guest draw)
++namespace rsx { u32 g_r2nv_fifo = 0; u32 g_r2nv_guest_ends = 0; }
 +
 +// R2_FIFO_DIRECT (default off, 1 = on; RSX_FIFO_DIRECT alias; from R3): R2 sends tens of thousands of short command
 +// packets a frame and most methods only store a register (no handler) or rewrite an unchanged value with a handler
@@ -9089,7 +9093,7 @@ index 107f5b2..1cbec4a 100644
  namespace rsx
  {
  	namespace FIFO
-@@ -27,6 +187,19 @@ namespace rsx
+@@ -27,6 +191,19 @@ namespace rsx
  			m_thread = pctrl;
  			m_ctrl = pctrl->ctrl;
  			m_iotable = &pctrl->iomap_table;
@@ -9109,7 +9113,7 @@ index 107f5b2..1cbec4a 100644
  		}
  
  		u32 FIFO_control::translate_address(u32 address) const
-@@ -34,17 +207,115 @@ namespace rsx
+@@ -34,17 +211,115 @@ namespace rsx
  			return m_iotable->get_addr(address);
  		}
  
@@ -9182,7 +9186,7 @@ index 107f5b2..1cbec4a 100644
 +			{
 +				s_get_dedup++;
 +				return;
- 			}
++			}
 +
 +			s_get_stores++;
 +			m_ctrl->get.release(g);
@@ -9222,13 +9226,13 @@ index 107f5b2..1cbec4a 100644
 +			if (ea == umax)
 +			{
 +				return;
-+			}
+ 			}
 +
 +			port_rc_note(m_rc_entry, addr, vm::read32(ea), &m_rc_addr, &m_rc_word);
  		}
  
  		void FIFO_control::restore_state(u32 cmd, u32 count, u32 position)
-@@ -61,6 +332,9 @@ namespace rsx
+@@ -61,6 +336,9 @@ namespace rsx
  		void FIFO_control::set_channel(RsxDmaControl* ctrl)
  		{
  			invalidate_cache();
@@ -9238,7 +9242,7 @@ index 107f5b2..1cbec4a 100644
  
  			m_ctrl = ctrl;
  			m_memwatch_addr = 0;
-@@ -105,6 +379,29 @@ namespace rsx
+@@ -105,6 +383,29 @@ namespace rsx
  			}
  		}
  
@@ -9268,7 +9272,7 @@ index 107f5b2..1cbec4a 100644
  		std::pair<bool, u32> FIFO_control::fetch_u32(u32 addr)
  		{
  			if (addr - m_cache_addr >= m_cache_size)
-@@ -113,9 +410,54 @@ namespace rsx
+@@ -113,9 +414,54 @@ namespace rsx
  
  				if (put == addr)
  				{
@@ -9323,7 +9327,7 @@ index 107f5b2..1cbec4a 100644
  				m_cache_addr = addr & -128;
  
  				const u32 addr1 = m_iotable->get_addr(m_cache_addr);
-@@ -134,6 +476,7 @@ namespace rsx
+@@ -134,6 +480,7 @@ namespace rsx
  					 	// No GET update here
  					 	m_cache_addr = addr;
  					 	m_cache_size = 4;
@@ -9331,7 +9335,7 @@ index 107f5b2..1cbec4a 100644
  					 	return {true, cmd};
  					 }
  				}
-@@ -163,14 +506,27 @@ namespace rsx
+@@ -163,14 +510,27 @@ namespace rsx
  				const bool force_cache_fill = g_cfg.core.rsx_fifo_accuracy == rsx_fifo_mode::atomic_ordered;
  				const bool strict_fetch_ordering = g_cfg.core.rsx_fifo_accuracy >= rsx_fifo_mode::atomic_ordered;
  
@@ -9360,7 +9364,7 @@ index 107f5b2..1cbec4a 100644
  
  				// Find the next set bit after every iteration
  				for (int i = 0;; i = (std::countr_zero<u32>(std::rotl<u8>(to_fetch, 0 - i - 1)) + i + 1) % 8)
-@@ -216,6 +572,7 @@ namespace rsx
+@@ -216,6 +576,7 @@ namespace rsx
  								{
  									// Cache trimmed due to FIFO control command
  									m_cache_size = std::max<u32>(fifo_code_path, addr + 4) - m_cache_addr;
@@ -9368,7 +9372,7 @@ index 107f5b2..1cbec4a 100644
  									break;
  								}
  							}
-@@ -252,10 +609,12 @@ namespace rsx
+@@ -252,10 +613,12 @@ namespace rsx
  						}
  
  						m_thread->cpu_wait({});
@@ -9381,7 +9385,7 @@ index 107f5b2..1cbec4a 100644
  					}
  					else
  					{
-@@ -268,6 +627,11 @@ namespace rsx
+@@ -268,6 +631,11 @@ namespace rsx
  					}
  				}
  
@@ -9393,7 +9397,7 @@ index 107f5b2..1cbec4a 100644
  				// Update FIFO GET
  				sync_get();
  				atomic_fence_seq_cst();
-@@ -278,23 +642,167 @@ namespace rsx
+@@ -278,23 +646,167 @@ namespace rsx
  			return {true, ret};
  		}
  
@@ -9561,7 +9565,7 @@ index 107f5b2..1cbec4a 100644
  			m_remaining_commands = 0;
  		}
  
-@@ -355,7 +863,7 @@ namespace rsx
+@@ -355,7 +867,7 @@ namespace rsx
  
  				if (g_cfg.core.rsx_fifo_accuracy) [[ unlikely ]]
  				{
@@ -9570,7 +9574,7 @@ index 107f5b2..1cbec4a 100644
  
  					if (!ok)
  					{
-@@ -391,6 +899,16 @@ namespace rsx
+@@ -391,6 +903,16 @@ namespace rsx
  				return true;
  			}
  
@@ -9587,7 +9591,7 @@ index 107f5b2..1cbec4a 100644
  			m_fifo_pos += 4;
  			return false;
  		}
-@@ -416,10 +934,58 @@ namespace rsx
+@@ -416,10 +938,58 @@ namespace rsx
  		void FIFO_control::abort()
  		{
  			m_remaining_commands = 0;
@@ -9646,7 +9650,7 @@ index 107f5b2..1cbec4a 100644
  			if (m_remaining_commands)
  			{
  				// Previous block aborted to wait for PUT pointer
-@@ -474,7 +1040,7 @@ namespace rsx
+@@ -474,7 +1044,7 @@ namespace rsx
  			}
  			else
  			{
@@ -9655,7 +9659,7 @@ index 107f5b2..1cbec4a 100644
  				{
  					m_cmd = arg;
  				}
-@@ -485,6 +1051,8 @@ namespace rsx
+@@ -485,6 +1055,8 @@ namespace rsx
  				}
  			}
  
@@ -9664,7 +9668,7 @@ index 107f5b2..1cbec4a 100644
  			if (m_cmd & RSX_METHOD_NON_METHOD_CMD_MASK) [[unlikely]]
  			{
  				m_next_cmd_entry = umax;
-@@ -529,7 +1097,7 @@ namespace rsx
+@@ -529,7 +1101,7 @@ namespace rsx
  			{
  				m_fifo_pos += 4;
  
@@ -9673,7 +9677,7 @@ index 107f5b2..1cbec4a 100644
  
  				if (!ok)
  				{
-@@ -588,8 +1156,62 @@ namespace rsx
+@@ -588,8 +1160,62 @@ namespace rsx
  			}
  		}
  
@@ -9736,7 +9740,7 @@ index 107f5b2..1cbec4a 100644
  			if (!enabled)
  			{
  				if (fifo_hint == optimization_hint::application_not_compatible)
-@@ -598,7 +1220,7 @@ namespace rsx
+@@ -598,7 +1224,7 @@ namespace rsx
  					return;
  				}
  
@@ -9745,7 +9749,7 @@ index 107f5b2..1cbec4a 100644
  				{
  					// Low draw call pressure
  					fifo_hint = optimization_hint::load_low;
-@@ -615,7 +1237,7 @@ namespace rsx
+@@ -615,7 +1241,7 @@ namespace rsx
  			if (enabled)
  			{
  				// Currently activated. Check if there is any benefit
@@ -9754,7 +9758,7 @@ index 107f5b2..1cbec4a 100644
  				{
  					// Not worth it, disable
  					enabled = false;
-@@ -623,7 +1245,7 @@ namespace rsx
+@@ -623,7 +1249,7 @@ namespace rsx
  				}
  
  				u32 real_total = total_draw_count + num_collapsed;
@@ -9763,7 +9767,7 @@ index 107f5b2..1cbec4a 100644
  				{
  					// Low total number of draws submitted, no need to keep trying for now
  					enabled = false;
-@@ -635,7 +1257,7 @@ namespace rsx
+@@ -635,7 +1261,7 @@ namespace rsx
  			else
  			{
  				// Not enabled, check if we should try enabling
@@ -9772,7 +9776,7 @@ index 107f5b2..1cbec4a 100644
  				if (fifo_hint != load_unoptimizable)
  				{
  					// If its set to unoptimizable, we already tried and it did not work
-@@ -736,6 +1358,104 @@ namespace rsx
+@@ -736,6 +1362,104 @@ namespace rsx
  
  	void thread::run_FIFO()
  	{
@@ -9795,7 +9799,7 @@ index 107f5b2..1cbec4a 100644
 +			const unsigned char* p = nullptr;
 +			if (performance_counters.state == FIFO::state::running &&
 +				(s_r2_hooks_fast && ((static_cast<u32>(capture_current_frame) | static_cast<u32>(m_flattener.is_enabled()) |
-+				static_cast<u32>(r2prof::enabled) | static_cast<u32>(g_rsx_featcov_active)) == 0)) &&
++				static_cast<u32>(r2prof::enabled) | static_cast<u32>(g_rsx_featcov_active) | rsx::g_r2nv_fifo) == 0)) &&
 +				(p = fifo_ctrl->direct_peek(dcmd, dcount)) != nullptr)
 +			{
 +				auto& rs = *m_ctx->register_state;
@@ -9877,7 +9881,7 @@ index 107f5b2..1cbec4a 100644
  		FIFO::register_pair command;
  		fifo_ctrl->read(command);
  		const auto cmd = command.reg;
-@@ -749,10 +1469,40 @@ namespace rsx
+@@ -749,10 +1473,40 @@ namespace rsx
  			{
  				if (performance_counters.state == FIFO::state::running)
  				{
@@ -9919,7 +9923,7 @@ index 107f5b2..1cbec4a 100644
  				return;
  			}
  			case FIFO::FIFO_EMPTY:
-@@ -760,11 +1510,25 @@ namespace rsx
+@@ -760,11 +1514,25 @@ namespace rsx
  				if (performance_counters.state == FIFO::state::running)
  				{
  					performance_counters.FIFO_idle_timestamp = get_system_time();
@@ -9946,7 +9950,7 @@ index 107f5b2..1cbec4a 100644
  				}
  
  				return;
-@@ -777,7 +1541,85 @@ namespace rsx
+@@ -777,7 +1545,85 @@ namespace rsx
  			case FIFO::FIFO_ERROR:
  			{
  				rsx_log.error("FIFO error: possible desync event (last cmd = 0x%x)", get_fifo_cmd());
@@ -10033,7 +10037,7 @@ index 107f5b2..1cbec4a 100644
  				return;
  			}
  			}
-@@ -797,12 +1639,19 @@ namespace rsx
+@@ -797,12 +1643,19 @@ namespace rsx
  						performance_counters.FIFO_idle_timestamp = get_system_time();
  						sync_point_request.release(true);
  					}
@@ -10053,7 +10057,7 @@ index 107f5b2..1cbec4a 100644
  				}
  
  				//rsx_log.warning("rsx jump(0x%x) #addr=0x%x, cmd=0x%x, get=0x%x, put=0x%x", offs, m_ioAddress + get, cmd, get, put);
-@@ -820,6 +1669,7 @@ namespace rsx
+@@ -820,6 +1673,7 @@ namespace rsx
  				}
  
  				const u32 offs = cmd & RSX_METHOD_CALL_OFFSET_MASK;
@@ -10061,7 +10065,7 @@ index 107f5b2..1cbec4a 100644
  				fifo_ret_addr = fifo_ctrl->get_pos() + 4;
  				fifo_ctrl->set_get(offs);
  				last_known_code_start = offs;
-@@ -834,6 +1684,7 @@ namespace rsx
+@@ -834,6 +1688,7 @@ namespace rsx
  					return;
  				}
  
@@ -10069,7 +10073,7 @@ index 107f5b2..1cbec4a 100644
  				// Optimize returning to another CALL
  				if ((ctrl->put & ~3) != fifo_ret_addr)
  				{
-@@ -875,11 +1726,33 @@ namespace rsx
+@@ -875,11 +1730,33 @@ namespace rsx
  			}
  
  			// Update performance counters with time spent in idle mode
@@ -10092,7 +10096,7 @@ index 107f5b2..1cbec4a 100644
 +			// RSX_FIFO_HOOKS_FAST: re-read per method (handlers may toggle capture / flattener / draw log)
 +			const bool r2_hooks = !s_r2_hooks_fast ||
 +				((static_cast<u32>(capture_current_frame) | static_cast<u32>(m_flattener.is_enabled()) |
-+				static_cast<u32>(r2prof::enabled) | static_cast<u32>(g_rsx_featcov_active)) != 0);
++				static_cast<u32>(r2prof::enabled) | static_cast<u32>(g_rsx_featcov_active) | rsx::g_r2nv_fifo) != 0);
 +			if (r2_hooks) [[unlikely]]
 +			{
 +			if (r2prof::census_on) [[unlikely]]
@@ -10104,7 +10108,21 @@ index 107f5b2..1cbec4a 100644
  			if (capture_current_frame) [[unlikely]]
  			{
  				const u32 reg = (command.reg & 0xfffc) >> 2;
-@@ -975,22 +1848,58 @@ namespace rsx
+@@ -941,7 +1818,12 @@ namespace rsx
+ 				}
+ 			}
+ 
+-			if (m_flattener.is_enabled()) [[unlikely]]
++			if (rsx::g_r2nv_fifo) [[unlikely]] // R2PORT: R2_NATIVE=shadow guest draw count (VKR2Native.cpp)
++			{
++				if ((command.reg & 0xfffc) == (NV4097_SET_BEGIN_END << 2) && command.value == 0) rsx::g_r2nv_guest_ends++;
++			}
++
++			if (m_flattener.is_enabled() && !(rsx::g_r2nv_fifo & 2)) [[unlikely]] // R2PORT: not in the R2_NATIVE_STEP run
+ 			{
+ 				switch(m_flattener.test(command))
+ 				{
+@@ -975,22 +1857,58 @@ namespace rsx
  					continue;
  				}
  			}
@@ -10166,7 +10184,7 @@ index 107f5b2..1cbec4a 100644
  
  				if (state & cpu_flag::again)
  				{
-@@ -1007,5 +1916,48 @@ namespace rsx
+@@ -1007,5 +1925,48 @@ namespace rsx
  		while (fifo_ctrl->read_unsafe(command));
  
  		fifo_ctrl->sync_get();
@@ -16552,7 +16570,7 @@ index b101a27..f5f9601 100644
  		for (usz i = first; i < last; ++i)
  		{
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.h b/rpcs3/Emu/RSX/VK/VKGSRender.h
-index 07a6b7d..3b5a780 100644
+index 07a6b7d..e611570 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.h
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.h
 @@ -23,6 +23,8 @@
@@ -16673,7 +16691,7 @@ index 07a6b7d..3b5a780 100644
  	void check_present_status();
  
  	vk::vertex_upload_info upload_vertex_data();
-@@ -267,7 +325,81 @@ private:
+@@ -267,7 +325,84 @@ private:
  	static vk::context_resources* res(rsx::context* ctx) { return static_cast<vk::context_resources*>(ctx->resources.get()); }
  	vk::context_resources* res() const { return res(m_ctx); }
  
@@ -16711,7 +16729,8 @@ index 07a6b7d..3b5a780 100644
 +	void r2pd_close_pass(bool readback);
 +	void r2pd_record(r2pd_job& job, vk::viewable_image* image, u32 max_w, u32 max_h);
 +	bool r2pd_record_raw(vk::viewable_image* image, u32 max_w, u32 max_h, std::unique_ptr<vk::viewable_image>& tmp,
-+		std::unique_ptr<vk::buffer>& out, VkFormat& fmt, u32& w, u32& h, bool& depth); // also the R2_NATIVE oracle
++		std::unique_ptr<vk::buffer>& out, VkFormat& fmt, u32& w, u32& h, bool& depth,
++		std::unique_ptr<vk::buffer>* stencil = nullptr); // also the R2_NATIVE oracle (stencil: depth-stencil targets' S8 aspect)
 +	void r2pd_finish(std::vector<r2pd_job>& jobs);
 +	// R2PORT: native renderer, Sprint 1 (VKR2Native.cpp), inert unless R2_NATIVE is set: run markers from the game's
 +	// bucket dispatcher (NOP 'NATV' packets), shared surface_store targets, R2_NATIVE=shadow oracle
@@ -16724,8 +16743,10 @@ index 07a6b7d..3b5a780 100644
 +	void r2nv_flip();                          // present_frame: frame boundary
 +	void r2nv_run_close(int why);              // diff + log the open run (0 end marker, 1 bind, 2 flip, 3 next begin)
 +	void r2nv_snap_targets(std::vector<r2nv_snap>& out);
++	void r2nv_step_dump(u32 k);                // R2_NATIVE_STEP: the targets after guest draw k of the stepped run
++	void r2nv_read_reports(std::string& out);  // the run's GET_REPORT values (zcull sync)
 +public:
-+	void r2nv_marker(u32 payload, u32 emitter);            // NOP handler: a complete 'NATV' marker
++	void r2nv_marker(u32 payload, u32 emitter, u32 seq, u32 fd_frame); // NOP handler: a complete 'NATV' marker
 +	// Target sharing for native draws: the bound surface_store targets with their write barrier, and the
 +	// write tag RSX draws after the native ones rely on (surface_cache.on_write)
 +	u32 r2nv_shared_targets(vk::render_target** color, u32 max_color, vk::render_target** depth);
@@ -16755,7 +16776,7 @@ index 07a6b7d..3b5a780 100644
  	void set_viewport();
  	void set_scissor();
  	void bind_viewport();
-@@ -337,6 +469,7 @@ protected:
+@@ -337,6 +472,7 @@ protected:
  	void notify_tile_unbound(u32 tile) override;
  
  	bool on_access_violation(rsx::context* ctx, u32 address, bool is_writing) override;
@@ -30718,27 +30739,39 @@ index 0000000..e50602a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Native.cpp b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 new file mode 100644
-index 0000000..12f6809
+index 0000000..9a15b84
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,680 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +//
-+// R2_NATIVE: native renderer, Sprint 1 (tmp NATIVE_RE.md §6.1 / §9). Inert unless R2_NATIVE is set.
++// R2_NATIVE: native renderer, Sprint 1 (tmp NATIVE_RE.md §6.1 / §9 / §10). Inert unless R2_NATIVE is set.
 +//
 +//  R2_NATIVE=0 / unset   off (default): nothing below runs; the NOP method keeps no handler, the game writes no markers
 +//  R2_NATIVE=1           markers only: the run markers are decoded and counted; nothing is replaced yet
 +//  R2_NATIVE=shadow      the same-frame shadow-mode oracle (below)
 +//  R2_NATIVE_BUCKETS     PPU side (project/r2_native.cpp): only runs of these buckets get markers
-+//  R2_NATIVE_EVERY=<s>   shadow: seconds between oracle frames (10)
++//  R2_NATIVE_EVERY=<s>   shadow: seconds between oracle frames (10); with R2_FIFO_DIFF set the oracle frames are the
++//                        FIFO-diff capture frames instead (the markers carry the capture flag, seq and frame)
 +//  R2_NATIVE_MAXRUNS=<n> shadow: runs diffed per oracle frame (64)
 +//  R2_NATIVE_LOG=<file>  shadow: the summary log (logs\r2native_shadow.log)
-+//  R2_NATIVE_DUMP=<dir>  shadow: also write <dir>\rsx and <dir>\priv in the RSX_ENGINE_PASS_DUMP format, one "pass" per
-+//                        diffed run, for scratch\passdiff.py <dir>\priv <dir>\rsx
++//  R2_NATIVE_DUMP=<dir>  shadow: also write <dir>\rsx and <dir>\priv, one "pass" per diffed run, in the lossless v2
++//                        layout tools\diag\native_oracle.py reads (NATIVE_RE.md §10.3):
++//                          passes.txt                     "pass NNN: draws G backend B | <targets> | run RRRR bucket 0xBB
++//                                                         emitter 0xEEEEEEEE frame F draw0 D seq S wire WWWW hashes h,..
++//                                                         [rep=OOOOOO:V ..]"
++//                          passNNN_tK.img                 colour target K;  passNNN_z.img / passNNN_s.img depth / stencil
++//                          stepNNN_kKKKK_<tK|z|s>.img     R2_NATIVE_STEP: the targets after guest draw KKKK (rsx side)
++//                        .img: 32-byte header '<4s7I' 'R2IM', 1, VkFormat, w, h, bytes per texel, aspect (1 colour,
++//                        2 depth, 4 stencil), 0; then w * h * bpp bytes. Multisampled targets are on RPCS3's sample
++//                        grid (w * samples_x, h * samples_y), i.e. per sample.
++//  R2_NATIVE_STEP=<bucket>:<run>  shadow + DUMP: the run with this bucket and per-frame ordinal (passes.txt "bucket" and
++//                        "run", run in hex) in the first oracle frame that has it is drawn without the flattener (one
++//                        backend draw per guest draw) and dumped after every guest draw
 +//
 +// Markers. Around every record-run callback cb(records, n) of the bucket dispatcher 005A6458 the game (hooked) writes
-+//   NOP x3 non-incrementing: 'NATV', 1 << 31 | bucket << 16 | run, emitter      (begin)
-+//   NOP x2 non-incrementing: 'NATV', bucket << 16 | run                          (end)
++//   NOP x5 non-incrementing: 'NATV', 1 << 31 | cap << 30 | bucket << 16 | wire run, emitter, fifodiff seq, fifodiff frame
++//   NOP x2 non-incrementing: 'NATV', bucket << 16 | wire run                                                    (end)
 +// The game's own NOPs carry 0 or 0xDEADxxxx; a value that is not 'NATV' (or the words that follow it) resets the parser.
 +//
 +// Target sharing. Native draws use the vk::render_target objects of surface_store (r2nv_shared_targets: the bound colour
@@ -30746,14 +30779,17 @@ index 0000000..12f6809
 +// surface_cache.on_write), so RSX draws, texture reads and flushes after them see the same state as after RSX draws.
 +// No private image manager.
 +//
-+// Shadow oracle (R2_NATIVE=shadow). Every R2_NATIVE_EVERY seconds one frame is an oracle frame. In it, at the first
-+// draw of each marked run the bound targets are copied into private images (same VkFormat; multisampled targets on
-+// RPCS3's sample grid, as RSX_ENGINE_PASS_DUMP does); at the end marker (or when the surface set changes, or at the flip)
-+// the RSX targets are read back next to them (one hard sync per run) and compared. Sprint 1 issues no native draws, so
-+// the private image is the "before" state and the diff is what the RSX run wrote: a run with draws and no changed pixel
-+// is reported (wrong pairing, culled or masked run). Sprint 2 renders the run natively into the private image, and the
-+// same diff becomes native vs RSX. Each run also carries a state hash of its draws (pipeline key, vertex / fragment env
-+// bytes) for comparing the two paths before looking at pixels. Nothing is written in the other modes.
++// Shadow oracle (R2_NATIVE=shadow). In an oracle frame, at the first draw of each marked run the bound targets (colour,
++// depth and stencil) are copied into private images (same VkFormat); at the end marker (or when the surface set changes,
++// or at the flip) the RSX targets are read back next to them (one hard sync per run) and compared. Sprint 1 issues no
++// native draws, so the private image is the "before" state and the diff is what the RSX run wrote: a run with draws and
++// no changed pixel is reported (wrong pairing, culled or masked run). Sprint 2 renders the run natively into the private
++// image, and the same diff becomes native vs RSX.
++// Each guest draw (SET_BEGIN_END(0) in the FIFO, counted before the flattener merges draws; RSXFIFO.cpp g_r2nv_fifo)
++// gets a state hash: the pipeline properties plus the vertex / fragment environment bytes uploaded for the backend draw
++// that covers it (merged guest draws repeat it; guest draws with no backend draw, e.g. a program not ready, fold into
++// the next backend draw, and a tail with none gets 0). The run's GET_REPORT values are read after a zcull sync at the end
++// marker. All of this happens only in oracle frames; nothing is written in the other modes.
 +
 +#include "stdafx.h"
 +#include "VKGSRender.h"
@@ -30763,10 +30799,12 @@ index 0000000..12f6809
 +#include "vkutils/buffer_object.h"
 +
 +#include "Emu/RSX/rsx_methods.h"
++#include "Emu/RSX/NV47/HW/common.h"
 +#include "Emu/RSX/NV47/HW/context_accessors.define.h"
 +
 +#include <algorithm>
 +#include <chrono>
++#include <cstdarg>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
@@ -30775,8 +30813,12 @@ index 0000000..12f6809
 +#include <vector>
 +
 +u32 r2pd_io_texel_bytes(VkFormat fmt, bool depth);
-+void r2pd_io_write_ppm(const std::string& path, const u8* raw, VkFormat fmt, u32 w, u32 h);
-+void r2pd_io_write_pgm(const std::string& path, const u8* raw, VkFormat fmt, u32 w, u32 h, float& lo, float& hi);
++
++namespace rsx
++{
++	extern u32 g_r2nv_fifo;        // RSXFIFO.cpp: bit 0 count guest ENDs, bit 1 bypass the flattener
++	extern u32 g_r2nv_guest_ends;
++}
 +
 +namespace vk
 +{
@@ -30790,7 +30832,8 @@ index 0000000..12f6809
 +	u32 index = 0;          // colour target index, or ~0 for depth
 +	u32 address = 0;
 +	std::unique_ptr<vk::viewable_image> tmp;
-+	std::unique_ptr<vk::buffer> buf; // the private image's contents ("before"; Sprint 2: the native draws' result)
++	std::unique_ptr<vk::buffer> buf;  // the private image's contents ("before"; Sprint 2: the native draws' result)
++	std::unique_ptr<vk::buffer> sbuf; // its stencil aspect (depth-stencil targets)
 +	VkFormat fmt = VK_FORMAT_UNDEFINED;
 +	u32 w = 0, h = 0;
 +	bool depth = false, ok = false;
@@ -30799,6 +30842,8 @@ index 0000000..12f6809
 +namespace
 +{
 +	constexpr u32 tag_natv = 0x4E415456u; // 'NATV'
++	constexpr u32 aspect_color = 1, aspect_depth = 2, aspect_stencil = 4;
++	constexpr u32 vk_s8_uint = 127;       // VK_FORMAT_S8_UINT, the label of the stencil .img
 +
 +	struct key_t
 +	{
@@ -30812,20 +30857,25 @@ index 0000000..12f6809
 +		VKGSRender* rnd = nullptr;
 +		// marker parser
 +		int ps = 0;
-+		u32 payload = 0;
++		u32 w[3]{};
 +		// open run
 +		bool open = false;
-+		u32 bucket = 0, run = 0, emitter = 0, draws = 0;
++		u32 bucket = 0, run = 0, ord = 0, emitter = 0, seq = 0, fd_frame = 0, draws = 0;
 +		u64 hash = 0;
-+		bool snapped = false, split = false;
++		bool snapped = false, split = false, stepping = false;
 +		key_t key{};
-+		std::vector<VKGSRender::r2nv_snap>* snaps = nullptr;
++		u32 guest0 = 0, guest_last = 0, cov = 0; // guest END count at the run's begin / at the last backend draw; its coverage
++		std::vector<u64> hashes;                // one per guest draw
++		std::vector<u32> reps;                  // GET_REPORT arguments in the run
 +		// frame
 +		u64 frame = 0;
++		u32 frame_guest0 = 0;
 +		u32 f_runs = 0, f_unbalanced = 0, f_draws = 0, f_run_draws = 0, f_diffed = 0, f_untouched = 0;
-+		u32 f_bucket_runs[256]{}, f_bucket_draws[256]{};
++		u32 f_bucket_runs[256]{}, f_bucket_draws[256]{}, f_bucket_begun[256]{};
 +		// shadow
-+		bool sample = false;    // this frame is an oracle frame
++		bool sample = false;    // this frame (timer mode) / this run (FIFO-diff mode) is sampled
++		bool fd_mode = false;   // R2_FIFO_DIFF set: the oracle frames are its capture frames
++		bool f_sampled = false;
 +		u32 every_s = 10, max_runs = 64;
 +		std::chrono::steady_clock::time_point last{};
 +		bool started = false;
@@ -30833,9 +30883,13 @@ index 0000000..12f6809
 +		std::string dump;
 +		u32 dump_pass = 0;
 +		FILE* dump_idx[2]{};
++		// R2_NATIVE_STEP
++		bool step_on = false, step_done = false;
++		u32 step_bucket = 0, step_ord = 0;
 +	} g_nv;
 +
 +	std::vector<VKGSRender::r2nv_snap> g_snaps;
++	rsx::rsx_method_t g_get_report = nullptr;
 +
 +	u32 env_u32(const char* n, u32 def)
 +	{
@@ -30869,6 +30923,84 @@ index 0000000..12f6809
 +		va_end(ap);
 +	}
 +
++	void write_img(const std::string& path, u32 fmt, u32 w, u32 h, u32 bpp, u32 aspect, const void* data)
++	{
++		FILE* f = std::fopen(path.c_str(), "wb");
++		if (!f) return;
++		const u32 hdr[8] = { 0x4D493252u /* 'R2IM' little endian */, 1, fmt, w, h, bpp, aspect, 0 };
++		std::fwrite(hdr, sizeof(hdr), 1, f);
++		std::fwrite(data, 1, usz{w} * h * bpp, f);
++		std::fclose(f);
++	}
++
++	// Write the read-back targets as <dir>/<prefix>_tK.img, _z.img, _s.img (after the hard sync)
++	void write_set(const std::string& dir, const char* prefix, std::vector<VKGSRender::r2nv_snap>& v)
++	{
++		u32 k = 0;
++		for (auto& x : v)
++		{
++			if (!x.depth) k++;
++			if (!x.ok) continue;
++			const u32 bpp = r2pd_io_texel_bytes(x.fmt, x.depth);
++			char path[1024];
++			if (x.depth) std::snprintf(path, sizeof(path), "%s/%s_z.img", dir.c_str(), prefix);
++			else std::snprintf(path, sizeof(path), "%s/%s_t%u.img", dir.c_str(), prefix, k - 1);
++			write_img(path, static_cast<u32>(x.fmt), x.w, x.h, bpp, x.depth ? aspect_depth : aspect_color, x.buf->map(0, u64{x.w} * x.h * bpp));
++			x.buf->unmap();
++			if (x.sbuf)
++			{
++				std::snprintf(path, sizeof(path), "%s/%s_s.img", dir.c_str(), prefix);
++				write_img(path, vk_s8_uint, x.w, x.h, 1, aspect_stencil, x.sbuf->map(0, u64{x.w} * x.h));
++				x.sbuf->unmap();
++			}
++		}
++	}
++
++	void dispose(std::vector<VKGSRender::r2nv_snap>& v)
++	{
++		for (auto& x : v)
++		{
++			if (x.buf) vk::get_resource_manager()->dispose(x.buf);
++			if (x.sbuf) vk::get_resource_manager()->dispose(x.sbuf);
++			if (x.tmp) vk::get_resource_manager()->dispose(x.tmp);
++		}
++		v.clear();
++	}
++
++	struct plane_diff
++	{
++		u64 changed = 0;
++		u32 x0 = umax, y0 = umax, x1 = 0, y1 = 0, maxd = 0;
++	};
++
++	plane_diff diff_plane(const u8* pb, const u8* pa, u32 w, u32 h, u32 bpp)
++	{
++		plane_diff d;
++		for (u32 y = 0; y < h; y++)
++		{
++			const u8* rb = pb + usz{y} * w * bpp;
++			const u8* ra = pa + usz{y} * w * bpp;
++			if (!std::memcmp(rb, ra, usz{w} * bpp)) continue;
++			for (u32 x = 0; x < w; x++)
++			{
++				const u8* tb = rb + usz{x} * bpp;
++				const u8* ta = ra + usz{x} * bpp;
++				if (!std::memcmp(tb, ta, bpp)) continue;
++				d.changed++;
++				d.x0 = std::min(d.x0, x); d.x1 = std::max(d.x1, x); d.y0 = std::min(d.y0, y); d.y1 = std::max(d.y1, y);
++				for (u32 c = 0; c < bpp; c++) d.maxd = std::max<u32>(d.maxd, static_cast<u32>(std::abs(int(tb[c]) - int(ta[c]))));
++			}
++		}
++		return d;
++	}
++
++	// The previous backend draw of the run is complete: its hash for the guest draws it covered
++	void finish_draw(nv_state_t& s)
++	{
++		s.hashes.insert(s.hashes.end(), s.cov, s.hash);
++		s.cov = 0;
++	}
++
 +	// The NOP method while R2_NATIVE is on. Count-1 and non-incrementing NOP packets both arrive here word by word.
 +	void nop_handler(rsx::context*, u32, u32 arg)
 +	{
@@ -30876,19 +31008,32 @@ index 0000000..12f6809
 +		switch (s.ps)
 +		{
 +		case 1:
-+			s.payload = arg;
++			s.w[0] = arg;
 +			if (arg >> 31) { s.ps = 2; return; }
 +			s.ps = 0;
-+			if (s.rnd) s.rnd->r2nv_marker(arg, 0);
++			if (s.rnd) s.rnd->r2nv_marker(arg, 0, 0, 0);
 +			return;
 +		case 2:
++		case 3:
++			s.w[s.ps - 1] = arg; // emitter, seq
++			s.ps++;
++			return;
++		case 4:
 +			s.ps = 0;
-+			if (s.rnd) s.rnd->r2nv_marker(s.payload, arg);
++			if (s.rnd) s.rnd->r2nv_marker(s.w[0], s.w[1], s.w[2], arg);
 +			return;
 +		default:
 +			s.ps = arg == tag_natv ? 1 : 0;
 +			return;
 +		}
++	}
++
++	// GET_REPORT while R2_NATIVE=shadow: the run's reports, read back at its end marker
++	void get_report_hook(rsx::context* ctx, u32 reg, u32 arg)
++	{
++		g_get_report(ctx, reg, arg);
++		auto& s = g_nv;
++		if (s.open && s.snapped && !s.split) s.reps.push_back(arg);
 +	}
 +}
 +
@@ -30909,8 +31054,15 @@ index 0000000..12f6809
 +	rsx::methods[NV4097_NO_OPERATION] = &nop_handler;
 +	if (vk::r2nv_mode != 2) return;
 +
++	g_get_report = rsx::methods[NV4097_GET_REPORT];
++	if (g_get_report) rsx::methods[NV4097_GET_REPORT] = &get_report_hook;
 +	g_nv.every_s = std::max<u32>(env_u32("R2_NATIVE_EVERY", 10), 1);
 +	g_nv.max_runs = std::max<u32>(env_u32("R2_NATIVE_MAXRUNS", 64), 1);
++	if (const char* f = std::getenv("R2_FIFO_DIFF"); f && *f && *f != '0')
++	{
++		g_nv.fd_mode = true;
++		rsx::g_r2nv_fifo = 1; // count guest draws in every frame: a capture frame is only known at its first marker
++	}
 +	const char* lp = std::getenv("R2_NATIVE_LOG");
 +	const std::string path = (lp && *lp) ? lp : "logs/r2native_shadow.log";
 +	std::error_code ec;
@@ -30925,9 +31077,21 @@ index 0000000..12f6809
 +			std::filesystem::create_directories(g_nv.dump + sub[i], ec);
 +			g_nv.dump_idx[i] = std::fopen((g_nv.dump + sub[i] + "/passes.txt").c_str(), "w");
 +		}
++		if (const char* st = std::getenv("R2_NATIVE_STEP"); st && *st)
++		{
++			char* c = nullptr;
++			g_nv.step_bucket = static_cast<u32>(std::strtoul(st, &c, 0));
++			if (c && *c == ':')
++			{
++				g_nv.step_ord = static_cast<u32>(std::strtoul(c + 1, nullptr, 16));
++				g_nv.step_on = true;
++			}
++		}
 +	}
-+	nv_log("R2_NATIVE=shadow: oracle frame every %u s, up to %u runs each%s%s\n", g_nv.every_s, g_nv.max_runs,
-+		g_nv.dump.empty() ? "" : ", dumps in ", g_nv.dump.c_str());
++	nv_log("R2_NATIVE=shadow: oracle frames %s%u, up to %u runs each%s%s", g_nv.fd_mode ? "= R2_FIFO_DIFF capture frames" : "every ",
++		g_nv.fd_mode ? 0u : g_nv.every_s, g_nv.max_runs, g_nv.dump.empty() ? "" : ", dumps in ", g_nv.dump.c_str());
++	if (g_nv.step_on) nv_log(", step run bucket 0x%02X run %04x", g_nv.step_bucket, g_nv.step_ord);
++	nv_log("\n");
 +	if (g_nv.log) std::fflush(g_nv.log);
 +}
 +
@@ -30967,13 +31131,48 @@ index 0000000..12f6809
 +		if (!rt) continue;
 +		auto& s = out.emplace_back();
 +		s.rt = rt; s.index = index; s.address = rt->base_addr;
-+		s.ok = r2pd_record_raw(rt, umax, umax, s.tmp, s.buf, s.fmt, s.w, s.h, s.depth);
++		s.ok = r2pd_record_raw(rt, umax, umax, s.tmp, s.buf, s.fmt, s.w, s.h, s.depth, &s.sbuf);
 +	}
 +	if (auto ds = sc.m_bound_depth_stencil.second)
 +	{
 +		auto& s = out.emplace_back();
 +		s.rt = ds; s.index = ~0u; s.address = ds->base_addr;
-+		s.ok = r2pd_record_raw(ds, umax, umax, s.tmp, s.buf, s.fmt, s.w, s.h, s.depth);
++		s.ok = r2pd_record_raw(ds, umax, umax, s.tmp, s.buf, s.fmt, s.w, s.h, s.depth, &s.sbuf);
++	}
++}
++
++// R2_NATIVE_STEP: the run's targets after its guest draw k (hard sync; diagnostic frames only)
++void VKGSRender::r2nv_step_dump(u32 k)
++{
++	std::vector<r2nv_snap> v;
++	if (vk::is_renderpass_open(*m_current_command_buffer)) close_render_pass();
++	for (auto& b : g_snaps)
++	{
++		auto& a = v.emplace_back();
++		a.rt = b.rt; a.index = b.index; a.address = b.address;
++		if (b.ok) a.ok = r2pd_record_raw(b.rt, umax, umax, a.tmp, a.buf, a.fmt, a.w, a.h, a.depth, &a.sbuf);
++	}
++	flush_command_queue(true);
++	char prefix[64];
++	std::snprintf(prefix, sizeof(prefix), "step%03u_k%04u", g_nv.dump_pass, k);
++	write_set(g_nv.dump + "/rsx", prefix, v);
++	dispose(v);
++}
++
++// After the run's hard sync: its GET_REPORT values (" rep=OOOOOO:V", offset in the report area)
++void VKGSRender::r2nv_read_reports(std::string& out)
++{
++	auto& s = g_nv;
++	if (s.reps.empty()) return;
++	RSX(m_ctx)->zcull().sync(RSX(m_ctx)); // the report writes are deferred; oracle frames only
++	char tmp[64];
++	for (u32 arg : s.reps)
++	{
++		const u32 off = arg & 0xffffff;
++		const u32 addr = rsx::util::get_report_data_impl(m_ctx, off);
++		if (addr) std::snprintf(tmp, sizeof(tmp), " rep=%06x:%u", off, static_cast<u32>(vm::_ref<CellGcmReportData>(addr).value));
++		else std::snprintf(tmp, sizeof(tmp), " rep=%06x:?", off);
++		out += tmp;
 +	}
 +}
 +
@@ -30984,15 +31183,25 @@ index 0000000..12f6809
 +	if (!s.open) return;
 +	s.draws++;
 +	if (vk::r2nv_mode != 2 || !s.sample || s.split) return;
-+	vk::r2nv_hash_bytes(&m_pipeline_properties, sizeof(m_pipeline_properties));
-+	if (!s.snapped && s.f_diffed < s.max_runs)
++	if (!s.snapped)
 +	{
++		if (s.f_diffed >= s.max_runs) return;
 +		s.snapped = true;
 +		s.key = layout_key(m_ctx->fb.layout);
 +		g_snaps.clear();
 +		r2nv_snap_targets(g_snaps);
 +		vk::r2nv_hash = true;
 +	}
++	else
++	{
++		finish_draw(s);
++		if (s.stepping && s.guest_last > s.guest0) r2nv_step_dump(s.guest_last - s.guest0 - 1);
++	}
++	const u32 ends = rsx::g_r2nv_guest_ends;
++	s.cov = ends - s.guest_last;
++	s.guest_last = ends;
++	s.hash = 0;
++	vk::r2nv_hash_bytes(&m_pipeline_properties, sizeof(m_pipeline_properties));
 +}
 +
 +void VKGSRender::r2nv_before_bind()
@@ -31013,12 +31222,23 @@ index 0000000..12f6809
 +	if (!s.snapped || s.split)
 +	{
 +		if (why != 1 && s.open && s.sample && s.draws)
-+			nv_log("  run %04x bucket 0x%02X emitter 0x%08X draws %u%s\n", s.run, s.bucket, s.emitter, s.draws,
++			nv_log("  run %04x bucket 0x%02X emitter 0x%08X draws %u%s\n", s.ord, s.bucket, s.emitter, s.draws,
 +				s.split ? " (split by a surface change: diffed up to it)" : " (not diffed)");
 +		return;
 +	}
 +	s.snapped = false;
 +	s.f_diffed++;
++
++	finish_draw(s);
++	if (s.stepping)
++	{
++		if (s.guest_last > s.guest0) r2nv_step_dump(s.guest_last - s.guest0 - 1);
++		s.stepping = false;
++		s.step_done = true;
++		rsx::g_r2nv_fifo &= ~2u;
++	}
++	if (const u32 ends = rsx::g_r2nv_guest_ends; ends != s.guest_last)
++		s.hashes.insert(s.hashes.end(), ends - s.guest_last, 0); // guest draws after the last backend draw
 +
 +	// read back the RSX targets next to the private images
 +	std::vector<r2nv_snap> after;
@@ -31027,113 +31247,100 @@ index 0000000..12f6809
 +	{
 +		auto& a = after.emplace_back();
 +		a.rt = b.rt; a.index = b.index; a.address = b.address;
-+		if (b.ok) a.ok = r2pd_record_raw(b.rt, umax, umax, a.tmp, a.buf, a.fmt, a.w, a.h, a.depth);
++		if (b.ok) a.ok = r2pd_record_raw(b.rt, umax, umax, a.tmp, a.buf, a.fmt, a.w, a.h, a.depth, &a.sbuf);
 +	}
 +	flush_command_queue(true);
++	std::string reps;
++	if (why == 0) r2nv_read_reports(reps);
++	else for (u32 arg : s.reps) { char t[32]; std::snprintf(t, sizeof(t), " rep=%06x:?", arg & 0xffffff); reps += t; }
 +
++	const u32 guest = static_cast<u32>(s.hashes.size());
 +	std::string line;
 +	char tmp[512];
-+	std::snprintf(tmp, sizeof(tmp), "  run %04x bucket 0x%02X emitter 0x%08X draws %u hash %016llx%s |", s.run, s.bucket, s.emitter,
-+		s.draws, static_cast<unsigned long long>(s.hash), why == 1 ? " (closed by a surface change)" : why == 2 ? " (closed by the flip)" : why == 3 ? " (no end marker)" : "");
++	std::snprintf(tmp, sizeof(tmp), "  run %04x bucket 0x%02X emitter 0x%08X draws %u (backend %u)%s |", s.ord, s.bucket, s.emitter,
++		guest, s.draws, why == 1 ? " (closed by a surface change)" : why == 2 ? " (closed by the flip)" : why == 3 ? " (no end marker)" : "");
 +	line = tmp;
 +	bool touched = false;
 +	const bool dump = !s.dump.empty() && s.dump_idx[0] && s.dump_idx[1];
-+	std::string idx[2];
-+	if (dump) for (auto& i : idx) { std::snprintf(tmp, sizeof(tmp), "pass %03u: draws %u clears 0 |", s.dump_pass, s.draws); i = tmp; }
-+	u32 k = 0;
++	std::string targets;
 +
++	u32 k = 0;
 +	for (usz i = 0; i < g_snaps.size(); i++)
 +	{
 +		auto& b = g_snaps[i];
 +		auto& a = after[i];
++		const char* name = b.depth ? "z" : "c";
++		const u32 tk = b.depth ? 0 : k++; // the same numbering as write_set
 +		if (!b.ok || !a.ok || a.w != b.w || a.h != b.h || a.fmt != b.fmt)
 +		{
-+			std::snprintf(tmp, sizeof(tmp), " %s 0x%08X: no readback", b.depth ? "z" : "c", local_offset(b.address));
++			std::snprintf(tmp, sizeof(tmp), " %s 0x%08X: no readback", name, local_offset(b.address));
 +			line += tmp;
++			a.ok = b.ok = false;
 +			continue;
 +		}
 +		const u32 bpp = r2pd_io_texel_bytes(b.fmt, b.depth);
-+		const u8* pb = static_cast<const u8*>(b.buf->map(0, u64{b.w} * b.h * bpp));
-+		const u8* pa = static_cast<const u8*>(a.buf->map(0, u64{a.w} * a.h * bpp));
-+		u64 changed = 0;
-+		u32 x0 = umax, y0 = umax, x1 = 0, y1 = 0, maxd = 0;
-+		for (u32 y = 0; y < b.h; y++)
-+		{
-+			const u8* rb = pb + usz{y} * b.w * bpp;
-+			const u8* ra = pa + usz{y} * b.w * bpp;
-+			if (!std::memcmp(rb, ra, usz{b.w} * bpp)) continue;
-+			for (u32 x = 0; x < b.w; x++)
-+			{
-+				const u8* tb = rb + usz{x} * bpp;
-+				const u8* ta = ra + usz{x} * bpp;
-+				if (!std::memcmp(tb, ta, bpp)) continue;
-+				changed++;
-+				x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
-+				for (u32 c = 0; c < bpp; c++) maxd = std::max<u32>(maxd, static_cast<u32>(std::abs(int(tb[c]) - int(ta[c]))));
-+			}
-+		}
-+		if (changed) touched = true;
-+		std::snprintf(tmp, sizeof(tmp), " %s 0x%08X fmt %d %ux%u: %llu px differ", b.depth ? "z" : "c", local_offset(b.address),
-+			static_cast<int>(b.fmt), b.w, b.h, static_cast<unsigned long long>(changed));
-+		line += tmp;
-+		if (changed)
-+		{
-+			std::snprintf(tmp, sizeof(tmp), " in (%u,%u)-(%u,%u) max byte delta %u", x0, y0, x1, y1, maxd);
-+			line += tmp;
-+		}
-+		if (dump)
-+		{
-+			const u8* src[2] = { pa, pb };
-+			const char* sub[2] = { "/rsx", "/priv" };
-+			for (int d = 0; d < 2; d++)
-+			{
-+				char path[1024];
-+				if (b.depth)
-+				{
-+					std::snprintf(path, sizeof(path), "%s%s/pass%03u_z.pgm", s.dump.c_str(), sub[d], s.dump_pass);
-+					float lo = -1.f, hi = -1.f;
-+					r2pd_io_write_pgm(path, src[d], b.fmt, b.w, b.h, lo, hi);
-+					std::snprintf(tmp, sizeof(tmp), " | zeta 0x%08X p%u depth %.9g..%.9g (%ux%u, written %ux%u)", local_offset(b.address),
-+						b.rt->get_rsx_pitch(), lo, hi, b.w, b.h, b.w, b.h);
-+				}
-+				else
-+				{
-+					std::snprintf(path, sizeof(path), "%s%s/pass%03u_t%u.ppm", s.dump.c_str(), sub[d], s.dump_pass, k);
-+					r2pd_io_write_ppm(path, src[d], b.fmt, b.w, b.h);
-+					std::snprintf(tmp, sizeof(tmp), " %c 0x%08X fmt %d %ux%u p%u", 'A' + static_cast<int>(k), local_offset(b.address),
-+						static_cast<int>(b.rt->get_surface_color_format()), b.w, b.h, b.rt->get_rsx_pitch());
-+				}
-+				idx[d] += tmp;
-+			}
-+		}
-+		if (!b.depth) k++;
++		const plane_diff d = diff_plane(static_cast<const u8*>(b.buf->map(0, u64{b.w} * b.h * bpp)),
++			static_cast<const u8*>(a.buf->map(0, u64{a.w} * a.h * bpp)), b.w, b.h, bpp);
 +		b.buf->unmap();
 +		a.buf->unmap();
++		if (d.changed) touched = true;
++		std::snprintf(tmp, sizeof(tmp), " %s 0x%08X fmt %d %ux%u: %llu px differ", name, local_offset(b.address),
++			static_cast<int>(b.fmt), b.w, b.h, static_cast<unsigned long long>(d.changed));
++		line += tmp;
++		if (d.changed)
++		{
++			std::snprintf(tmp, sizeof(tmp), " in (%u,%u)-(%u,%u) max byte delta %u", d.x0, d.y0, d.x1, d.y1, d.maxd);
++			line += tmp;
++		}
++		if (b.sbuf && a.sbuf)
++		{
++			const plane_diff ds = diff_plane(static_cast<const u8*>(b.sbuf->map(0, u64{b.w} * b.h)),
++				static_cast<const u8*>(a.sbuf->map(0, u64{a.w} * a.h)), b.w, b.h, 1);
++			b.sbuf->unmap();
++			a.sbuf->unmap();
++			if (ds.changed) touched = true;
++			std::snprintf(tmp, sizeof(tmp), ", stencil %llu px differ", static_cast<unsigned long long>(ds.changed));
++			line += tmp;
++		}
++		if (b.depth) std::snprintf(tmp, sizeof(tmp), " z 0x%08X fmt %d %ux%u%s", local_offset(b.address), static_cast<int>(b.fmt), b.w, b.h, b.sbuf ? " +s" : "");
++		else std::snprintf(tmp, sizeof(tmp), " t%u 0x%08X fmt %d %ux%u", tk, local_offset(b.address), static_cast<int>(b.fmt), b.w, b.h);
++		targets += tmp;
 +	}
-+	if (!touched && s.draws) { s.f_untouched++; line += " UNTOUCHED"; }
-+	nv_log("%s\n", line.c_str());
++	if (!touched && guest) { s.f_untouched++; line += " UNTOUCHED"; }
++	nv_log("%s%s\n", line.c_str(), reps.c_str());
 +
 +	if (dump)
 +	{
-+		std::snprintf(tmp, sizeof(tmp), " | run %04x bucket 0x%02X emitter 0x%08X frame %llu", s.run, s.bucket, s.emitter, static_cast<unsigned long long>(s.frame));
-+		for (int d = 0; d < 2; d++) { std::fprintf(s.dump_idx[d], "%s |%s\n", idx[d].c_str(), tmp); std::fflush(s.dump_idx[d]); }
++		char prefix[32];
++		std::snprintf(prefix, sizeof(prefix), "pass%03u", s.dump_pass);
++		write_set(s.dump + "/rsx", prefix, after);
++		write_set(s.dump + "/priv", prefix, g_snaps);
++		std::string hs;
++		for (usz i = 0; i < s.hashes.size(); i++)
++		{
++			std::snprintf(tmp, sizeof(tmp), "%s%016llx", i ? "," : "", static_cast<unsigned long long>(s.hashes[i]));
++			hs += tmp;
++		}
++		std::snprintf(tmp, sizeof(tmp), "pass %03u: draws %u backend %u |%s | run %04x bucket 0x%02X emitter 0x%08X frame %llu draw0 %u seq %u wire %04x hashes ",
++			s.dump_pass, guest, s.draws, targets.c_str(), s.ord, s.bucket, s.emitter,
++			static_cast<unsigned long long>(s.fd_mode ? s.fd_frame : s.frame), s.guest0 - s.frame_guest0, s.seq, s.run);
++		for (int d = 0; d < 2; d++)
++		{
++			std::fprintf(s.dump_idx[d], "%s%s%s\n", tmp, hs.empty() ? "-" : hs.c_str(), d == 0 ? reps.c_str() : "");
++			std::fflush(s.dump_idx[d]);
++		}
 +		s.dump_pass++;
 +	}
 +
-+	for (auto* v : { &g_snaps, &after })
-+		for (auto& x : *v)
-+		{
-+			if (x.buf) vk::get_resource_manager()->dispose(x.buf);
-+			if (x.tmp) vk::get_resource_manager()->dispose(x.tmp);
-+		}
-+	g_snaps.clear();
++	dispose(g_snaps);
++	dispose(after);
 +}
 +
-+void VKGSRender::r2nv_marker(u32 payload, u32 emitter)
++void VKGSRender::r2nv_marker(u32 payload, u32 emitter, u32 seq, u32 fd_frame)
 +{
 +	auto& s = g_nv;
 +	const bool begin = !!(payload >> 31);
-+	const u32 bucket = (payload >> 16) & 0x7FFF, run = payload & 0xFFFF;
++	const u32 bucket = (payload >> 16) & 0x3FFF, run = payload & 0xFFFF;
 +	if (begin)
 +	{
 +		if (s.open)
@@ -31142,9 +31349,22 @@ index 0000000..12f6809
 +			r2nv_run_close(3);
 +		}
 +		s.open = true;
-+		s.bucket = bucket; s.run = run; s.emitter = emitter;
-+		s.draws = 0; s.hash = 0; s.snapped = false; s.split = false;
++		s.bucket = bucket; s.run = run; s.emitter = emitter; s.seq = seq; s.fd_frame = fd_frame;
++		s.ord = s.f_bucket_begun[bucket & 0xFF]++;
++		s.draws = 0; s.hash = 0; s.snapped = false; s.split = false; s.stepping = false;
++		s.guest0 = s.guest_last = rsx::g_r2nv_guest_ends; s.cov = 0;
++		s.hashes.clear(); s.reps.clear();
 +		s.f_runs++;
++		if (vk::r2nv_mode == 2)
++		{
++			if (s.fd_mode) s.sample = !!(payload & (1u << 30));
++			s.f_sampled |= s.sample;
++			if (s.sample && s.step_on && !s.step_done && s.f_diffed < s.max_runs && bucket == s.step_bucket && s.ord == s.step_ord)
++			{
++				s.stepping = true;
++				rsx::g_r2nv_fifo |= 2u; // from the next method on: one backend draw per guest draw
++			}
++		}
 +		return;
 +	}
 +	if (!s.open || s.run != run || s.bucket != bucket)
@@ -31157,6 +31377,7 @@ index 0000000..12f6809
 +	s.f_bucket_runs[bucket & 0xFF]++;
 +	s.f_bucket_draws[bucket & 0xFF] += s.draws;
 +	s.open = false;
++	if (s.stepping) { s.stepping = false; rsx::g_r2nv_fifo &= ~2u; } // a stepped run that was never snapped
 +}
 +
 +void VKGSRender::r2nv_flip()
@@ -31167,10 +31388,11 @@ index 0000000..12f6809
 +		s.f_unbalanced++;
 +		r2nv_run_close(2);
 +		s.open = false;
++		if (s.stepping) { s.stepping = false; rsx::g_r2nv_fifo &= ~2u; }
 +	}
-+	if (vk::r2nv_mode == 2 && s.sample && s.log)
++	if (vk::r2nv_mode == 2 && s.f_sampled && s.log)
 +	{
-+		nv_log("frame %llu: runs %u (unbalanced %u), draws in runs %u of %u (%.0f%%), diffed %u, untouched %u\n",
++		nv_log("frame %llu: runs %u (unbalanced %u), backend draws in runs %u of %u (%.0f%%), diffed %u, untouched %u\n",
 +			static_cast<unsigned long long>(s.frame), s.f_runs, s.f_unbalanced, s.f_run_draws, s.f_draws,
 +			s.f_draws ? 100.0 * s.f_run_draws / s.f_draws : 0.0, s.f_diffed, s.f_untouched);
 +		std::string b = "  by bucket (runs/draws):";
@@ -31181,11 +31403,14 @@ index 0000000..12f6809
 +		std::fflush(s.log);
 +	}
 +	s.frame++;
++	s.frame_guest0 = rsx::g_r2nv_guest_ends;
 +	s.f_runs = s.f_unbalanced = s.f_draws = s.f_run_draws = s.f_diffed = s.f_untouched = 0;
 +	std::memset(s.f_bucket_runs, 0, sizeof(s.f_bucket_runs));
 +	std::memset(s.f_bucket_draws, 0, sizeof(s.f_bucket_draws));
++	std::memset(s.f_bucket_begun, 0, sizeof(s.f_bucket_begun));
 +	s.sample = false;
-+	if (vk::r2nv_mode == 2)
++	s.f_sampled = false;
++	if (vk::r2nv_mode == 2 && !s.fd_mode)
 +	{
 +		const auto now = std::chrono::steady_clock::now();
 +		if (!s.started || now - s.last >= std::chrono::seconds(s.every_s))
@@ -31195,6 +31420,7 @@ index 0000000..12f6809
 +			s.started = true;
 +			s.last = now;
 +		}
++		rsx::g_r2nv_fifo = s.sample ? 1u : 0u; // count guest draws in the oracle frame only
 +	}
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2NativePass.cpp b/rpcs3/Emu/RSX/VK/VKR2NativePass.cpp
@@ -31910,10 +32136,10 @@ index 0000000..f31b372
 +)GLSL";
 diff --git a/rpcs3/Emu/RSX/VK/VKR2PassDump.cpp b/rpcs3/Emu/RSX/VK/VKR2PassDump.cpp
 new file mode 100644
-index 0000000..97779ba
+index 0000000..6151dfb
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2PassDump.cpp
-@@ -0,0 +1,623 @@
+@@ -0,0 +1,633 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +//
 +// Pass-by-pass capture of the RPCS3 Vulkan renderer, the counterpart of the native draw engine's
@@ -32249,7 +32475,7 @@ index 0000000..97779ba
 +
 +// R2PORT: also used by the R2_NATIVE=shadow oracle (VKR2Native.cpp). true = the copy is recorded into buf.
 +bool VKGSRender::r2pd_record_raw(vk::viewable_image* img, u32 max_w, u32 max_h, std::unique_ptr<vk::viewable_image>& tmp,
-+	std::unique_ptr<vk::buffer>& out, VkFormat& fmt, u32& out_w, u32& out_h, bool& depth)
++	std::unique_ptr<vk::buffer>& out, VkFormat& fmt, u32& out_w, u32& out_h, bool& depth, std::unique_ptr<vk::buffer>* stencil)
 +{
 +	if (!img || !img->value) return false;
 +	auto& cmd = *m_current_command_buffer;
@@ -32309,6 +32535,16 @@ index 0000000..97779ba
 +	region.imageSubresource = { static_cast<VkImageAspectFlags>(depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 0, 1 };
 +	region.imageExtent = { out_w, out_h, 1 };
 +	vkCmdCopyImageToBuffer(cmd, src->value, src->current_layout, out->value, 1, &region);
++	if (stencil && depth && (src->aspect() & VK_IMAGE_ASPECT_STENCIL_BIT))
++	{
++		// R2_NATIVE oracle: the stencil aspect, 1 byte per texel
++		*stencil = std::make_unique<vk::buffer>(*m_device, static_cast<u64>(out_w) * out_h,
++			m_device->get_memory_mapping().host_visible_coherent,
++			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
++			VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, VMM_ALLOCATION_POOL_UNDEFINED);
++		region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
++		vkCmdCopyImageToBuffer(cmd, src->value, src->current_layout, (*stencil)->value, 1, &region);
++	}
 +	src->pop_layout(cmd);
 +	r2pd_barrier(cmd);
 +	return true;
