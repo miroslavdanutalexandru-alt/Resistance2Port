@@ -16790,18 +16790,19 @@ index 1283f5d..51d37bf 100644
  		g_num_processed_frames = 0;
  		g_num_total_frames = 0;
 diff --git a/rpcs3/Emu/RSX/VK/VKOverlays.cpp b/rpcs3/Emu/RSX/VK/VKOverlays.cpp
-index 2a00549..4f57115 100644
+index 2a00549..34f1794 100644
 --- a/rpcs3/Emu/RSX/VK/VKOverlays.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKOverlays.cpp
-@@ -4,6 +4,7 @@
+@@ -4,6 +4,8 @@
  #include "VKResourceManager.h"
  #include "VKRenderPass.h"
  #include "VKPipelineCompiler.h"
 +#include "VKR2PcExtras.h" // R2PORT PC extras
++#include "vkutils/data_heap.h"
  
  #include "vkutils/image.h"
  #include "vkutils/image_helpers.h"
-@@ -258,6 +259,7 @@ namespace vk
+@@ -258,6 +260,7 @@ namespace vk
  	{
  		// This call clobbers dynamic state
  		cmd.flags |= vk::command_buffer::cb_reload_dynamic_state;
@@ -16809,7 +16810,7 @@ index 2a00549..4f57115 100644
  
  		auto program = load_program(cmd, render_pass, src);
  		set_up_viewport(cmd, viewport.x1, viewport.y1, viewport.width(), viewport.height());
-@@ -894,6 +896,7 @@ namespace vk
+@@ -894,6 +897,7 @@ namespace vk
  			{ "%set_decorator", "set=0" },
  		};
  		fs_src = fmt::replace_all(fs_src, repl_list);
@@ -16817,7 +16818,47 @@ index 2a00549..4f57115 100644
  
  		renderpass_config.set_depth_mask(false);
  		renderpass_config.set_color_mask(0, true, true, true, true);
-@@ -943,6 +946,7 @@ namespace vk
+@@ -925,6 +929,39 @@ namespace vk
+ 		vkCmdPushConstants(cmd, program->layout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, fragment_push_constants_size, config.data);
+ 	}
+ 
++	// Remaster colour LUT (VKR2PcExtras r2pc_lut_pixels): uploaded once as a 256x16 BGRA8 image on first use; kept for the
++	// process lifetime (never freed: the device outlives every present).
++	static vk::image_view* r2pc_lut_view(vk::command_buffer& cmd)
++	{
++		static vk::image_view* view = nullptr;
++		static bool tried = false;
++		if (view || tried) return view;
++		tried = true;
++		const unsigned char* px = r2pc_lut_pixels();
++		if (!px) return nullptr;
++		auto& dev = cmd.get_command_pool().get_owner();
++		auto* tex = new vk::image(dev, dev.get_memory_mapping().device_local, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
++			VK_IMAGE_TYPE_2D, VK_FORMAT_B8G8R8A8_UNORM, 256, 16, 1, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
++			VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 0, VMM_ALLOCATION_POOL_UNDEFINED);
++		auto& upload_heap = *vk::get_upload_heap();
++		const u32 data_size = 256 * 16 * 4;
++		const auto offset = upload_heap.alloc<512>(data_size);
++		std::memcpy(upload_heap.map(offset, data_size), px, data_size);
++		upload_heap.unmap();
++		const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
++		VkBufferImageCopy region{};
++		region.bufferOffset = offset;
++		region.bufferRowLength = 256;
++		region.bufferImageHeight = 16;
++		region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
++		region.imageExtent = { 256u, 16u, 1u };
++		change_image_layout(cmd, tex, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, range);
++		vkCmdCopyBufferToImage(cmd, upload_heap.heap->value, tex->value, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
++		change_image_layout(cmd, tex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, range);
++		view = new vk::image_view(dev, tex);
++		return view;
++	}
++
+ 	void video_out_calibration_pass::run(vk::command_buffer& cmd, const areau& viewport, vk::framebuffer* target,
+ 		const rsx::simple_array<vk::viewable_image*>& src, f32 gamma, bool limited_rgb,
+ 		bool stereo_enabled, VkRenderPass render_pass)
+@@ -943,6 +980,7 @@ namespace vk
  			std::memcpy(config.left_anaglyph_matrix[i].rgba, matrices.left[i].rgb, sizeof(matrices.left[i].rgb));
  			std::memcpy(config.right_anaglyph_matrix[i].rgba, matrices.right[i].rgb, sizeof(matrices.right[i].rgb));
  		}
@@ -16825,6 +16866,20 @@ index 2a00549..4f57115 100644
  
  		std::vector<vk::image_view*> views;
  		views.reserve(2);
+@@ -953,9 +991,12 @@ namespace vk
+ 			views.push_back(img->get_view(rsx::default_remap_vector.with_encoding(VK_REMAP_IDENTITY)));
+ 		}
+ 
++		vk::image_view* lut = (config.stereo_display_mode == 0 && views.size() < 2) ? r2pc_lut_view(cmd) : nullptr; // remaster colour LUT
++		if (config.stereo_display_mode == 0) config.right_anaglyph_matrix[2].rgba[0] = lut ? 1.f : 0.f;
++
+ 		if (views.size() < 2)
+ 		{
+-			views.push_back(vk::null_image_view(cmd, VK_IMAGE_VIEW_TYPE_2D));
++			views.push_back(lut ? lut : vk::null_image_view(cmd, VK_IMAGE_VIEW_TYPE_2D));
+ 		}
+ 
+ 		overlay_pass::run(cmd, viewport, target, views, render_pass);
 diff --git a/rpcs3/Emu/RSX/VK/VKPipelineCompiler.cpp b/rpcs3/Emu/RSX/VK/VKPipelineCompiler.cpp
 index 90e24e0..db4e31c 100644
 --- a/rpcs3/Emu/RSX/VK/VKPipelineCompiler.cpp
@@ -31985,10 +32040,10 @@ index 0000000..268ccb4
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp b/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp
 new file mode 100644
-index 0000000..d0acf5b
+index 0000000..11965d5
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp
-@@ -0,0 +1,564 @@
+@@ -0,0 +1,633 @@
 +// R2PORT PC extras (not upstream RPCS3): HDR output, colour-blind filter, NVIDIA Reflex.
 +//
 +//  * HDR (R2_HDR=0 / auto / 1 HDR10 / scrgb, R2_HDR_PAPER nits, R2_HDR_PEAK nits, R2_HDR_SAT 0..2;
@@ -32216,9 +32271,67 @@ index 0000000..d0acf5b
 +	}
 +}
 +
++// Remaster colour grading (R2_LUT / R3_LUT = <name>, default off = the PS3 look): luts\\<name>.cube (a .cube 3D LUT,
++// LUT_3D_SIZE 2..64, domain 0..1) resampled to 16^3, *_LUT_MIX 0..100 (default 100) blended with identity. Read once.
++// The present pass (video_out_calibration_pass) gets it as a 256x16 texture in its second (stereo) sampler slot and
++// grades the picture before the colour-blind filter / HDR. Off: nothing loaded, the present path is unchanged.
++extern "C" const unsigned char* r2pc_lut_pixels(void)
++{
++	static std::vector<unsigned char> px;
++	static std::once_flag once;
++	std::call_once(once, []
++	{
++		const char* e = penv("LUT");
++		if (!e || !std::strcmp(e, "0") || !_stricmp(e, "off")) return;
++		char path[512];
++		std::snprintf(path, sizeof(path), "luts\\%s%s", e, std::strchr(e, '.') ? "" : ".cube");
++		FILE* f = std::fopen(path, "r");
++		if (!f) { log("colour LUT: %s not found; off", path); return; }
++		std::vector<float> src;
++		int n = 0;
++		char ln[256];
++		while (std::fgets(ln, sizeof(ln), f))
++		{
++			const char* q = ln;
++			while (*q == ' ' || *q == '\t') q++;
++			if (!std::strncmp(q, "LUT_3D_SIZE", 11)) { n = std::atoi(q + 11); if (n < 2 || n > 64) { n = 0; break; } continue; }
++			if (!*q || *q == '#' || (*q >= 'A' && *q <= 'Z') || !n) continue;
++			float r, g, b;
++			if (std::sscanf(q, "%f %f %f", &r, &g, &b) == 3) { src.push_back(r); src.push_back(g); src.push_back(b); }
++		}
++		std::fclose(f);
++		if (!n || src.size() != static_cast<size_t>(n) * n * n * 3) { log("colour LUT: %s is not a 3D .cube LUT; off", path); return; }
++		float mix = 1.f;
++		if (const char* m = penv("LUT_MIX")) mix = std::min(1.f, std::max(0.f, static_cast<float>(std::atof(m)) / 100.f));
++		px.assign(256 * 16 * 4, 255);
++		for (int z = 0; z < 16; z++) for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++)
++		{
++			const float qv[3] = { x / 15.f * (n - 1), y / 15.f * (n - 1), z / 15.f * (n - 1) };
++			int i0[3], i1[3]; float t[3];
++			for (int a = 0; a < 3; a++) { i0[a] = std::min(static_cast<int>(qv[a]), n - 2); i1[a] = i0[a] + 1; t[a] = qv[a] - i0[a]; }
++			float o[3] = {};
++			for (int k = 0; k < 8; k++) // .cube order: red fastest, then green, then blue
++			{
++				const int xi = (k & 1) ? i1[0] : i0[0], yi = (k & 2) ? i1[1] : i0[1], zi = (k & 4) ? i1[2] : i0[2];
++				const float w = ((k & 1) ? t[0] : 1 - t[0]) * ((k & 2) ? t[1] : 1 - t[1]) * ((k & 4) ? t[2] : 1 - t[2]);
++				for (int ch = 0; ch < 3; ch++) o[ch] += w * src[3 * ((zi * n + yi) * n + xi) + ch];
++			}
++			const float id[3] = { x / 15.f, y / 15.f, z / 15.f };
++			unsigned char* d = &px[4 * (y * 256 + z * 16 + x)];
++			for (int ch = 0; ch < 3; ch++)
++			{
++				const float v = std::min(1.f, std::max(0.f, id[ch] + (o[ch] - id[ch]) * mix));
++				d[2 - ch] = static_cast<unsigned char>(v * 255.f + 0.5f); // BGRA
++			}
++		}
++		std::fprintf(stderr, "[pcx-vk] colour LUT: %s, mix %.0f%%\n", path, mix * 100.f);
++	});
++	return px.empty() ? nullptr : px.data();
++}
++
 +extern "C" int r2pc_post_active(void)
 +{
-+	return g_pc_hdr_active || g_pc_cvd_mode;
++	return g_pc_hdr_active || g_pc_cvd_mode || r2pc_lut_pixels() != nullptr;
 +}
 +
 +// R2PORT (perf): R2_REFLEX_SLEEP_AUTO (default on; 0 = off, N >= 100 = threshold in us, 1 = 2000). Reflex times the
@@ -32512,6 +32625,16 @@ index 0000000..d0acf5b
 +	return mix(l * 12.92, 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), l));
 +}
 +)") + r2hdr::glsl() + R"(
++vec3 r2pc_lutf(ivec3 i) { return texelFetch(fs1, ivec2(i.x + i.z * 16, i.y), 0).rgb; }
++vec3 r2pc_lut(vec3 c)
++{
++	vec3 p = clamp(c, 0.0, 1.0) * 15.0;
++	ivec3 i = min(ivec3(p), ivec3(14));
++	vec3 f = p - vec3(i);
++	vec3 a = mix(mix(r2pc_lutf(i), r2pc_lutf(i + ivec3(1, 0, 0)), f.x), mix(r2pc_lutf(i + ivec3(0, 1, 0)), r2pc_lutf(i + ivec3(1, 1, 0)), f.x), f.y);
++	vec3 b = mix(mix(r2pc_lutf(i + ivec3(0, 0, 1)), r2pc_lutf(i + ivec3(1, 0, 1)), f.x), mix(r2pc_lutf(i + ivec3(0, 1, 1)), r2pc_lutf(i + ivec3(1, 1, 1)), f.x), f.y);
++	return mix(a, b, f.z);
++}
 +vec4 r2pc_post(vec4 o)
 +{
 +	if (stereo_display_mode != STEREO_MODE_DISABLED) return o;
@@ -32521,6 +32644,7 @@ index 0000000..d0acf5b
 +	if (hdr > 0 && right_anaglyph_matrix[1].z > 1.5) // R3 #13: *_HDR_SANITIZE, bit test (*_HDR_FIX)
 +		c = mix(c, vec3(0.0), greaterThan(floatBitsToUint(c) & uvec3(0x7FFFFFFFu), uvec3(0x7F800000u)));
 +	else if (hdr > 0 && right_anaglyph_matrix[1].z > 0.5) c = mix(c, vec3(0.0), isnan(c)); // R3 #13: *_HDR_SANITIZE
++	if (right_anaglyph_matrix[2].x > 0.5) c = r2pc_lut(c); // remaster colour LUT (fs1 = the 256x16 LUT)
 +	if (cvd > 0) c = r2pc_cvd(c, cvd);
 +	if (hdr > 0) c = r2pc_hdr(c, gl_FragCoord.xy, hdr, right_anaglyph_matrix[1].x, right_anaglyph_matrix[1].y, right_anaglyph_matrix[0].z);
 +	return vec4(c, o.a);
@@ -32555,10 +32679,10 @@ index 0000000..d0acf5b
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2PcExtras.h b/rpcs3/Emu/RSX/VK/VKR2PcExtras.h
 new file mode 100644
-index 0000000..f545eb3
+index 0000000..536c08e
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2PcExtras.h
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,30 @@
 +// R2PORT PC extras: HDR output, colour-blind filter and NVIDIA Reflex for the Vulkan present path.
 +// All of it is off unless asked for (R2_HDR / R2_COLORBLIND / R2_REFLEX, or the R3_ names).
 +#pragma once
@@ -32573,6 +32697,7 @@ index 0000000..f545eb3
 +	extern volatile int g_pc_reflex_active; // VK_NV_low_latency2 sleep mode is on
 +	extern volatile int g_pc_antilag_active; // AMD Anti-Lag 2 (VK_AMD_anti_lag) is on
 +	int r2pc_post_active(void);             // the final pass must run the PC post code
++	const unsigned char* r2pc_lut_pixels(void); // remaster colour LUT (*_LUT): 256x16 BGRA8 (16 slices of 16x16, blue = slice), or null = off
 +	void r2pc_reflex_sleep(void);           // the game's frame start (Reflex sleep); no-op when off
 +	void r2pc_latency_render(int ev);       // RSX thread: 0 draw, 1 before present, 2 after present (Reflex markers / Anti-Lag 2)
 +}

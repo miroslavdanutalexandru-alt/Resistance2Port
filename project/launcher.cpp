@@ -1198,6 +1198,20 @@ static void register_pc_options()
                "little more. Smaller: tighter sound, but may crackle on a busy CPU.",
                "PORT_AUDIO_BUFFER_MS", { {"Auto", ""}, {"80 ms", "80"}, {"100 ms", "100"}, {"150 ms", "150"},
                                          {"200 ms", "200"} }, 0);
+    add_option(SEC_PC, "spatial", "Headphone 3D audio",
+               "Remaster option, off by default. Sends the game's 7.1 mix to Windows Spatial Sound (eight static bed "
+               "channels), so Windows Sonic for Headphones, Dolby Atmos or DTS Headphone:X turn it into 3D sound on "
+               "headphones. Turn a spatial format on first: Windows Sound settings > your headphones > Spatial "
+               "sound. Without one the port logs it and plays the normal output. Off = the normal stereo/surround "
+               "output.",
+               "PORT_SPATIAL_AUDIO", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "fullrange", "Full dynamic range",
+               "Remaster option, off by default. The games have no compressor of their own; the port's safety "
+               "limiter pulls the volume down whenever the mix would clip and lets it come back over about 0.3 s, so "
+               "big explosions pump. On gives the whole mix 6 dB of headroom first, so loud and quiet parts keep "
+               "their original distance and the limiter only catches rare peaks. Sound is quieter overall: turn "
+               "Windows or your amplifier up to match.",
+               "PORT_AUDIO_FULL_RANGE", { {"Off", ""}, {"On", "1"} }, 0);
     // cellAudio.c audio_mix_one_block (ps3emu/port_pc_extras.h pcx_audio_apply); also F9 > More PC Options
     add_option(SEC_PC, "volume", "Master volume",
                "All game sound, on top of the game's own volume options (also in game: F9).",
@@ -1314,6 +1328,12 @@ static void register_pc_options()
                "Cons: the first start of a modded level takes a moment to build the patched archive (kept in "
                "mods\\.cache). The replaced files are listed in logs\\run.log.",
                "R2_MODS", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "adtrig", "DualSense adaptive triggers",
+               "Remaster option, off by default, DualSense (PS5 controller) only, SDL3 controller support. During "
+               "play R2 (fire) gets a resistance wall halfway down and L2 (zoom / alt-fire) a light resistance. "
+               "Menus, pause, photo mode, loading and leaving the game clear it within a quarter second; other "
+               "controllers are not touched. Off = normal triggers.",
+               "PAD_ADAPTIVE_TRIGGERS", { {"Off", ""}, {"On", "1"} }, 0);
     // cellAvconfExt.c / r2rsx_bridge.cpp: the PS3 video-out gamma (out = in^g)
     add_option(SEC_PC, "gamma", "Brightness",
                "Display gamma applied to the final picture (HUD included), on top of the game's own brightness "
@@ -1435,6 +1455,12 @@ static void register_input_options()
     add_option(SEC_INPUT, "gyrocal", "Gyro calibration",
                "Learns the gyro's resting drift when a controller connects (keep it still for a second).",
                "PAD_GYRO_CALIBRATE", { {"On connect", ""}, {"Off", "0"} }, 0);
+    add_option(SEC_INPUT, "sixaxis", "Sixaxis motion (tilt / shake prompts)",
+               "Remaster option, off by default. Sends the controller's real motion sensors to the game as a PS3 "
+               "Sixaxis (tilt, shake, turn), so the game's own motion prompts work on a DualShock 4, DualSense, "
+               "Switch Pro, Joy-Con or Steam Deck (SDL3 controller support). Off = the controller reports lying "
+               "still, as before. Separate from Gyro aiming.",
+               "PAD_SIXAXIS", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_INPUT, "lightbar", "Light bar",
                "DualShock 4 / DualSense light bar in the player's colour (player 1 blue, player 2 red).",
                "PAD_LIGHTBAR", { {"Player colour", ""}, {"Off", "0"} }, 0);
@@ -2036,7 +2062,7 @@ static int g_drag = 0;                   // slider being dragged
 // toggles
 enum { TG_INVERT = 1 };
 // buttons
-enum { BT_RESET_CTL = 1, BT_RESET_GFX, BT_FOLDER, BT_LOGS, BT_WEB, BT_CONTROLS_TXT, BT_SAVES, BT_SHOTS, BT_RESET_ALL, BT_REBUILD_SHADERS, BT_REPORT, BT_DECK };
+enum { BT_RESET_CTL = 1, BT_RESET_GFX, BT_FOLDER, BT_LOGS, BT_WEB, BT_CONTROLS_TXT, BT_SAVES, BT_SHOTS, BT_RESET_ALL, BT_REBUILD_SHADERS, BT_REPORT, BT_DECK, BT_HANDHELD };
 // key capture
 static int g_cap_a = -1, g_cap_k = -1;   // action/slot being captured (-2 = mouse release key)
 static std::wstring g_toast, g_toast_sub; static DWORD g_toast_until = 0;
@@ -2185,6 +2211,19 @@ static void layout_recommend_panel(float x, float& y, float w)
     deco(D_LABEL_DIM, RectF(x + SF(468), y, w - SF(468), SF(36)),
          differs_from_recommended() ? "Your settings differ from the recommendation." : "Using the recommended settings.");
     y = top + SF(150) + SF(22);
+}
+
+// Graphics > PC REMASTER (launcher_cats.inc): the handheld preset button under the remaster rows
+static void layout_remaster_graphics_buttons(float x, float& y, float w)
+{
+    (void)w;
+    Widget& bh = add(W_BUTTON, RectF(x, y, SF(250), SF(36)), BT_HANDHELD);
+    bh.title = "Preset: Handheld 800p";
+    bh.help = "Remaster preset for any handheld PC (Steam Deck, ROG Ally, Legion Go...): 1280 x 800 window, FSR 3.1 "
+              "Quality (the scene at 67% of 720p, rebuilt by FSR), the low quality tier, 150% UI, Xbox prompts and "
+              "a choice of 60 fps (60 Hz screen) or 40 fps (40 Hz mode, longer battery). It only changes settings "
+              "that already exist; Auto-detect undoes it.";
+    y += SF(44);
 }
 
 // ---- Trophies page (launcher_trophies.inc): the game's trophy list and icons (its TROPHY.TRP, from gamefiles) and
@@ -2829,6 +2868,24 @@ static void deck_preset()
     save_settings();
     toast("Steam Deck preset: " + g_rec_desc + ", 40 fps, 1280 x 800, UI 150%");
 }
+// Remaster: handheld preset (any handheld PC): the Deck preset's choices, then FSR 3.1 Quality at the 720p render
+// resolution and 60 or 40 fps. Uses existing settings only.
+static void handheld_preset()
+{
+    const int r = MessageBoxA(g_hw, "Handheld preset (1280 x 800, FSR 3.1 Quality).\n\nYes = 60 fps (60 Hz screen).\n"
+                              "No = 40 fps (40 Hz mode, longer battery life).", "Preset: Handheld 800p",
+                              MB_YESNOCANCEL | MB_ICONQUESTION);
+    if (r == IDCANCEL) return;
+    g_force_deck = true;
+    detect_hardware(g_cmd);
+    g_force_deck = false;
+    deck_defaults(true);
+    pick(S_RES, "1"); pick(S_FSR, "1"); pick(S_UPSCALE, "0.667"); pick(S_FPS, r == IDYES ? "60" : "40");
+    for (auto& s : g_set) s.sel = s.def;
+    save_settings();
+    toast("Handheld preset: " + g_rec_desc + ", FSR 3.1 Quality, " + (r == IDYES ? "60" : "40") +
+          " fps, 1280 x 800, UI 150%");
+}
 static void restore_graphics()
 {
     detect_hardware(g_cmd);
@@ -3278,6 +3335,7 @@ static void click(int i, float x, float y)
                             MB_YESNO | MB_ICONQUESTION) == IDYES) { ctl_defaults(); ctl_save(); toast("Controls restored to their defaults."); }
         } else if (w.id == BT_RESET_GFX) restore_graphics();
         else if (w.id == BT_DECK) deck_preset();
+        else if (w.id == BT_HANDHELD) handheld_preset();
         else if (w.id == BT_FOLDER) ShellExecuteA(g_hw, "open", g_dir, NULL, NULL, SW_SHOWNORMAL);
         else if (w.id == BT_REPORT) port_report_ui(g_hw);
         else if (w.id == BT_LOGS) { CreateDirectoryA(path_of("logs").c_str(), NULL);
