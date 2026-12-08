@@ -18,6 +18,9 @@
  *                         word-oracle records <R2_FIFO_DIFF dir>\ncs_f<frame>.txt for the bucket 2/4 tie runs
  *                         (NATIVE_RE §9.8 2a/2b; checked by tools\diag\word_oracle.py)
  *   R2_NATIVE_BUCKETS=<list>   optional: only these bucket ids, e.g. "0x11,0x12,0x42-0x4B" (default all)
+ *   R2_NATIVE_RECORD=<dir>     shadow: records for every tie run (implies R2_NATIVE_EMIT), keyed by an own seq
+ *                         0x80000000 | n that the markers carry (cap = 1) instead of the FIFO-diff seq; the RSX side keeps
+ *                         those of the cpu-replay capture frame (NATIVE_RE §9.10). The ncs_f text still uses the FIFO-diff seq.
  *
  * The markers take 36 bytes of the command buffer per run. When the space between current and end is short they
  * are skipped (never the guest's reserve callback): the end marker only follows a written begin marker.
@@ -28,6 +31,7 @@
 #include <cstdio>
 #include <cstdarg>
 #include <mutex>
+#include <atomic>
 #include <string>
 #include <vector>
 #include <map>
@@ -39,6 +43,8 @@ extern "C" int g_r2nv_on;
 int g_r2nv_on = 0;
 static int g_r2nv_shadow = 0;   /* R2_NATIVE=shadow: also write the S2a ncs_f<frame>.txt word-oracle records */
 static int g_r2nv_emit = 0;     /* + R2_NATIVE_EMIT=1: also hand the records to the RSX side (r2nv_push_run, r2_native_rec.h) */
+static int g_r2nv_record = 0;   /* + R2_NATIVE_RECORD=<dir>: records for every run, own seq (the RSX keeps the capture frame's) */
+static std::atomic<uint32_t> g_rec_seq{0};
 
 namespace {
 
@@ -98,6 +104,7 @@ struct Init {
         g_r2nv_on = 1;
         g_r2nv_shadow = !_stricmp(e, "shadow");
         if (const char* m = getenv("R2_NATIVE_EMIT")) g_r2nv_emit = g_r2nv_shadow && *m && *m != '0';
+        if (const char* r = getenv("R2_NATIVE_RECORD")) if (g_r2nv_shadow && *r) g_r2nv_record = g_r2nv_emit = 1;
     }
 } s_init;
 
@@ -220,13 +227,13 @@ void ncs_fp(NcsState& st, uint32_t fp, uint32_t& fp_cur)
     else st.reg[0x08E4] = ld32(fp + 0xC);
 }
 
-void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, uint32_t frame)
+void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, uint32_t frame, uint32_t seq_rec)
 {
     const uint32_t emitter = ld32(opd), toc = ld32(opd + 4);
     const uint32_t recs = (uint32_t)ctx->gpr[3], n = (uint32_t)ctx->gpr[4];
     static std::mutex mu;   /* 005A6458 single-threaded is unverified */
     std::lock_guard<std::mutex> lk(mu);
-    ncs_open(frame);
+    if (seq) ncs_open(frame);   /* seq 0: R2_NATIVE_RECORD outside a FIFO-diff capture frame, records only */
     std::string body;
     uint32_t draws = 0;
     static std::vector<r2nv_ndraw> nd;   /* R2_NATIVE_EMIT: the same draws as records */
@@ -383,8 +390,8 @@ void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, 
             }
         }
     }
-    if (g_r2nv_emit) r2nv_push_run(seq, nd.data(), (uint32_t)nd.size());
-    if (!g_ncs.f) return;
+    if (g_r2nv_emit) r2nv_push_run(seq_rec, nd.data(), (uint32_t)nd.size());
+    if (!seq || !g_ncs.f) return;
     fprintf(g_ncs.f, "run seq %u bucket 0x%02X emitter 0x%08X draws %u\n%s", seq, bucket & 0xFF, emitter, draws, body.c_str());
     fflush(g_ncs.f);
 }
@@ -402,8 +409,9 @@ extern "C" void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint
         const uint32_t run = g_run++ & 0xFFFF;
         const uint32_t emitter = (opd >= 0x10000 && !(opd & 3)) ? ld32(opd) : 0;
         uint32_t fd_frame = 0;
-        const uint32_t seq = g_r2fd_on ? r2fd_cur_seq(&fd_frame) : 0;
-        if (g_r2nv_shadow && seq && emitter == 0x0066B024u && (b == 2 || b == 4)) ncs_bucket2(ctx, bucket, opd, seq, fd_frame);
+        const uint32_t fseq = g_r2fd_on ? r2fd_cur_seq(&fd_frame) : 0;
+        const uint32_t seq = g_r2nv_record ? 0x80000000u | (g_rec_seq++ & 0x7FFFFFFFu) : fseq;
+        if (g_r2nv_shadow && seq && emitter == 0x0066B024u && (b == 2 || b == 4)) ncs_bucket2(ctx, bucket, opd, fseq, fd_frame, seq);
         const uint32_t w[6] = { 0x40000000u | 5u << 18 | 0x0100u, 0x4E415456u, 1u << 31 | (seq ? 1u << 30 : 0u) | bucket << 16 | run,
                                 emitter, seq, fd_frame };
         if (emit(r30, w, 6)) { g_open_bucket = bucket; g_open_run = run; }

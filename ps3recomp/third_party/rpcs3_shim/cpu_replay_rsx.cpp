@@ -69,8 +69,9 @@ namespace cpu_replay_rsx
 		{
 			const char* c = std::getenv("PORT_RSX_CAPTURE");
 			const char* r = std::getenv("PORT_RSX_REPLAY");
+			const char* n = std::getenv("R2_NATIVE_RECORD"); // R2PORT: VKR2Native.cpp record mode (NATIVE_RE §9.10)
 			if (r && *r) return mode::replay;
-			if (c && *c) return mode::capture;
+			if ((c && *c) || (n && *n)) return mode::capture;
 			return mode::off;
 		}
 
@@ -389,7 +390,19 @@ namespace cpu_replay_rsx
 
 		if (s_path.empty())
 		{
-			s_path = resolve_capture_path(std::getenv("PORT_RSX_CAPTURE"));
+			const char* c = std::getenv("PORT_RSX_CAPTURE");
+			if (c && *c) s_path = resolve_capture_path(c);
+			else
+			{
+				// R2_NATIVE_RECORD=<dir>: <dir>\rsx_capture.rprx, one frame, at flip R2_NATIVE_RECORD_AT (default 3600) or on
+				// Ctrl+Shift+F8 / <file>.go; VKR2Native.cpp writes the native records of that frame to <dir>\r2nv_records.bin
+				std::string d = std::getenv("R2_NATIVE_RECORD");
+				if (d.back() != '\\' && d.back() != '/') d += '\\';
+				s_path = resolve_capture_path(d.c_str());
+				s_cap_frames = 1;
+				s_cap_at = 3600;
+				if (const char* e = std::getenv("R2_NATIVE_RECORD_AT")) s_cap_at = std::atoll(e);
+			}
 			s_go = s_path + ".go";
 			if (const char* e = std::getenv("PORT_RSX_CAPTURE_FRAMES")) s_cap_frames = std::clamp<u32>(static_cast<u32>(std::atoi(e)), 1, 120);
 			if (const char* e = std::getenv("PORT_RSX_CAPTURE_AT_FRAME")) s_cap_at = std::atoll(e);
@@ -401,6 +414,8 @@ namespace cpu_replay_rsx
 
 // Hook: end of r2rsx_context_allocate (libs/video/rpcs3_bridge/r2rsx_bridge.cpp). Returns at once unless
 // PORT_RSX_REPLAY is set; otherwise replays and terminates the process.
+extern "C" void r2nv_replay_done(); // VKR2Native.cpp: flush the R2_NATIVE oracle's files before TerminateProcess
+
 extern "C" void cpu_replay_rsx_replay(uint32_t /*dma_control_ea*/)
 {
 	using namespace cpu_replay_rsx;
@@ -703,6 +718,7 @@ extern "C" void cpu_replay_rsx_replay(uint32_t /*dma_control_ea*/)
 	std::fflush(stdout);
 	std::fprintf(stderr, "[cpu-replay] rsx: replay done -> %s\n", txt.c_str());
 	std::fflush(stderr);
+	r2nv_replay_done();
 	TerminateProcess(GetCurrentProcess(), 0);
 	for (;;) Sleep(1000);
 }
