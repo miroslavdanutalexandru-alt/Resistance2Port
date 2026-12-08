@@ -882,6 +882,12 @@ static void register_testing_options()
                "is steady (or 3 seconds without big hitches), and never blends across a long hitch "
                "(it starts fresh instead), as NVIDIA's guide asks. Off: the old behaviour.",
                "R2_DLSS_FG_BASE_GATE", on_off0, 0);
+    // VKR2FrameGen.cpp fg_create_swapchain / fg_destroy_swapchain: R2_DLSS_FG_RECREATE_OFF
+    add_option(SEC_PC, "t_fg_recreate_off", "Frame Generation: off while the window or display mode changes",
+               "NVIDIA's DLSS Frame Generation guide asks games to switch it off before the swapchain is rebuilt "
+               "(window resize, fullscreen or HDR switch); it was left on. On: DLSS Frame Generation is switched off "
+               "for the rebuild and back on with the next frame. Off: the old behaviour.",
+               "R2_DLSS_FG_RECREATE_OFF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKVertexProgram.cpp (patch): R2_WATER_SPIKE_GUARD / R2_WATER_SPIKE_HMAX
     add_option(SEC_PC, "t_water_spike", "Water streak fix  (SRPA Station Igloo)",
                "The water near the big machine at the start of the game showed tall see-through streaks running up "
