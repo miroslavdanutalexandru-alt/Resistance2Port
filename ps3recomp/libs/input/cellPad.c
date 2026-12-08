@@ -656,6 +656,8 @@ volatile unsigned long long g_kbm_mouse_abs = 0;     /* total mouse travel, coun
 volatile unsigned long long g_port_play_ms = 0;   /* v162: last tick the in-play look code ran (stubs.cpp) */
 volatile long g_port_frame_no = 0;   /* game frames (the title's limiter hook counts them; 0 = not counted) */
 volatile int g_port_pause_ui = 0;   /* v162c: the pause menu loaded its text (stubs.cpp); cleared when play resumes */
+/* stubs.cpp stamps this every gameplay frame (the hero update); pad_sdl3.c PAD_ADAPTIVE_TRIGGERS uses it. */
+volatile unsigned long long g_port_play_ms = 0;
 volatile double g_port_view_fov = 82.0;   /* v190e: the player's view FOV (stubs.cpp port_fov_note) */
 volatile int g_port_space_start = 0;   /* v160v: set by stubs.cpp while a level intro card waits for Start */
 volatile int g_port_use_kbm = 0;              /* an INTERACT key is held */

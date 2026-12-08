@@ -1752,8 +1752,10 @@ static void r2_note_kbm_layout(uint32_t slot)
     if (!opts || opts >= 0xF0000000u) return;
     port_note_layout(opts);
 }
+extern "C" volatile unsigned long long g_port_play_ms;   /* cellPad.c: PAD_ADAPTIVE_TRIGGERS */
 extern "C" void r2_mouselook_pre(ppu_context* ctx, uint32_t hero, uint32_t slot, uint32_t sp)
 {
+    g_port_play_ms = GetTickCount64();
     aim_assist_apply(hero, slot);
     if (hero) r2_note_kbm_layout(slot);
     s_r2ml_hero = 0;
