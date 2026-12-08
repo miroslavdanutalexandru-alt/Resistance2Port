@@ -405,6 +405,17 @@ static void register_testing_options()
                "the target (30 fps at 60), every frame two refreshes and two physics steps as on the PS3, and goes back "
                "to the full rate after 2 seconds with room to spare. Off: the old behaviour.",
                "R2_PACE_LOCK", on_off0, 0);
+    // ppu_loader.cpp ps3_indirect_call: one-flag fast dispatch (PPU_ICALL_FAST) and 2-way hit cache (PPU_ICALL_2WAY)
+    add_option(SEC_PC, "t_icall_fast", "Faster game function calls  (performance)",
+               "The game code calls about 9,000 of its functions a frame through tables. Each such call used to "
+               "check about 15 debugging switches first. On: the switches are checked once at start-up and the "
+               "call goes straight to the function. Same functions are called. Off: the old behaviour.",
+               "PPU_ICALL_FAST", on_off0, 0);
+    add_option(SEC_PC, "t_icall_2way", "Game function call cache with two slots  (performance)",
+               "Each game thread remembers the functions it called recently. On: every cache slot holds two "
+               "functions, so two often-used functions no longer push each other out and the long search runs "
+               "less often. Same functions are called. Off: one function per slot (old).",
+               "PPU_ICALL_2WAY", on_off0, 0);
     // ProgramStateCache.h / VKPipelineCompiler.cpp R2_PIPE_KEY_NORM (one pipeline per draw state that renders the same)
     add_option(SEC_PC, "t_pipe_norm", "Fewer shader freezes  (pipeline sharing)",
                "Short freezes the first time a scene, enemy or effect shows up. Many of the graphics pipelines built "
