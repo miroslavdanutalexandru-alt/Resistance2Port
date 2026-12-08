@@ -1423,7 +1423,12 @@ static void r2_gov_hostwait(int floors, uint64_t ticks)
  * on time can still wait up to the next refresh inside the game (present back-pressure; a window at the
  * refresh rate reads "saturated" and counts as fixed too), so there a miss
  * needs the work to pass the slot by half a refresh; a frame that really missed waits a whole refresh
- * more. With VRR effective, or not measured, FIFO does not hold frames under the refresh: no margin. */
+ * more. With VRR effective, or not measured, FIFO does not hold frames under the refresh: no margin.
+ * R2_PACE_LOCK_FG (default on; 0 = old): off while frame generation runs. Its Reflex cap (DLSS-G) or pacer
+ * (FSR 3) sets the base rate at ~0.95 x refresh / 2 (35.1 ms at 60 Hz); the lock's 1/target grid (16.7 ms)
+ * then rounded every frame the cap made late up to the next slot: 33/33/.../50 ms base frames, which the
+ * generated frames show as a periodic 25 ms hitch. */
+extern "C" volatile int g_r2fg_active;   /* VKR2FrameGen.cpp: frames shown per present (0 = frame generation off) */
 extern "C" int port_pds_verdict(void);   /* VKPresent.cpp: last window, 2 fixed / 3 saturated (port_display_sync.h) */
 extern "C" int port_pds_verdict_default(void) { return 0; }
 #pragma comment(linker, "/alternatename:port_pds_verdict=port_pds_verdict_default")
@@ -1440,7 +1445,12 @@ static int r2_pace_lock_div(double eff, double pace_fps, uint64_t frame_end, int
         on = !(e && (*e == '0' || !_stricmp(e, "off") || !_stricmp(e, "false") || !_stricmp(e, "no")));
         fprintf(stderr, "[fps] steady cadence when the target is missed (R2_PACE_LOCK): %s\n", on ? "on" : "off");
     }
-    if (!on || !(eff > 0.0) || pace_fps > 0.0) { k = 1; miss = 0; fit = 0; return 1; }
+    static int fg_yield = -1;
+    if (fg_yield < 0) {
+        const char* e = getenv("R2_PACE_LOCK_FG");
+        fg_yield = !(e && (*e == '0' || !_stricmp(e, "off") || !_stricmp(e, "false") || !_stricmp(e, "no")));
+    }
+    if (!on || !(eff > 0.0) || pace_fps > 0.0 || (fg_yield && g_r2fg_active > 1)) { k = 1; miss = 0; fit = 0; return 1; }
     static int fifo = -1;
     if (fifo < 0) {
         const char* v = getenv("RSX_VSYNC");

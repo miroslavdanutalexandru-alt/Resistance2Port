@@ -73,6 +73,7 @@ struct Settings
     const char* sharpen = "0.25"; // RSX_SHARPEN
     const char* cpu = "auto";     // PORT_CPU_PROFILE
     const char* shader = "sync";  // R2_SHADER_MODE
+    const char* governor = "";    // R2_GOVERNOR_MS ("Reduce detail when the CPU is slow"): "" = Never, "orig" on 4-core CPUs
     const char* window = "1920x1080"; // RSX_WINDOW (windowed mode)
 };
 
@@ -301,6 +302,9 @@ inline Settings recommend(const Hardware& h, int tier = T_AUTO)
 
     s.cpu = h.eff_cores <= 4.0 ? "low" : h.eff_cores < 8.0 ? "mid" : "high";
     s.shader = "sync";        // a pipeline not in the cache is built at once: short first-time hitch, no skipped draws
+    // the game's own CPU-time detail governor: its original 36.6 ms threshold on 4-core CPUs, where big fights
+    // can fall below 27 fps; Never (full detail, no flickering lights) elsewhere
+    s.governor = weak_cpu ? "orig" : "";
     s.vsync = "auto";         // FIFO when the target matches the display, tear-free MAILBOX otherwise
     const char* aa = h.rtx && !h.wine ? "2" : "1";   // DLSS under Proton needs extra setup: FSR there
     const char* screen = res_for_height(sh);
@@ -382,7 +386,7 @@ inline void describe(const Settings& s, char* out, size_t n)
 // Exports the preset's settings as environment variables, only the ones that are not set already
 // (explicit settings always win). Phase::renderer: what the RPCS3 renderer reads when it starts
 // (RSX_RES_SCALE, RSX_FILTER, RSX_SHARPEN, RSX_ANISO, RSX_FSR, RSX_UPSCALE). Phase::startup also covers
-// what the game reads before the renderer (R2_FPS, RSX_VSYNC, PORT_CPU_PROFILE, R2_SHADER_MODE) and must
+// what the game reads before the renderer (R2_FPS, RSX_VSYNC, PORT_CPU_PROFILE, R2_SHADER_MODE, R2_GOVERNOR_MS) and must
 // run first thing in main(). Returns the number of variables set; summary (optional) describes it.
 enum class Phase { renderer, startup };
 // Settings::fsr is in the RPCS3 renderer's RSX_FSR numbering (1 FSR 3.1, 2 DLSS, 4 XeSS). The Direct3D 12
@@ -401,12 +405,13 @@ inline int apply_preset_env(const char* preset, Phase phase, char* summary = nul
         { "RSX_RES_SCALE", s.res }, { "RSX_FILTER", s.filter }, { "RSX_SHARPEN", s.sharpen }, { "RSX_ANISO", s.aniso },
         { "RSX_FSR", fsr_for_renderer(s.fsr, getenv("R2_RSX")) }, { "RSX_UPSCALE", !strcmp(s.fsr, "0") ? "1" : s.upscale },
         { "R2_FPS", s.fps }, { "RSX_VSYNC", s.vsync }, { "PORT_CPU_PROFILE", s.cpu }, { "R2_SHADER_MODE", s.shader },
+        { "R2_GOVERNOR_MS", s.governor },
     };
-    const int count = phase == Phase::startup ? 10 : 6;
+    const int count = phase == Phase::startup ? 11 : 6;
     int set = 0;
     for (int i = 0; i < count; i++) {
         const char* cur = getenv(vars[i][0]);
-        if (cur && *cur) continue;
+        if ((cur && *cur) || !*vars[i][1]) continue;
         if (_putenv_s(vars[i][0], vars[i][1]) == 0) set++;
     }
     if (summary && n) {
