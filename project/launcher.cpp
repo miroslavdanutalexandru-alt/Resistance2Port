@@ -1179,6 +1179,13 @@ static void register_pc_options()
                "little more. Smaller: tighter sound, but may crackle on a busy CPU.",
                "PORT_AUDIO_BUFFER_MS", { {"Auto", ""}, {"80 ms", "80"}, {"100 ms", "100"}, {"150 ms", "150"},
                                          {"200 ms", "200"} }, 0);
+    add_option(SEC_PC, "spatial", "Headphone 3D audio",
+               "Remaster option, off by default. Sends the game's 7.1 mix to Windows Spatial Sound (eight static bed "
+               "channels), so Windows Sonic for Headphones, Dolby Atmos or DTS Headphone:X turn it into 3D sound on "
+               "headphones. Turn a spatial format on first: Windows Sound settings > your headphones > Spatial "
+               "sound. Without one the port logs it and plays the normal output. Off = the normal stereo/surround "
+               "output.",
+               "PORT_SPATIAL_AUDIO", { {"Off", ""}, {"On", "1"} }, 0);
     // cellAudio.c audio_mix_one_block (ps3emu/port_pc_extras.h pcx_audio_apply); also F9 > More PC Options
     add_option(SEC_PC, "volume", "Master volume",
                "All game sound, on top of the game's own volume options (also in game: F9).",

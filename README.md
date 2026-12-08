@@ -271,6 +271,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Audio › Sound | Speaker layout | **Auto** (7.1 on a 7.1 output, else 5.1), 7.1 surround, Stereo, 5.1 surround | `PORT_SPEAKERS` (`8` / `2` / `6`) |
 | Audio › Sound | Audio output | **Auto** (the Windows device's speaker setup), Stereo, 5.1, 7.1 | `PORT_AUDIO_CHANNELS` (`2` / `6` / `8`) |
 | Audio › Sound | Audio buffer | **Auto** (100 ms; 150 ms under 12 CPU threads), 80, 100, 150, 200 ms | `PORT_AUDIO_BUFFER_MS` |
+| Audio › Sound | Headphone 3D audio (remaster) | **Off**, On | `PORT_SPATIAL_AUDIO` (`1`): the 7.1 mix through Windows Spatial Sound (choose Windows Sonic / Dolby Atmos / DTS Headphone:X in Windows); falls back to the normal output |
 | Interface & Notifications › Overlays | Performance overlay | Off (F3 shows it), On at start, Disabled | `R2_OVERLAY` |
 | Interface & Notifications › Overlays | Frame-time graph, UI scale | **On**, Off / **Auto**, 75 % … 200 % | `PORT_OVERLAY_GRAPH` (`0`), `PORT_UI_SCALE` |
 | Interface & Notifications › Notifications | Trophy notifications | On, Off | `R2_TROPHY_TOAST` |
