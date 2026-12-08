@@ -6,6 +6,7 @@
 #else
 #include "VKR2FrameGenLogic.h"
 #include "VKR2DeformLogic.h"
+#include "VKR2InstancePair.h"
 #include "VKR2DlssQuality.h"
 #endif
 #include <algorithm>
@@ -555,6 +556,66 @@ static void test_pair_nearest()
 	CHECK(run(std::vector<double>(40, 9.0), 20, 16, 10, nullptr, &calls) == -1 && calls == 32);
 }
 
+// RSX_DLSS_OBJMV_NEAREST_PAIR: same-type soldiers (one draw key) paired by their own transform constants, not draw order
+static void test_nearest_copy()
+{
+	// a soldier: its world translation (x, y, z) and yaw row; distance as om_nearest_xform's (L1, largest component)
+	struct sold { double x, y, z, r; };
+	const auto pick = [](const sold& cur, const std::vector<sold>& prev, uint32_t ord)
+	{
+		return r2om_nearest_pick(ord, 32, 4.0, [&](uint32_t k, double& l1, double& li) -> int
+		{
+			if (k >= prev.size()) return -1;
+			const double d[4] = { std::fabs(cur.x - prev[k].x), std::fabs(cur.y - prev[k].y), std::fabs(cur.z - prev[k].z), std::fabs(cur.r - prev[k].r) };
+			for (double v : d) { l1 += v; li = std::max(li, v); }
+			return 1;
+		});
+	};
+	const auto counts = [](int cur, int prev, bool eq) { return r2om_trust_count_ok(cur - prev, eq); };
+
+	// two soldiers crossing paths, drawn in the other order this frame: each finds its own previous copy
+	const std::vector<sold> prev2 = { { 0, 0, 0, 0.1 }, { 10, 0, 0, 0.9 } };
+	r2om_npick b = pick({ 9.8, 0, 0.1, 0.9 }, prev2, 0); // B drawn first (ordinal 0 = A's previous draw)
+	CHECK(b.clear && b.best == 1 && r2om_nearest_trust(b, 1.0));
+	r2om_npick a = pick({ 0.2, 0, 0.1, 0.1 }, prev2, 1);
+	CHECK(a.clear && a.best == 0 && r2om_nearest_trust(a, 1.0));
+	CHECK(counts(2, 2, true));
+	// ... at the crossing point (both within 4x of each other): ambiguous, the old pairing and guard
+	const std::vector<sold> prevx = { { 5, 0, 0, 0.5 }, { 5.5, 0, 0, 0.5 } };
+	r2om_npick x = pick({ 5.3, 0, 0, 0.5 }, prevx, 0);
+	CHECK(!x.clear && !r2om_nearest_trust(x, 1.0) && x.n == 2);
+	// identical transforms (no per-instance constants outside the palette): ambiguous
+	r2om_npick s = pick({ 5, 0, 0, 0.5 }, { { 5, 0, 0, 0.5 }, { 5, 0, 0, 0.5 } }, 1);
+	CHECK(!s.clear && s.ties == 2 && s.best == 1);
+	// a clear pair that moved more than physically possible: paired, not trusted
+	r2om_npick t = pick({ 3, 0, 0, 0.1 }, { { 0, 0, 0, 0.1 }, { 40, 0, 0, 0.1 } }, 1);
+	CHECK(t.clear && t.best == 0 && !r2om_nearest_trust(t, 1.0) && r2om_nearest_trust(t, 4.0));
+
+	// a spawn: one soldier last frame, the newcomer drawn first takes the only previous copy by draw order
+	const std::vector<sold> prev1 = { { 0, 0, 0, 0.1 } };
+	r2om_npick n = pick({ 10, 0, 0, 0.9 }, prev1, 0);
+	CHECK(!n.clear && n.n == 1 && !r2om_nearest_trust(n, 1.0)); // one copy: nothing to choose from (old rules)
+	CHECK(!counts(2, 1, true) && !counts(2, 1, false));          // and the frame's trust is revoked either way
+
+	// a despawn: the remaining soldier is clearly its own copy, but its key lost a copy: the frame's trust is revoked
+	r2om_npick d = pick({ 0.1, 0, 0, 0.1 }, prev2, 0);
+	CHECK(d.clear && d.best == 0 && r2om_nearest_trust(d, 1.0));
+	CHECK(!counts(1, 2, true) && counts(1, 2, false)); // the other trusted pairs only veto a new occurrence (old)
+
+	// incomparable / NaN candidates skipped, an exact copy clear against any other
+	r2om_npick e = r2om_nearest_pick(0, 32, 4.0, [](uint32_t k, double& l1, double& li) -> int
+	{
+		if (k >= 3) return -1;
+		if (k == 0) return 0;
+		l1 = k == 1 ? std::nan("") : 0.0;
+		li = 0;
+		return 1;
+	});
+	CHECK(!e.clear && e.n == 1 && e.best == 2);
+	r2om_npick z = r2om_nearest_pick(2, 32, 4.0, [](uint32_t k, double& l1, double&) -> int { if (k >= 3) return -1; l1 = k == 2 ? 0.0 : 0.01; return 1; });
+	CHECK(z.clear && z.best == 2 && z.bd == 0);
+}
+
 // R2_FG_CAM_SANITY bit 1: the world's (widest) depth range, not the weapon's, among the well-used transforms
 static void test_s_pick_wide()
 {
@@ -597,6 +658,7 @@ int main()
 	test_deform();
 	test_vp_pick();
 	test_pair_nearest();
+	test_nearest_copy();
 	test_s_pick_wide();
 #endif
 	std::printf("fg_logic_test: %d checks, %d failed\n", g_checks, g_fail);

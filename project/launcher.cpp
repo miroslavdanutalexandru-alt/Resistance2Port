@@ -709,6 +709,13 @@ static void register_testing_options()
                "their backpacks, running enemies) with the camera's. On: it skips objects whose match with last frame is "
                "certain. Off: old behaviour. The picture itself is the same.",
                "RSX_DLSS_OBJMV_GUARD_TRUST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om_nearest_xform: RSX_DLSS_OBJMV_NEAREST_PAIR
+    add_option(SEC_PC, "t_objmv_nearest_pair", "Frame generation: same-type enemy ghosting fix  (nearest copy)",
+               "Soldiers of the same type were matched with last frame by the order the game drew them, so one could "
+               "take another's motion, and their motion was never trusted past the grass guard. On: each is matched "
+               "with last frame's copy at its own position when that is unambiguous. Off: old behaviour. "
+               "The picture itself is the same.",
+               "RSX_DLSS_OBJMV_NEAREST_PAIR", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // port_guest_kick.h: RSX label / REF / flip writes wake parked guest polls (R2_LABEL_KICK)
     add_option(SEC_PC, "t_label_kick", "Wake the game when the renderer signals  (performance, test)",
                "The game often waits for the renderer to reach a marker (for example the end of the previous frame) "
