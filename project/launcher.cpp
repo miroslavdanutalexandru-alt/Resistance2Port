@@ -416,6 +416,13 @@ static void register_testing_options()
                "functions, so two often-used functions no longer push each other out and the long search runs "
                "less often. Same functions are called. Off: one function per slot (old).",
                "PPU_ICALL_2WAY", on_off0, 0);
+    // VKPresent.cpp port_subopt_rebuild R2_SUBOPT_KEEP (VK_SUBOPTIMAL_KHR with an unchanged window: no swapchain rebuild)
+    add_option(SEC_PC, "t_subopt_keep", "Keep presenting when a notification or overlay appears",
+               "When Windows shows a notification, the volume overlay or another overlay, the graphics driver can report "
+               "the window picture as no longer ideal although its size has not changed. The renderer then rebuilt the "
+               "window picture, which waits for the graphics card (a hitch). On: it keeps presenting and rebuilds only when "
+               "the window size changed, or if the report lasts 240 frames in a row. Off: the old behaviour (as RPCS3).",
+               "R2_SUBOPT_KEEP", on_off0, 0);
     // ProgramStateCache.h / VKPipelineCompiler.cpp R2_PIPE_KEY_NORM (one pipeline per draw state that renders the same)
     add_option(SEC_PC, "t_pipe_norm", "Fewer shader freezes  (pipeline sharing)",
                "Short freezes the first time a scene, enemy or effect shows up. Many of the graphics pipelines built "
