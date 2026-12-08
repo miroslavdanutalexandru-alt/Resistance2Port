@@ -23020,10 +23020,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..35bcd07
+index 0000000..01ea4ed
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,3516 @@
+@@ -0,0 +1,3519 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -25081,7 +25081,7 @@ index 0000000..35bcd07
 +	// change at runtime): the game's frame-rate target (r2_fps_target publishes PORT_FPS_EFFECTIVE; 0 = uncapped: the
 +	// display refresh, PORT_DISPLAY_HZ), and, while generation was on last present, the caps on PRESENTED frames scaled
 +	// by the multiplier: the Reflex frame limit (VRR cap / DLSS_FG_LIMIT_FPS, fg_set_reflex_cap) and display sync's
-+	// fixed-refresh pacing (presents at most at the refresh). Warm-up runs with generation off, so it keeps the target.
++	// fixed-refresh pacing (presents at most at the refresh), or FSR 3's own pacer. Warm-up runs with generation off, so it keeps the target.
 +	double fg_target_ms()
 +	{
 +		const auto& f = g_fg;
@@ -25094,6 +25094,9 @@ index 0000000..35bcd07
 +			const double n = static_cast<double>(std::max<u32>(2, f.mult));
 +			if (f.reflex_limit != ~0u && f.reflex_limit) ms = std::max(ms, f.reflex_limit / 1000.0 * n);
 +			if (port_pds_fixed() && f.refresh_hz > 1.0) ms = std::max(ms, 1000.0 / f.refresh_hz * n);
++			// FSR 3 paces rendered presents itself (pfg_fx_step_s, its counterpart of the Reflex limit x 2; reflex_limit
++			// stays off under FSR 3)
++			if (fx_usable()) ms = std::max(ms, pfg_fx_step_s(fgcfg().cap, fgcfg().pace, f.refresh_hz, f.sc_fifo) * 1000.0);
 +		}
 +		return ms;
 +	}
