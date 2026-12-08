@@ -413,6 +413,14 @@ static void register_testing_options()
                "the target (30 fps at 60), every frame two refreshes and two physics steps as on the PS3, and goes back "
                "to the full rate after 2 seconds with room to spare. Off: the old behaviour.",
                "R2_PACE_LOCK", on_off0, 0);
+    // stubs.cpp r2_pace_lock_div: R2_PACE_LOCK_FG (the lock stands aside while frame generation paces the base rate)
+    add_option(SEC_PC, "t_pace_lock_fg", "Frame Generation: no 25 ms hitch from steady frame pacing",
+               "With frame generation on, its own frame cap sets the game rate (about 0.95 x refresh / 2: 35 ms at 60 Hz). "
+               "Steady frame pacing (R2_PACE_LOCK) then rounded every frame that cap delayed up to its 16.7 ms grid, so "
+               "every ~10th game frame took 50 ms instead of 33 ms: a periodic hitch in the generated frames. On: the "
+               "steady pacing stands aside while frame generation runs (it still works with frame generation off). "
+               "Off: old behaviour.",
+               "R2_PACE_LOCK_FG", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // ppu_loader.cpp ps3_indirect_call: one-flag fast dispatch (PPU_ICALL_FAST) and 2-way hit cache (PPU_ICALL_2WAY)
     add_option(SEC_PC, "t_icall_fast", "Faster game function calls  (performance)",
                "The game code calls about 9,000 of its functions a frame through tables. Each such call used to "
@@ -842,6 +850,20 @@ static void register_testing_options()
                "still ordinary numbers there. The PC version clamped them to the largest PC float. Now those rare values are "
                "computed exactly as on a PS3 (RPCS3's Accurate xfloat); ordinary maths is unchanged. On: like a PS3. Off: clamp, as before.",
                "PS3_SPU_ACCURATE_XFLOAT", on_off0, 0);
+    // lv2_register.c lv2_spu_run_fb_sync (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_fpmode", "CPU maths: SPU float mode for SPU code on game threads (as on a PS3)",
+               "Accuracy fix. SPU co-processor maths rounds toward zero and turns extremely small numbers into zero. "
+               "Every SPU thread is set up that way, but SPU code that the port re-runs on a game (PowerPC) thread, "
+               "e.g. after the game sends a message to an SPU worker that had already finished, used the PC's "
+               "rounding instead. On: SPU rounding there too. Off: PC rounding, as before.",
+               "PS3_SPU_FP_MODE_SYNC", on_off0, 0);
+    // spu_helpers.h spu__dp_enter (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_dpnear", "CPU maths: SPU double precision rounds to nearest (as on a PS3)",
+               "Accuracy fix. The SPU co-processors round their rare double-precision maths to nearest, like a PC. "
+               "The port runs SPU code with round-toward-zero (correct for their single-precision maths), which also "
+               "truncated the double-precision results by one last bit. On: round to nearest, as on a PS3 (RPCS3 truncates here). "
+               "Off: truncate, as before.",
+               "PS3_SPU_DP_NEAREST", on_off0, 0);
     // ppu_loader.cpp ppu_guest_text_protect, main.cpp vm_commit_veh
     add_option(SEC_PC, "t_guest_text_ro", "Game code memory read-only (PS3 accurate)",
                "On a PS3 the memory holding the game's program code and constant data (including the code "
@@ -889,6 +911,12 @@ static void register_testing_options()
                "is steady (or 3 seconds without big hitches), and never blends across a long hitch "
                "(it starts fresh instead), as NVIDIA's guide asks. Off: the old behaviour.",
                "R2_DLSS_FG_BASE_GATE", on_off0, 0);
+    // VKR2FrameGen.cpp fg_create_swapchain / fg_destroy_swapchain: R2_DLSS_FG_RECREATE_OFF
+    add_option(SEC_PC, "t_fg_recreate_off", "Frame Generation: off while the window or display mode changes",
+               "NVIDIA's DLSS Frame Generation guide asks games to switch it off before the swapchain is rebuilt "
+               "(window resize, fullscreen or HDR switch); it was left on. On: DLSS Frame Generation is switched off "
+               "for the rebuild and back on with the next frame. Off: the old behaviour.",
+               "R2_DLSS_FG_RECREATE_OFF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKVertexProgram.cpp (patch): R2_WATER_SPIKE_GUARD / R2_WATER_SPIKE_HMAX
     add_option(SEC_PC, "t_water_spike", "Water streak fix  (SRPA Station Igloo)",
                "The water near the big machine at the start of the game showed tall see-through streaks running up "

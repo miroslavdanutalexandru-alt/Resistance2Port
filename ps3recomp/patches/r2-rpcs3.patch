@@ -23130,10 +23130,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..35bcd07
+index 0000000..d254674
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,3516 @@
+@@ -0,0 +1,3536 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -23278,6 +23278,10 @@ index 0000000..35bcd07
 +		// (or one not started yet): Reflex then slept the game thread for the GPU time on top of the frame, base fps ~30-45.
 +		int reflex_ids = 1;
 +		bool reflex_sleep = true; // R2_DLSS_FG_REFLEX_SLEEP=0: Reflex markers only, no slReflexSleep (A/B)
++		// R2_DLSS_FG_RECREATE_OFF (default 1; 0 = old): DLSS-G mode eOff before a swapchain is created or destroyed (window
++		// resize, fullscreen / HDR switch), as Streamline's DLSS-G guide asks ("set mode eOff when changing resolution or
++		// toggling fullscreen"); the next present turns it on again with the new swapchain's options
++		bool recreate_off = true;
 +		int base_gate = 1; // R2_DLSS_FG_BASE_GATE: steady base after loading, no interpolation across long gaps (pfg_base_step; 0 = old)
 +		// RSX_DLSS_MV_DILATE: DLSS-G gets 3x3 nearest-depth dilated motion vectors (flagged motionVectorsDilated), so thin
 +		// alpha-tested grass blades and silhouettes carry their own motion instead of the ground's. 1: only at depth edges
@@ -23332,6 +23336,7 @@ index 0000000..35bcd07
 +			r.reflex_ids = penv_int("DLSS_FG_REFLEX_IDS", 1) != 0 ? 1 : 0;
 +			r.reflex_sleep = penv_int("DLSS_FG_REFLEX_SLEEP", 1) != 0;
 +			r.base_gate = penv_int("DLSS_FG_BASE_GATE", 1) != 0 ? 1 : 0;
++			r.recreate_off = penv_int("DLSS_FG_RECREATE_OFF", 1) != 0;
 +			if (const char* e = std::getenv("RSX_DLSS_MV_DILATE")) r.mv_dilate = std::clamp(std::atoi(e), 0, 2);
 +			if (r.want && (!r.reflex_ids || !r.reflex_sleep))
 +				std::fprintf(stderr, "[fg-vk] DLSS_FG_REFLEX_IDS=%d DLSS_FG_REFLEX_SLEEP=%d\n", r.reflex_ids, r.reflex_sleep ? 1 : 0);
@@ -25191,7 +25196,7 @@ index 0000000..35bcd07
 +	// change at runtime): the game's frame-rate target (r2_fps_target publishes PORT_FPS_EFFECTIVE; 0 = uncapped: the
 +	// display refresh, PORT_DISPLAY_HZ), and, while generation was on last present, the caps on PRESENTED frames scaled
 +	// by the multiplier: the Reflex frame limit (VRR cap / DLSS_FG_LIMIT_FPS, fg_set_reflex_cap) and display sync's
-+	// fixed-refresh pacing (presents at most at the refresh). Warm-up runs with generation off, so it keeps the target.
++	// fixed-refresh pacing (presents at most at the refresh), or FSR 3's own pacer. Warm-up runs with generation off, so it keeps the target.
 +	double fg_target_ms()
 +	{
 +		const auto& f = g_fg;
@@ -25204,6 +25209,9 @@ index 0000000..35bcd07
 +			const double n = static_cast<double>(std::max<u32>(2, f.mult));
 +			if (f.reflex_limit != ~0u && f.reflex_limit) ms = std::max(ms, f.reflex_limit / 1000.0 * n);
 +			if (port_pds_fixed() && f.refresh_hz > 1.0) ms = std::max(ms, 1000.0 / f.refresh_hz * n);
++			// FSR 3 paces rendered presents itself (pfg_fx_step_s, its counterpart of the Reflex limit x 2; reflex_limit
++			// stays off under FSR 3)
++			if (fx_usable()) ms = std::max(ms, pfg_fx_step_s(fgcfg().cap, fgcfg().pace, f.refresh_hz, f.sc_fifo) * 1000.0);
 +		}
 +		return ms;
 +	}
@@ -25724,9 +25732,20 @@ index 0000000..35bcd07
 +		return hz;
 +	}
 +
++	void fg_set_options(bool on, u32 n);
++	// R2_DLSS_FG_RECREATE_OFF: DLSS-G off while the swapchain changes (fg_set_options sends eOff only when it was on)
++	void fg_off_for_swapchain()
++	{
++		auto& f = g_fg;
++		if (!fgcfg().recreate_off || !f.opt_valid || f.opt_key[0] != 1) return;
++		fg_set_options(false, static_cast<u32>(f.opt_key[1]));
++		if (fgcfg().debug) fglog("DLSS-G off for the swapchain change (R2_DLSS_FG_RECREATE_OFF)");
++	}
++
 +	VkResult VKAPI_CALL fg_create_swapchain(VkDevice dev, const VkSwapchainCreateInfoKHR* info, const VkAllocationCallbacks* alloc, VkSwapchainKHR* sc)
 +	{
 +		auto& f = g_fg;
++		fg_off_for_swapchain();
 +		VkSwapchainCreateInfoKHR ci = *info;
 +		VkSurfaceCapabilitiesKHR caps{};
 +		if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_sl.pdev, ci.surface, &caps) == VK_SUCCESS && (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
@@ -25783,6 +25802,7 @@ index 0000000..35bcd07
 +
 +	void VKAPI_CALL fg_destroy_swapchain(VkDevice dev, VkSwapchainKHR sc, const VkAllocationCallbacks* alloc)
 +	{
++		fg_off_for_swapchain();
 +		g_fg.sc_new = true;
 +		g_sl.p_destroy_sc(dev, sc, alloc);
 +	}
