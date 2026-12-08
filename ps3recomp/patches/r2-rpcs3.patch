@@ -18213,7 +18213,7 @@ index c9bed75..2a9aa6b 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..1e63e96 100644
+index 4afff84..fb133eb 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,13 @@
@@ -18381,7 +18381,7 @@ index 4afff84..1e63e96 100644
  extern atomic_t<recording_mode> g_recording_mode;
  
  namespace
-@@ -37,6 +180,28 @@ namespace
+@@ -37,6 +180,23 @@ namespace
  	}
  }
  
@@ -18393,16 +18393,11 @@ index 4afff84..1e63e96 100644
 +{
 +	static const bool keep = [] { const char* e = std::getenv("R2_SUBOPT_KEEP"); return !(e && e[0] == '0'); }();
 +	static u32 streak = 0;
-+	static bool noted = false;
-+	if (!keep || sw_w != cl_w || sw_h != cl_h || ++streak >= 240)
++	const bool fg_req = vk::r2fg_take_rebuild_request(); // frame generation's vsync re-check (FIFO restore)
++	if (!keep || fg_req || sw_w != cl_w || sw_h != cl_h || ++streak >= 240)
 +	{
 +		streak = 0;
 +		return true;
-+	}
-+	if (!noted)
-+	{
-+		noted = true;
-+		rsx_log.notice("VK_SUBOPTIMAL_KHR with an unchanged %ux%u window: presenting without a swapchain rebuild (R2_SUBOPT_KEEP=0 restores the rebuild)", sw_w, sw_h);
 +	}
 +	return false;
 +}
@@ -18410,7 +18405,7 @@ index 4afff84..1e63e96 100644
  bool VKGSRender::reinitialize_swapchain()
  {
  	m_swapchain_dims.width = m_frame->client_width();
-@@ -52,9 +217,11 @@ bool VKGSRender::reinitialize_swapchain()
+@@ -52,9 +212,11 @@ bool VKGSRender::reinitialize_swapchain()
  	}
  
  	// NOTE: This operation will create a hard sync point
@@ -18422,7 +18417,7 @@ index 4afff84..1e63e96 100644
  
  	for (auto &ctx : m_frame_context_storage)
  	{
-@@ -137,11 +304,13 @@ bool VKGSRender::reinitialize_swapchain()
+@@ -137,11 +299,13 @@ bool VKGSRender::reinitialize_swapchain()
  	vk::fence resize_fence(*m_device);
  
  	// Flush the command buffer
@@ -18436,7 +18431,7 @@ index 4afff84..1e63e96 100644
  
  	swapchain_unavailable = false;
  	should_reinitialize_swapchain = false;
-@@ -152,19 +321,25 @@ bool VKGSRender::reinitialize_swapchain()
+@@ -152,19 +316,25 @@ bool VKGSRender::reinitialize_swapchain()
  void VKGSRender::present(vk::frame_context_t *ctx)
  {
  	ensure(ctx->present_image != umax);
@@ -18464,7 +18459,7 @@ index 4afff84..1e63e96 100644
  #endif
  			break;
  		case VK_ERROR_OUT_OF_DATE_KHR:
-@@ -185,6 +360,8 @@ void VKGSRender::present(vk::frame_context_t *ctx)
+@@ -185,6 +355,8 @@ void VKGSRender::present(vk::frame_context_t *ctx)
  
  void VKGSRender::advance_queued_frames()
  {
@@ -18473,7 +18468,7 @@ index 4afff84..1e63e96 100644
  	// Check all other frames for completion and clear resources
  	check_present_status();
  
-@@ -195,9 +372,13 @@ void VKGSRender::advance_queued_frames()
+@@ -195,9 +367,13 @@ void VKGSRender::advance_queued_frames()
  	if (const auto resources = res())
  	{
  		// Surface storage is double buffered and should be safe to tag on frame boundary
@@ -18488,7 +18483,7 @@ index 4afff84..1e63e96 100644
  		resources->texture_cache.on_frame_end();
  	}
  	m_samplers_dirty.store(true);
-@@ -209,6 +390,8 @@ void VKGSRender::advance_queued_frames()
+@@ -209,6 +385,8 @@ void VKGSRender::advance_queued_frames()
  		resources->vertex_cache->purge();
  	}
  	m_current_frame->tag_frame_end();
@@ -18497,7 +18492,7 @@ index 4afff84..1e63e96 100644
  
  	m_queued_frames.push_back(m_current_frame);
  	ensure(m_queued_frames.size() <= m_max_async_frames);
-@@ -228,10 +411,13 @@ void VKGSRender::queue_swap_request()
+@@ -228,10 +406,13 @@ void VKGSRender::queue_swap_request()
  	if (m_swapchain->is_headless())
  	{
  		m_swapchain->end_frame(*m_current_command_buffer, m_current_frame->present_image);
@@ -18511,7 +18506,7 @@ index 4afff84..1e63e96 100644
  		close_and_submit_command_buffer(nullptr,
  			m_current_frame->acquire_signal_semaphore,
  			m_current_frame->present_wait_semaphore,
-@@ -245,6 +431,9 @@ void VKGSRender::queue_swap_request()
+@@ -245,6 +426,9 @@ void VKGSRender::queue_swap_request()
  	m_current_command_buffer = m_primary_cb_list.next();
  	m_current_command_buffer->reset();
  	m_current_command_buffer->begin();
@@ -18521,7 +18516,7 @@ index 4afff84..1e63e96 100644
  
  	// Set up new pointers for the next frame
  	advance_queued_frames();
-@@ -253,13 +442,16 @@ void VKGSRender::queue_swap_request()
+@@ -253,13 +437,16 @@ void VKGSRender::queue_swap_request()
  void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
  {
  	ensure(ctx->swap_command_buffer);
@@ -18538,7 +18533,7 @@ index 4afff84..1e63e96 100644
  
  	// Resource cleanup.
  	{
-@@ -315,6 +507,9 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
+@@ -315,6 +502,9 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
  vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surface_info* info, const rsx::avconf& avconfig)
  {
  	vk::viewable_image* image_to_flip = nullptr;
@@ -18548,7 +18543,7 @@ index 4afff84..1e63e96 100644
  
  	// @FIXME: This entire function needs to be rewritten to go through the texture cache's "upload_texture" routine.
  	// That method is not a 1:1 replacement due to handling of insets that is done differently here.
-@@ -329,11 +524,13 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -329,11 +519,13 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		const auto& section = overlap_info.back();
  		auto surface = vk::as_rtt(section.surface);
  		bool viable = false;
@@ -18562,7 +18557,7 @@ index 4afff84..1e63e96 100644
  
  			if (section.base_address == info->address)
  			{
-@@ -356,9 +553,29 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -356,9 +548,29 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  			if (viable)
  			{
  				image_to_flip = section.surface->get_surface(rsx::surface_access::transfer_read);
@@ -18593,7 +18588,7 @@ index 4afff84..1e63e96 100644
  					std::min(surface_width, info->width),
  					std::min(surface_height, info->height));
  			}
-@@ -370,6 +587,11 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -370,6 +582,11 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		// Hack - this should be the first location to check for output
  		// The render might have been done offscreen or in software and a blit used to display
  		image_to_flip = dynamic_cast<vk::viewable_image*>(surface->get_raw_texture());
@@ -18605,7 +18600,7 @@ index 4afff84..1e63e96 100644
  	}
  
  	// The correct output format is determined by the AV configuration set in CellVideoOutConfigure by the game.
-@@ -398,8 +620,10 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -398,8 +615,10 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  			flush_command_queue();
  		}
  
@@ -18616,7 +18611,7 @@ index 4afff84..1e63e96 100644
  	}
  	else if (image_to_flip->format() != expected_format)
  	{
-@@ -429,17 +653,35 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -429,17 +648,35 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		}
  	}
  
@@ -18652,7 +18647,7 @@ index 4afff84..1e63e96 100644
  	if (!info.emu_flip)
  	{
  		// Native UI flips are requested from the local task. Submit outstanding work first.
-@@ -456,6 +698,11 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -456,6 +693,11 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -18664,7 +18659,7 @@ index 4afff84..1e63e96 100644
  	if (m_vsync_mode != g_cfg.video.vsync)
  	{
  		swapchain_unavailable = true;
-@@ -484,9 +731,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -484,9 +726,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -18682,7 +18677,7 @@ index 4afff84..1e63e96 100644
  
  	if (m_current_frame == &m_aux_frame_context)
  	{
-@@ -566,6 +819,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -566,6 +814,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (res() && info.buffer < m_ctx->display_buffers_count && buffer_width && buffer_height)
  	{
@@ -18690,7 +18685,7 @@ index 4afff84..1e63e96 100644
  		vk::present_surface_info present_info
  		{
  			.address = rsx::get_address(m_ctx, display_buffer.offset, CELL_GCM_LOCATION_LOCAL),
-@@ -605,14 +859,18 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -605,14 +854,18 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (info.emu_flip)
  	{
@@ -18709,7 +18704,7 @@ index 4afff84..1e63e96 100644
  	while (VkResult status = m_swapchain->acquire_next_swapchain_image(m_current_frame->acquire_signal_semaphore, timeout, &m_current_frame->present_image))
  	{
  		switch (status)
-@@ -633,7 +891,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -633,7 +886,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  			continue;
  		}
  		case VK_SUBOPTIMAL_KHR:
@@ -18719,7 +18714,7 @@ index 4afff84..1e63e96 100644
  			break;
  		case VK_ERROR_OUT_OF_DATE_KHR:
  			rsx_log.warning("vkAcquireNextImageKHR failed with VK_ERROR_OUT_OF_DATE_KHR. Flip request ignored until surface is recreated.");
-@@ -646,7 +905,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -646,7 +900,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				return false;
  		}
  
@@ -18728,7 +18723,7 @@ index 4afff84..1e63e96 100644
  		{
  			// Image is valid, new swapchain will be generated later
  			break;
-@@ -655,6 +914,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -655,6 +909,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	// Confirm that the driver did not silently fail
  	ensure(m_current_frame->present_image != umax);
@@ -18737,7 +18732,7 @@ index 4afff84..1e63e96 100644
  
  	// Calculate output dimensions. Done after swapchain acquisition in case it was recreated.
  	areai aspect_ratio;
-@@ -847,9 +1108,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -847,9 +1103,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	{
  		const bool use_full_rgb_range_output = g_cfg.video.full_rgb_range_output.get();
  
@@ -18756,7 +18751,7 @@ index 4afff84..1e63e96 100644
  			if (image_to_flip2) calibration_src.push_back(image_to_flip2);
  
  			if (m_output_scaling == output_scaling_mode::fsr && !avconfig.stereo_enabled) // 3D will be implemented later
-@@ -890,11 +1158,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -890,11 +1153,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		else
  		{
  			// Do raw transfer here as there is no image object associated with textures owned by the driver (TODO)
@@ -18773,7 +18768,7 @@ index 4afff84..1e63e96 100644
  			rgn.dstOffsets[0] = { aspect_ratio.x1, aspect_ratio.y1, 0 };
  			rgn.dstOffsets[1] = { aspect_ratio.x2, aspect_ratio.y2, 1 };
  
-@@ -904,10 +1176,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -904,10 +1171,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				target_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
  			}
  
@@ -18787,7 +18782,7 @@ index 4afff84..1e63e96 100644
  	if (g_cfg.video.debug_overlay || has_overlay)
  	{
  		if (target_layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-@@ -997,6 +1271,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -997,6 +1266,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		direct_fbo->release();
  	}
  
@@ -23076,10 +23071,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..27431c9
+index 0000000..7e8d328
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,3509 @@
+@@ -0,0 +1,3515 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -23289,6 +23284,11 @@ index 0000000..27431c9
 +
 +namespace vk
 +{
++	// R2_DLSS_FG_VSYNC_RECHECK: a swapchain rebuild the presenter must do even with the window size unchanged
++	// (R2_SUBOPT_KEEP otherwise keeps presenting through the VK_SUBOPTIMAL_KHR the re-check reports)
++	static std::atomic<bool> g_fg_rebuild_req{false};
++	bool r2fg_take_rebuild_request() { return g_fg_rebuild_req.exchange(false, std::memory_order_acq_rel); }
++
 +	bool r2fg_cut_reset(int kind)
 +	{
 +		if (!pfg_cut_reset(fgcfg().cut_reset, kind) || !fgcfg().want) return false;
@@ -25928,6 +25928,7 @@ index 0000000..27431c9
 +			{
 +				g_sl.vsync_ok = true;
 +				fglog("frame generation: DLSS-G vsync support is available after all; restoring vsync (FIFO)");
++				g_fg_rebuild_req.store(true, std::memory_order_release);
 +				if (res == VK_SUCCESS) res = VK_SUBOPTIMAL_KHR; // the presenter recreates the swapchain on the next flip
 +			}
 +			else fglog("frame generation: DLSS-G vsync support still unavailable while running; keeping the Reflex frame cap");
@@ -26591,10 +26592,10 @@ index 0000000..27431c9
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.h b/rpcs3/Emu/RSX/VK/VKR2FrameGen.h
 new file mode 100644
-index 0000000..8b9f165
+index 0000000..cce2c16
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.h
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,99 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation: NVIDIA DLSS Frame Generation (2x, 3x/4x Multi Frame Generation) through Streamline
 +// (sl.interposer.dll and its plugins), or AMD FSR 3 frame interpolation (2x, amd_fidelityfx_vk.dll) for GPUs
@@ -26681,6 +26682,9 @@ index 0000000..8b9f165
 +	// R3_PHOTO_HIDE_HUD). Returns the image to present instead of 'src' (the last game frame before its HUD) while
 +	// photo mode is on, else 'src'. game_flip: a flip by the game (info.emu_flip), not a re-present.
 +	vk::viewable_image* r2fg_photo_source(vk::viewable_image* src, bool game_flip);
++
++	// VKPresent.cpp port_subopt_rebuild: true once after frame generation asked for a swapchain rebuild (vsync re-check)
++	bool r2fg_take_rebuild_request();
 +}
 +
 +extern "C"
