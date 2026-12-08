@@ -12682,7 +12682,7 @@ index 3cc0855..3b1be32 100644
  	void clear_dma_resources();
  
 diff --git a/rpcs3/Emu/RSX/VK/VKDraw.cpp b/rpcs3/Emu/RSX/VK/VKDraw.cpp
-index 2c736de..4de2089 100644
+index 2c736de..4a57aba 100644
 --- a/rpcs3/Emu/RSX/VK/VKDraw.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKDraw.cpp
 @@ -5,14 +5,224 @@
@@ -13937,7 +13937,7 @@ index 2c736de..4de2089 100644
  			const auto& subranges = draw_call.get_subranges();
  			for (const auto& range : subranges)
  			{
-@@ -1256,6 +2144,64 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1256,6 +2144,70 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			}
  		}
  	}
@@ -13994,6 +13994,12 @@ index 2c736de..4de2089 100644
 +	};
 +	m_r2_fx_desc_fn = +[](void* p, void* d) { (*static_cast<decltype(r2_fx_desc)*>(p))(*static_cast<vk::r2_fx_draw_desc*>(d)); };
 +	m_r2_fx_desc_ctx = &r2_fx_desc;
++	if (vk::r2nv_emit_on) [[unlikely]] // R2PORT: R2_NATIVE_EMIT: the same draw natively into the oracle's private targets
++	{
++		vk::r2_fx_draw_desc r2_nd;
++		r2_fx_desc(r2_nd);
++		r2nv_emit_draw(sub_index, &r2_nd);
++	}
 +	r2aa_objmv_after_draw(+[](void* p) { (*static_cast<decltype(r2_issue)*>(p))(); }, &r2_issue, upload_info.vertex_draw_count,
 +		upload_info.index_info ? static_cast<s64>(std::get<0>(*upload_info.index_info)) : -1,
 +		upload_info.index_info ? static_cast<u32>(std::get<1>(*upload_info.index_info)) : 0u);
@@ -14002,7 +14008,7 @@ index 2c736de..4de2089 100644
  
  	m_ctx->stats.draw_exec_time += m_profiler.duration();
  }
-@@ -1292,35 +2238,193 @@ bool VKGSRender::resolve_sampler_state(rsx::flags32_t& invalidated_programs)
+@@ -1292,35 +2244,193 @@ bool VKGSRender::resolve_sampler_state(rsx::flags32_t& invalidated_programs)
  		m_current_frame->flags &= ~frame_context_state::dirty;
  	}
  
@@ -14117,13 +14123,13 @@ index 2c736de..4de2089 100644
  
 -	if (!load_program())
 +	bool r2_prog_ok; // R2PORT: program phase split
-+	{
+ 	{
 +		r2prof::scope_x r2_pl(r2prof::prog_load_ns);
 +		port_rcpu_scope r2_rc(RC_SHADER); // R2PORT: PORT_RSX_CPU_PROF
 +		r2_prog_ok = load_program();
 +	}
 +	if (!r2_prog_ok)
- 	{
++	{
 +		r2prof::addx(r2prof::pipe_not_ready); // R2PORT round 8
 +		r2pd_note(1); // R2PORT: pass dump
  		// Program is not ready, skip drawing this
@@ -14186,7 +14192,7 @@ index 2c736de..4de2089 100644
 -			ds->current_layout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
 +		vk::g_r3_keep_cyclic_skip = false;
 +		if (r3_defer)
- 		{
++		{
 +			m_r3_ds_restore_pending = true;
 +		}
 +		else if (!r3_dirty && m_r3_ds_restore_pending && m_ctx->graphics_state.test(rsx::zeta_address_is_cyclic))
@@ -14194,7 +14200,7 @@ index 2c736de..4de2089 100644
 +			// A sampling draw: its own texture barrier orders it; keep the restore pending
 +		}
 +		else if (ds->current_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
-+		{
+ 		{
 +			m_r3_ds_restore_pending = false;
 +		}
 +		else if (r3_restore_due)
@@ -14203,7 +14209,7 @@ index 2c736de..4de2089 100644
  			// We actually need to end the subpass as a minimum. Without this, early-Z optimiazations in following draws will clobber reads from previous draws and cause flickering.
  			// Since we're ending the subpass, might as well restore DCC/HiZ for extra performance
  			ds->change_layout(*m_current_command_buffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-@@ -1339,9 +2443,12 @@ bool VKGSRender::end_draw()
+@@ -1339,9 +2449,12 @@ bool VKGSRender::end_draw()
  		}
  	}
  
@@ -14216,7 +14222,7 @@ index 2c736de..4de2089 100644
  	for (int retry = 0; retry < 3; ++retry)
  	{
  		if (retry > 0 && m_samplers_dirty) [[ unlikely ]]
-@@ -1370,7 +2477,83 @@ bool VKGSRender::end_draw()
+@@ -1370,7 +2483,83 @@ bool VKGSRender::end_draw()
  		}
  	}
  
@@ -14300,7 +14306,7 @@ index 2c736de..4de2089 100644
  	m_ctx->stats.textures_upload_time += m_profiler.duration();
  
  	u32 sub_index = 0;               // RSX subdraw ID
-@@ -1392,6 +2575,7 @@ bool VKGSRender::end_draw()
+@@ -1392,6 +2581,7 @@ bool VKGSRender::end_draw()
  
  		if (draw_call.is_trivial_instanced_draw)
  		{
@@ -14308,7 +14314,7 @@ index 2c736de..4de2089 100644
  			// We already completed. End the draw.
  			draw_call.end();
  		}
-@@ -1400,11 +2584,17 @@ bool VKGSRender::end_draw()
+@@ -1400,11 +2590,17 @@ bool VKGSRender::end_draw()
  
  	if (m_current_command_buffer->flags & vk::command_buffer::cb_has_conditional_render)
  	{
@@ -14465,7 +14471,7 @@ index 439cd37..81ddd8a 100644
  	decompiler.device_props.has_low_precision_rounding = vk::is_NVIDIA(vk::get_driver_vendor());
  	decompiler.Task();
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.cpp b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
-index b101a27..9ce7ba8 100644
+index b101a27..d8abd27 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 @@ -5,6 +5,7 @@
@@ -16064,7 +16070,15 @@ index b101a27..9ce7ba8 100644
  	m_program->bind_uniform(m_vertex_env_buffer_info, vk::glsl::binding_set_index_vertex, m_vs_binding_table->context_buffer_location);
  	m_program->bind_uniform(m_vertex_layout_stream_info, vk::glsl::binding_set_index_vertex, m_vs_binding_table->vertex_buffers_location + 2);
  	m_program->bind_uniform(m_fragment_env_buffer_info, vk::glsl::binding_set_index_fragment, m_fs_binding_table->context_buffer_location);
-@@ -2420,6 +3460,7 @@ void VKGSRender::patch_transform_constants(rsx::context* /*ctx*/, u32 index, u32
+@@ -2382,6 +3422,7 @@ void VKGSRender::update_vertex_env(u32 id, const vk::vertex_upload_info& vertex_
+ 		vertex_info.persistent_window_offset,
+ 		vertex_info.volatile_window_offset);
+ 
++	if (vk::r2nv_emit_on) [[unlikely]] vk::r2nv_note_layout(buf); // R2PORT: R2_NATIVE_EMIT (VKR2Native.cpp)
+ 	m_vertex_layout_ring_info.unmap();
+ }
+ 
+@@ -2420,6 +3461,7 @@ void VKGSRender::patch_transform_constants(rsx::context* /*ctx*/, u32 index, u32
  void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore wait_semaphore, VkSemaphore signal_semaphore, VkPipelineStageFlags pipeline_stage_flags)
  {
  	ensure(!m_queue_status.test_and_set(flush_queue_state::flushing));
@@ -16072,7 +16086,7 @@ index b101a27..9ce7ba8 100644
  
  	// Host MM sync before executing anything on the GPU
  	rsx::mm_flush();
-@@ -2484,8 +3525,13 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2484,8 +3526,13 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		m_host_dma_ctrl->host_ctx()->on_label_release();
  	}
  
@@ -16086,7 +16100,7 @@ index b101a27..9ce7ba8 100644
  
  	// Supporting concurrent access vastly simplifies this logic.
  	// Instead of doing CB slice injection, we can just chain these together logically with the async stream going first
-@@ -2518,7 +3564,14 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2518,7 +3565,14 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		primary_submit_info.queue_signal(signal_semaphore);
  	}
  
@@ -16101,7 +16115,7 @@ index b101a27..9ce7ba8 100644
  
  	m_queue_status.clear(flush_queue_state::flushing);
  }
-@@ -2533,9 +3586,46 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2533,9 +3587,46 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	if (m_draw_fbo && layout.ignore_change)
  	{
  		// Nothing has changed, we're still using the same framebuffer
@@ -16148,7 +16162,7 @@ index b101a27..9ce7ba8 100644
  	res()->surface_cache.prepare_render_target(*m_current_command_buffer,
  		m_ctx->fb.layout.color_format, m_ctx->fb.layout.depth_format,
  		m_ctx->fb.layout.width, m_ctx->fb.layout.height,
-@@ -2544,18 +3634,68 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2544,18 +3635,68 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		m_ctx->fb.layout.actual_color_pitch, m_ctx->fb.layout.actual_zeta_pitch,
  		RSX(m_ctx)->resolution_scaling_config);
  
@@ -16221,7 +16235,7 @@ index b101a27..9ce7ba8 100644
  		}
  
  		m_ctx->fb.surface_info[i].address = m_ctx->fb.surface_info[i].pitch = 0;
-@@ -2573,6 +3713,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2573,6 +3714,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  			const utils::address_range32 surface_range = m_ctx->fb.depth_surface_info.get_memory_range();
  			res()->texture_cache.set_memory_read_flags(surface_range, rsx::memory_read_flags::flush_once);
  			res()->texture_cache.flush_if_cache_miss_likely(*m_current_command_buffer, surface_range);
@@ -16229,7 +16243,7 @@ index b101a27..9ce7ba8 100644
  		}
  
  		m_ctx->fb.depth_surface_info.address = m_ctx->fb.depth_surface_info.pitch = 0;
-@@ -2583,6 +3724,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2583,6 +3725,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		m_ctx->fb.depth_surface_info.samples = samples;
  	}
  
@@ -16241,7 +16255,7 @@ index b101a27..9ce7ba8 100644
  	// Bind created rtts as current fbo...
  	const auto draw_buffers = rsx::utility::get_rtt_indexes(m_ctx->fb.layout.target);
  	m_draw_buffers.clear();
-@@ -2618,11 +3764,29 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2618,11 +3765,29 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	// Before messing with memory properties, flush command queue if there are dma transfers queued up
  	if (m_current_command_buffer->flags & vk::command_buffer::cb_has_dma_transfer)
  	{
@@ -16271,7 +16285,7 @@ index b101a27..9ce7ba8 100644
  		for (auto& surface : res()->surface_cache.superseded_surfaces)
  		{
  			res()->texture_cache.discard_framebuffer_memory_region(*m_current_command_buffer, surface->get_memory_range());
-@@ -2630,13 +3794,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2630,13 +3795,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.superseded_surfaces.clear();
  	}
@@ -16287,7 +16301,7 @@ index b101a27..9ce7ba8 100644
  
  			if (lock &&
  #ifdef TEXTURE_CACHE_DEBUG
-@@ -2666,13 +3831,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2666,13 +3832,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.orphaned_surfaces.clear();
  	}
@@ -16303,7 +16317,7 @@ index b101a27..9ce7ba8 100644
  		{
  			res()->texture_cache.lock_memory_region(
  				*m_current_command_buffer, res()->surface_cache.m_bound_render_targets[index].second, surface_range, true,
-@@ -2684,6 +3850,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2684,6 +3851,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  			res()->texture_cache.commit_framebuffer_memory_region(*m_current_command_buffer, surface_range);
  		}
  	}
@@ -16311,7 +16325,7 @@ index b101a27..9ce7ba8 100644
  
  	if (m_ctx->fb.depth_surface_info.address && m_ctx->fb.depth_surface_info.pitch)
  	{
-@@ -2701,6 +3868,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2701,6 +3869,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		}
  	}
  
@@ -16328,7 +16342,7 @@ index b101a27..9ce7ba8 100644
  	std::vector<u8> input_attachments{};
  	if ((m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING) &&
  		!m_ctx->draw_state.dirty.test(rsx::draw_state_t::group::fragment_program))
-@@ -2737,6 +3914,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2737,6 +3915,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	m_draw_fbo->add_ref();
  
  	set_viewport();
@@ -16336,7 +16350,7 @@ index b101a27..9ce7ba8 100644
  	return true;
  }
  
-@@ -2758,20 +3936,39 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
+@@ -2758,20 +3937,39 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
  
  bool VKGSRender::scaled_image_from_memory(const rsx::blit_src_info& src, const rsx::blit_dst_info& dst, bool interpolate)
  {
@@ -16376,7 +16390,7 @@ index b101a27..9ce7ba8 100644
  	return false;
  }
  
-@@ -2826,21 +4023,67 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
+@@ -2826,21 +4024,67 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
  	if (data.is_current(m_current_command_buffer))
  		return false;
  
@@ -16444,7 +16458,7 @@ index b101a27..9ce7ba8 100644
  			flush_command_queue();
  
  			if (m_flush_requests.pending())
-@@ -2852,7 +4095,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
+@@ -2852,7 +4096,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
  			busy_wait();
  		}
  
@@ -16481,7 +16495,7 @@ index b101a27..9ce7ba8 100644
  
  		// Gather data
  		for (const auto occlusion_id : data.indices)
-@@ -2864,6 +4135,39 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
+@@ -2864,6 +4136,39 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
  				break;
  			}
  		}
@@ -16521,7 +16535,7 @@ index b101a27..9ce7ba8 100644
  	}
  
  	m_occlusion_query_manager->free_queries(*m_current_command_buffer, data.indices);
-@@ -2974,8 +4278,56 @@ void VKGSRender::on_begin_conditional_rendering(const std::vector<rsx::reports::
+@@ -2974,8 +4279,56 @@ void VKGSRender::on_begin_conditional_rendering(const std::vector<rsx::reports::
  		dst_access = VK_ACCESS_SHADER_READ_BIT;
  	}
  
@@ -16579,7 +16593,7 @@ index b101a27..9ce7ba8 100644
  		for (usz i = first; i < last; ++i)
  		{
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.h b/rpcs3/Emu/RSX/VK/VKGSRender.h
-index 07a6b7d..985f12a 100644
+index 07a6b7d..e019d9e 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.h
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.h
 @@ -23,6 +23,8 @@
@@ -16591,7 +16605,7 @@ index 07a6b7d..985f12a 100644
  #include <functional>
  #include <initializer_list>
  
-@@ -43,6 +45,15 @@ namespace vk
+@@ -43,6 +45,19 @@ namespace vk
  		vk::texture_cache texture_cache;
  		vk::surface_cache surface_cache;
  	};
@@ -16604,10 +16618,14 @@ index 07a6b7d..985f12a 100644
 +	void r2nv_note_env(int which, const void* p, usz n);
 +	// r2nv_hash: unit U (16 + i for vertex texture i) of the current draw samples view through smp
 +	void r2nv_note_sampler(u32 unit, const vk::sampler* smp, const vk::image_view* view);
++	// R2_NATIVE_EMIT: the open run's draws are also drawn natively (VKGSRender::r2nv_emit_draw); update_vertex_env hands
++	// over the draw's 168-byte vertex layout entry
++	extern bool r2nv_emit_on;
++	void r2nv_note_layout(const void* p);
  }
  
  class VKGSRender : public rsx::render_backend, public ::rsx::reports::occlusion_query_provider
-@@ -68,6 +79,35 @@ private:
+@@ -68,6 +83,35 @@ private:
  	vk::pipeline_props m_pipeline_properties;           // Decoded pipeline properties cached
  	u32 m_pipeline_properties_ctrl = 0;                 // Fragment program control bits that m_pipeline_properties was decoded with
  
@@ -16643,7 +16661,7 @@ index 07a6b7d..985f12a 100644
  	const vs_binding_table_t* m_vs_binding_table = nullptr;
  	const fs_binding_table_t* m_fs_binding_table = nullptr;
  
-@@ -80,10 +120,16 @@ private:
+@@ -80,10 +124,16 @@ private:
  
  	std::unique_ptr<vk::buffer> m_cond_render_buffer;
  	u64 m_cond_render_sync_tag = 0;
@@ -16660,7 +16678,7 @@ index 07a6b7d..985f12a 100644
  	std::array<vk::sampler*, rsx::limits::fragment_textures_count> fs_sampler_handles{};
  	std::array<vk::sampler*, rsx::limits::vertex_textures_count> vs_sampler_handles{};
  
-@@ -105,6 +151,7 @@ private:
+@@ -105,6 +155,7 @@ private:
  	std::unique_ptr<vk::swapchain_base> m_swapchain;
  	vk::instance m_instance;
  	vk::render_device *m_device;
@@ -16668,7 +16686,7 @@ index 07a6b7d..985f12a 100644
  
  	//Vulkan internals
  	std::unique_ptr<vk::query_pool_manager> m_occlusion_query_manager;
-@@ -193,6 +240,11 @@ private:
+@@ -193,6 +244,11 @@ private:
  
  	ullong m_last_cond_render_eval_hint = 0;
  
@@ -16680,7 +16698,7 @@ index 07a6b7d..985f12a 100644
  	// Offloader thread deadlock recovery
  	rsx::atomic_bitmask_t<flush_queue_state> m_queue_status;
  	// A fault has no owning context: the core asks every context in turn. This is the one whose cache the pending deadlock replay invalidates.
-@@ -202,6 +254,12 @@ private:
+@@ -202,6 +258,12 @@ private:
  
  	vk::draw_call_t m_current_draw {};
  	u64 m_current_renderpass_key = 0;
@@ -16693,7 +16711,7 @@ index 07a6b7d..985f12a 100644
  	VkRenderPass m_cached_renderpass = VK_NULL_HANDLE;
  	std::vector<vk::image*> m_fbo_images;
  
-@@ -247,6 +305,9 @@ private:
+@@ -247,6 +309,9 @@ private:
  	void invalidate_render_pass();
  
  	void update_draw_state();
@@ -16703,7 +16721,7 @@ index 07a6b7d..985f12a 100644
  	void check_present_status();
  
  	vk::vertex_upload_info upload_vertex_data();
-@@ -267,7 +328,85 @@ private:
+@@ -267,7 +332,88 @@ private:
  	static vk::context_resources* res(rsx::context* ctx) { return static_cast<vk::context_resources*>(ctx->resources.get()); }
  	vk::context_resources* res() const { return res(m_ctx); }
  
@@ -16764,6 +16782,9 @@ index 07a6b7d..985f12a 100644
 +	// write tag RSX draws after the native ones rely on (surface_cache.on_write)
 +	u32 r2nv_shared_targets(vk::render_target** color, u32 max_color, vk::render_target** depth);
 +	void r2nv_tag_written(bool color, bool depth);
++	void r2nv_emit_draw(u32 sub_index, const void* fx_desc); // R2_NATIVE_EMIT: emit_geometry after the draw (vk::r2_fx_draw_desc)
++	bool r2nv_native_targets();                // R2_NATIVE_EMIT: the run's private native targets (copies of the bound ones)
++	bool r2nv_record_native(r2nv_snap& out, usz i); // read back native target i
 +private:
 +	bool r2np_end_draw();                      // R3PORT: end_draw, program loaded: true = pass replaced natively (VKR2NativePass.cpp)
 +	void r2np_release();                       // R3PORT: ~VKGSRender (device idle): free native-pass buffers (VKR2NativePass.cpp)
@@ -16789,7 +16810,7 @@ index 07a6b7d..985f12a 100644
  	void set_viewport();
  	void set_scissor();
  	void bind_viewport();
-@@ -337,6 +476,7 @@ protected:
+@@ -337,6 +483,7 @@ protected:
  	void notify_tile_unbound(u32 tile) override;
  
  	bool on_access_violation(rsx::context* ctx, u32 address, bool is_writing) override;
@@ -30752,10 +30773,10 @@ index 0000000..e50602a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Native.cpp b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 new file mode 100644
-index 0000000..281188f
+index 0000000..77fa3c1
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
-@@ -0,0 +1,871 @@
+@@ -0,0 +1,1343 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +//
 +// R2_NATIVE: native renderer, Sprint 1 (tmp NATIVE_RE.md §6.1 / §9 / §10). Inert unless R2_NATIVE is set.
@@ -30778,7 +30799,7 @@ index 0000000..281188f
 +//                                                         wrap=.. bias=.. minlod=.. maxlod=.. aniso=.. cmp=.. border=.. fmt=..
 +//                                                         view=.. remap=.. mips=.. size=.." (unit 16+i: vertex texture i)
 +//                          passNNN_tK.img                 colour target K;  passNNN_z.img / passNNN_s.img depth / stencil
-+//                          stepNNN_kKKKK_<tK|z|s>.img     R2_NATIVE_STEP: the targets after guest draw KKKK (rsx side)
++//                          stepNNN_kKKKK_<tK|z|s>.img     R2_NATIVE_STEP: the targets after guest draw KKKK (rsx; priv = native with R2_NATIVE_EMIT)
 +//                        .img: 32-byte header '<4s7I' 'R2IM', 1, VkFormat, w, h, bytes per texel, aspect (1 colour,
 +//                        2 depth, 4 stencil), samples_x | samples_y << 8; then w * h * bpp bytes. Multisampled targets are on RPCS3's sample
 +//                        grid (w * samples_x, h * samples_y), i.e. per sample.
@@ -30800,9 +30821,14 @@ index 0000000..281188f
 +// depth and stencil) are copied into private images (same VkFormat); at the end marker (or when the surface set changes,
 +// or at the flip) the RSX targets are read back next to them (one hard sync per run) and compared. Sprint 1 issues no
 +// native draws, so the private image is the "before" state and the diff is what the RSX run wrote: a run with draws and
-+// no changed pixel is reported (wrong pairing, culled or masked run). Sprint 2 renders the run natively into the private
-+// image, and the same diff becomes native vs RSX.
-+// Each guest draw (SET_BEGIN_END(0) in the FIFO, counted before the flattener merges draws; RSXFIFO.cpp g_r2nv_fifo)
++// no changed pixel is reported (wrong pairing, culled or masked run).
++// R2_NATIVE_EMIT=1 (shadow + R2_FIFO_DIFF; Sprint 2 slice 1): the runs the PPU recorded (project/r2_native.cpp ncs_bucket2,
++// bucket 2/4 ties: r2nv_push_run, keyed by fifodiff seq) are also drawn natively into the private copies: one native
++// vkCmdDrawIndexed per guest draw, built from the record (index EA/format/first/count, base offset, cull/front face,
++// the constants c[] the record names over the constants at draw 0) after checking each against the FIFO's registers,
++// with RPCS3's pipeline, descriptors, vertex streams and dynamic state of the same draw (the slice replaces the word
++// decode, not the shaders). The diff is then native vs RSX ("NATIVE-MATCH" / "NATIVE-DIFF", priv/native.txt), and
++// the priv step dumps are the native targets. RPCS3's output is still what is shown.// Each guest draw (SET_BEGIN_END(0) in the FIFO, counted before the flattener merges draws; RSXFIFO.cpp g_r2nv_fifo)
 +// gets a state hash of the backend draw that covers it, taken in full at every draw (independent of the dirty flags, so
 +// not of the previous draw; r2nv_state_hash): the pipeline properties, VP / FP ucode (FP inline constants included),
 +// the transform constants the VP reads, the vertex layout / constant attributes, viewport / scissor / clip, the blend /
@@ -30820,8 +30846,14 @@ index 0000000..281188f
 +#include "vkutils/buffer_object.h"
 +
 +#include "Emu/RSX/rsx_methods.h"
++#include "Emu/RSX/Common/BufferUtils.h"
 +#include "Emu/RSX/NV47/HW/common.h"
 +#include "Emu/RSX/NV47/HW/context_accessors.define.h"
++#include "VKRenderPass.h"
++#include "VKFormats.h"
++#include "vkutils/framebuffer_object.hpp"
++#include "port_fxq.h"
++#include "../../../../../../../project/r2_native_rec.h"
 +
 +#include <algorithm>
 +#include <chrono>
@@ -30829,7 +30861,9 @@ index 0000000..281188f
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
++#include <deque>
 +#include <filesystem>
++#include <mutex>
 +#include <string>
 +#include <vector>
 +
@@ -30845,6 +30879,53 @@ index 0000000..281188f
 +{
 +	int r2nv_mode = 0;
 +	bool r2nv_hash = false;
++	bool r2nv_emit_on = false;
++	bool is_primitive_native(rsx::primitive_type mode); // VKVertexBuffers.cpp
++}
++
++namespace
++{
++	// R2_NATIVE_EMIT=1 (with R2_NATIVE=shadow and R2_FIFO_DIFF): the bucket 2/4 tie runs (0066B024) of the capture frames
++	// are also drawn natively from the PPU-side records (r2_native.cpp, r2_native_rec.h) into private copies of the
++	// run's targets, then compared with what RPCS3 drew (NATIVE_RE §9.8 2e)
++	bool g_emit_cfg = false;
++	std::mutex g_q_mu;
++	std::deque<std::pair<u32, std::vector<r2nv_ndraw>>> g_q; // (FIFO-diff callback seq, the run's records)
++
++	struct nat_t
++	{
++		bool want = false;      // the open run has records
++		bool active = false;    // its native targets exist: its draws are drawn natively
++		std::vector<r2nv_ndraw> rec;
++		std::vector<vk::image*> orig;                         // m_fbo_images at the copy (colour targets, then depth)
++		std::vector<std::unique_ptr<vk::viewable_image>> img; // their private copies, drawn natively
++		std::vector<u8> sx, sy;                               // the originals' sample grids
++		std::unique_ptr<vk::framebuffer> fb;
++		VkRenderPass fb_pass = VK_NULL_HANDLE;
++		std::unique_ptr<vk::buffer> ibuf;                     // native index data (persistent; reused after the run's hard sync)
++		u64 ibuf_used = 0;
++		std::vector<u8> tc0;    // REGS transform constants at the run's first draw (the state the run inherits)
++		u8 layout[168]{};       // the current backend draw's vertex layout entry (update_vertex_env)
++		bool layout_ok = false;
++		u32 k0 = 0, cov = 0;    // the current backend draw's guest draws
++		u32 drawn = 0, skipped = 0, w_mis = 0, i_mis = 0, c_mis = 0, c_own = 0;
++		std::string why, wfirst;
++	} g_nat;
++
++	constexpr u64 nat_ibuf_size = 8ull << 20;
++}
++
++extern "C" void r2nv_push_run(uint32_t seq, const r2nv_ndraw* d, uint32_t n)
++{
++	std::lock_guard lk(g_q_mu);
++	if (g_q.size() >= 512) g_q.pop_front();
++	g_q.emplace_back(seq, std::vector<r2nv_ndraw>(d, d + n));
++}
++
++void vk::r2nv_note_layout(const void* p)
++{
++	std::memcpy(g_nat.layout, p, sizeof(g_nat.layout));
++	g_nat.layout_ok = true;
 +}
 +
 +namespace
@@ -30924,6 +31005,7 @@ index 0000000..281188f
 +		std::string dump;
 +		u32 dump_pass = 0;
 +		FILE* dump_idx[2]{};
++		FILE* nat_idx = nullptr; // R2_NATIVE_EMIT: priv/native.txt
 +		// R2_NATIVE_STEP
 +		bool step_on = false, step_done = false;
 +		u32 step_bucket = 0, step_ord = 0;
@@ -31221,6 +31303,11 @@ index 0000000..281188f
 +	nv_log("R2_NATIVE=shadow: oracle frames %s%u, up to %u runs each%s%s", g_nv.fd_mode ? "= R2_FIFO_DIFF capture frames" : "every ",
 +		g_nv.fd_mode ? 0u : g_nv.every_s, g_nv.max_runs, g_nv.dump.empty() ? "" : ", dumps in ", g_nv.dump.c_str());
 +	if (g_nv.step_on) nv_log(", step run bucket 0x%02X run %04x", g_nv.step_bucket, g_nv.step_ord);
++	if (env_u32("R2_NATIVE_EMIT", 0))
++	{
++		g_emit_cfg = g_nv.fd_mode;
++		nv_log(g_emit_cfg ? ", native emission of the recorded tie runs (R2_NATIVE_EMIT)" : ", R2_NATIVE_EMIT ignored: it needs R2_FIFO_DIFF");
++	}
 +	nv_log("\n");
 +	if (g_nv.log) std::fflush(g_nv.log);
 +}
@@ -31287,6 +31374,20 @@ index 0000000..281188f
 +	std::snprintf(prefix, sizeof(prefix), "step%03u_k%04u", g_nv.dump_pass, k);
 +	write_set(g_nv.dump + "/rsx", prefix, v);
 +	dispose(v);
++	if (g_nat.active)
++	{
++		// the native targets after the same guest draw
++		for (auto& b : g_snaps)
++		{
++			auto& a = v.emplace_back();
++			a.rt = b.rt; a.index = b.index; a.address = b.address; a.sx = b.sx; a.sy = b.sy;
++			const auto it = std::find(g_nat.orig.begin(), g_nat.orig.end(), static_cast<vk::image*>(b.rt));
++			if (b.ok && it != g_nat.orig.end()) a.ok = r2nv_record_native(a, it - g_nat.orig.begin());
++		}
++		flush_command_queue(true);
++		write_set(g_nv.dump + "/priv", prefix, v);
++		dispose(v);
++	}
 +}
 +
 +// After the run's hard sync: its GET_REPORT values (" rep=OOOOOO:V", offset in the report area)
@@ -31321,6 +31422,17 @@ index 0000000..281188f
 +		g_snaps.clear();
 +		r2nv_snap_targets(g_snaps);
 +		vk::r2nv_hash = true;
++		if (g_nat.want)
++		{
++			// R2_NATIVE_EMIT: the private targets the run's native draws go to, and the constants the run inherits
++			g_nat.active = r2nv_native_targets();
++			if (g_nat.active)
++			{
++				const auto& tc = REGS(m_ctx)->transform_constants;
++				g_nat.tc0.assign(reinterpret_cast<const u8*>(tc.data()), reinterpret_cast<const u8*>(tc.data()) + sizeof(tc));
++			}
++			vk::r2nv_emit_on = g_nat.active;
++		}
 +	}
 +	else
 +	{
@@ -31330,6 +31442,9 @@ index 0000000..281188f
 +	const u32 ends = rsx::g_r2nv_guest_ends;
 +	s.cov = ends - s.guest_last;
 +	s.guest_last = ends;
++	g_nat.k0 = ends - s.cov - s.guest0; // the guest draws this backend draw covers (R2_NATIVE_EMIT)
++	g_nat.cov = s.cov;
++	g_nat.layout_ok = false;
 +	s.smp.clear();
 +	s.hash = r2nv_state_hash();
 +}
@@ -31381,6 +31496,324 @@ index 0000000..281188f
 +	return h;
 +}
 +
++namespace
++{
++	// R2_NATIVE_EMIT helpers (the run state is g_nat)
++	void nat_barrier(const vk::command_buffer& cmd)
++	{
++		const VkMemoryBarrier b{ VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT };
++		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
++	}
++
++	void nat_note(u32& counter, u32 n, std::string& first, const std::string& what)
++	{
++		counter += n;
++		if (first.empty()) first = what;
++	}
++
++	// The run's native targets go (through the resource manager: the command buffer may still reference them)
++	void nat_reset()
++	{
++		auto& n = g_nat;
++		auto* rm = vk::get_resource_manager();
++		if (n.fb) rm->dispose(n.fb);
++		for (auto& i : n.img) if (i) rm->dispose(i);
++		n.img.clear(); n.orig.clear(); n.sx.clear(); n.sy.clear();
++		n.fb_pass = VK_NULL_HANDLE;
++		if (n.want && !g_nv.stepping) rsx::g_r2nv_fifo &= ~2u;
++		n.want = n.active = false;
++		vk::r2nv_emit_on = false;
++		n.rec.clear(); n.tc0.clear();
++		n.k0 = n.cov = 0;
++		n.drawn = n.skipped = n.w_mis = n.i_mis = n.c_mis = n.c_own = 0;
++		n.why.clear(); n.wfirst.clear();
++	}
++}
++
++// The run's private native targets: copies of the bound targets (m_fbo_images: colour targets, then depth) before its
++// first draw, drawn by the native draws only. Recorded in end_draw of the run's first guest draw (before its draw).
++bool VKGSRender::r2nv_native_targets()
++{
++	auto& n = g_nat;
++	auto& cmd = *m_current_command_buffer;
++	if (!m_draw_fbo || m_fbo_images.empty()) { n.why = "no bound targets"; return false; }
++	for (auto* o : m_fbo_images)
++	{
++		auto* rt = dynamic_cast<vk::render_target*>(o);
++		if (!rt) { n.why = "a target is not a surface"; return false; }
++		if (rt->samples() > 1 && (rt->msaa_flags & rsx::surface_state_flags::require_unresolve)) { n.why = "multisampled target not unresolved"; return false; }
++		if (rt->samples() > 1 && (rt->aspect() & VK_IMAGE_ASPECT_STENCIL_BIT) && !m_device->get_shader_stencil_export_support())
++		{
++			n.why = "multisampled stencil readback needs shader stencil export";
++			return false;
++		}
++	}
++	if (vk::is_renderpass_open(cmd)) close_render_pass();
++	nat_barrier(cmd);
++	for (auto* o : m_fbo_images)
++	{
++		auto* rt = static_cast<vk::render_target*>(o);
++		const VkImageUsageFlags usage = rt->info.usage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
++		auto img = std::make_unique<vk::viewable_image>(*m_device, m_device->get_memory_mapping().device_local, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
++			VK_IMAGE_TYPE_2D, rt->format(), rt->width(), rt->height(), 1, 1, 1, static_cast<VkSampleCountFlagBits>(rt->samples()),
++			VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_TILING_OPTIMAL, usage, 0, VMM_ALLOCATION_POOL_UNDEFINED, rt->format_class());
++		rt->push_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
++		img->change_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
++		VkImageCopy region{};
++		region.srcSubresource = { rt->aspect(), 0, 0, 1 };
++		region.dstSubresource = region.srcSubresource;
++		region.extent = { rt->width(), rt->height(), 1 };
++		vkCmdCopyImage(cmd, rt->value, rt->current_layout, img->value, img->current_layout, 1, &region);
++		rt->pop_layout(cmd);
++		n.orig.push_back(o);
++		n.sx.push_back(rt->samples_x);
++		n.sy.push_back(rt->samples_y);
++		n.img.push_back(std::move(img));
++	}
++	nat_barrier(cmd);
++	if (!n.ibuf)
++	{
++		n.ibuf = std::make_unique<vk::buffer>(*m_device, nat_ibuf_size, m_device->get_memory_mapping().host_visible_coherent,
++			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, 0,
++			VMM_ALLOCATION_POOL_UNDEFINED);
++	}
++	n.ibuf_used = 0; // the previous run's draws completed at its hard sync
++	return true;
++}
++
++// Read back native target i (expanded to its sample grid when multisampled, as r2pd_record_raw does for surfaces)
++bool VKGSRender::r2nv_record_native(r2nv_snap& out, usz i)
++{
++	auto& n = g_nat;
++	if (i >= n.img.size() || !n.img[i]) return false;
++	auto& cmd = *m_current_command_buffer;
++	vk::viewable_image* img = n.img[i].get();
++	vk::viewable_image* src = img;
++	if (img->samples() > 1)
++	{
++		const bool depth = !!(img->aspect() & VK_IMAGE_ASPECT_DEPTH_BIT);
++		const u32 w = img->width() * n.sx[i], h = img->height() * n.sy[i];
++		const VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
++			(depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_STORAGE_BIT);
++		out.tmp = std::make_unique<vk::viewable_image>(*m_device, m_device->get_memory_mapping().device_local, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
++			VK_IMAGE_TYPE_2D, img->format(), w, h, 1, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_TILING_OPTIMAL, usage, 0,
++			VMM_ALLOCATION_POOL_UNDEFINED, img->format_class());
++		nat_barrier(cmd);
++		if (!depth)
++		{
++			img->push_layout(cmd, VK_IMAGE_LAYOUT_GENERAL);
++			out.tmp->change_layout(cmd, VK_IMAGE_LAYOUT_GENERAL);
++		}
++		else
++		{
++			img->push_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
++			out.tmp->change_layout(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
++		}
++		vk::resolve_image(cmd, out.tmp.get(), img);
++		img->pop_layout(cmd);
++		src = out.tmp.get();
++	}
++	std::unique_ptr<vk::viewable_image> unused; // single-sampled sources need no intermediate
++	return r2pd_record_raw(src, umax, umax, unused, out.buf, out.fmt, out.w, out.h, out.depth, &out.sbuf);
++}
++
++// R2_NATIVE_EMIT, emit_geometry right after RPCS3 recorded the draw (its pass open, its pipeline, descriptor sets and
++// dynamic state bound): the same guest draw from the PPU-side record, into the private targets. Inputs from the
++// record: the index array (guest memory at the record's 181C/1820 + first, count), the transform constants it writes
++// (over the run's inherited ones). Shared with RPCS3 (same Vulkan objects): pipeline, descriptors, vertex streams,
++// fragment state. Checks: the record's NV4097 words against the registers at this draw, its constants against the
++// transform constants, its converted indices against RPCS3's index upload.
++void VKGSRender::r2nv_emit_draw(u32 sub_index, const void* p)
++{
++	auto& n = g_nat;
++	if (!n.active || sub_index) return;
++	const auto& d = *static_cast<const vk::r2_fx_draw_desc*>(p);
++	auto& cmd = *m_current_command_buffer;
++	const u32 k0 = n.k0, cov = n.cov;
++	n.cov = 0; // once per backend draw
++	if (!cov) return;
++	char t[160];
++	auto skip = [&](const char* why) { nat_note(n.skipped, cov, n.why, why); };
++
++	if (k0 + cov > n.rec.size()) return skip("guest draw beyond the records");
++	for (u32 k = k0; k + 1 < k0 + cov; k++)
++		if (n.rec[k].count) return skip("guest draws merged into one backend draw");
++	const u32 k = k0 + cov - 1;
++	const r2nv_ndraw& r = n.rec[k];
++	if (r.flags & R2NV_D_DEFERRED) return skip("deferred index range (00664B54)");
++	if (!(r.flags & R2NV_D_HAS181C)) return skip("index array unknown");
++	if (r.flags & R2NV_D_COVF) return skip("more constants than R2NV_MAX_C");
++	if (REGS(m_ctx)->current_draw_clause.pass_count() != 1) return skip("multi-pass draw");
++	if (!d.indexed || d.instances != 1) return skip("not a plain indexed draw");
++	if (cmd.flags & vk::command_buffer::cb_has_conditional_render) return skip("conditional render");
++	if (m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING) return skip("programmable blending");
++	if (vk::g_r2_pre_end_hook) return skip("R2_FX_MASK_BATCH draws pending in the pass");
++	if (!m_draw_fbo || m_fbo_images.size() != n.orig.size() || !std::equal(m_fbo_images.begin(), m_fbo_images.end(), n.orig.begin()))
++		return skip("bound targets changed");
++	if (REGS(m_ctx)->current_draw_clause.primitive != rsx::primitive_type::triangles) return skip("primitive is not triangles");
++	if (m_ctx->draw_state.input_assembly.restart_index_enabled && vk::emulate_primitive_restart(rsx::primitive_type::triangles))
++		return skip("emulated primitive restart");
++
++	// the record's words against the registers this draw was issued with
++	const auto& rg = REGS(m_ctx)->registers;
++	bool words_ok = true;
++	auto word = [&](u32 m, u32 want)
++	{
++		const u32 v = rg[m >> 2];
++		if (v == want) return;
++		words_ok = false;
++		std::snprintf(t, sizeof(t), "draw %u %04X=%08X record %08X", k, m, v, want);
++		nat_note(n.w_mis, 1, n.wfirst, t);
++	};
++	word(0x1738, r.r1738);
++	if (r.flags & R2NV_D_HAS1690) word(0x1690, r.r1690);
++	word(0x181C, r.r181c);
++	word(0x1820, r.r1820);
++	if (r.flags & R2NV_D_HAS1834) word(0x1834, r.r1834);
++	if (r.flags & R2NV_D_HAS183C) word(0x183C, r.r183c);
++	if (!words_ok) return skip("record words differ from the registers");
++
++	// native transform constants: the run's inherited ones with the record's over them, packed as RPCS3 packs them
++	const auto& tc = REGS(m_ctx)->transform_constants;
++	if (n.tc0.size() != sizeof(tc)) return skip("no constant snapshot");
++	std::vector<u8> ntc(n.tc0);
++	for (u32 j = 0; j < r.nc && j < R2NV_MAX_C; j++)
++	{
++		const u32 id = r.cid[j];
++		if (id >= tc.size()) continue;
++		std::memcpy(&ntc[usz{id} * 16], r.cv[j], 16);
++		if (std::memcmp(tc[id], r.cv[j], 16))
++		{
++			std::snprintf(t, sizeof(t), "draw %u c%u=%08X,%08X,%08X,%08X record %08X,%08X,%08X,%08X", k, id, tc[id][0], tc[id][1], tc[id][2], tc[id][3],
++				r.cv[j][0], r.cv[j][1], r.cv[j][2], r.cv[j][3]);
++			nat_note(n.c_mis, 1, n.wfirst, t);
++		}
++	}
++	const bool full = !m_vertex_prog || m_shader_interpreter.is_interpreter(m_program) || m_vertex_prog->has_indexed_constants;
++	std::vector<u8> pack, rpack;
++	if (full)
++	{
++		pack.assign(ntc.begin(), ntc.begin() + 468 * 16);
++		rpack.assign(reinterpret_cast<const u8*>(tc.data()), reinterpret_cast<const u8*>(tc.data()) + 468 * 16);
++	}
++	else
++	{
++		for (u16 id : m_vertex_prog->constant_ids)
++		{
++			if (id >= tc.size()) return skip("constant id out of range");
++			pack.insert(pack.end(), &ntc[usz{id} * 16], &ntc[usz{id} * 16] + 16);
++			rpack.insert(rpack.end(), reinterpret_cast<const u8*>(tc[id]), reinterpret_cast<const u8*>(tc[id]) + 16);
++		}
++	}
++	if (pack != rpack)
++	{
++		// a constant the program reads differs (the record's, or one the run changed without a record: "cover")
++		usz b = 0;
++		while (b < pack.size() && pack[b] == rpack[b]) b++;
++		std::snprintf(t, sizeof(t), "draw %u packed constants differ at byte %zu (%s)", k, b, full ? "full" : "reloc");
++		nat_note(n.c_mis, 1, n.wfirst, t);
++	}
++
++	// native indices: the record's range of the guest index array, converted as RPCS3 converts them
++	const bool u16i = !!(r.r1820 & 0x10);
++	const u32 isz = u16i ? 2 : 4;
++	if (!r.count) { n.drawn += cov; return; } // nothing to draw (RPCS3 drew the covered draws' empty ranges as nothing too)
++	const u32 addr = rsx::get_address(m_ctx, r.r181c, r.r1820 & 0xF);
++	if (!addr) return skip("index array address");
++	const auto* src = vm::_ptr<const std::byte>(addr + r.first * isz);
++	std::vector<std::byte> idx(usz{r.count} * isz);
++	const auto [imin, imax, icount] = write_index_array_data_to_buffer(idx, std::span<const std::byte>(src, idx.size()),
++		u16i ? rsx::index_array_type::u16 : rsx::index_array_type::u32, rsx::primitive_type::triangles,
++		m_ctx->draw_state.input_assembly.restart_index_enabled, m_ctx->draw_state.input_assembly.restart_index,
++		[](auto prim) { return !vk::is_primitive_native(prim); });
++	(void)imin; (void)imax;
++	const usz nbytes = usz{icount} * isz;
++	{
++		u64 total = 0;
++		for (const auto& rr : d.ranges) total += rr.second;
++		const u32 risz = d.itype == VK_INDEX_TYPE_UINT16 ? 2 : 4;
++		const u64 rbytes = total * risz;
++		bool same = risz == isz && rbytes == nbytes;
++		if (same && nbytes)
++		{
++			same = !std::memcmp(m_index_buffer_ring_info.map(d.ioff, nbytes), idx.data(), nbytes);
++			m_index_buffer_ring_info.unmap();
++		}
++		if (!same)
++		{
++			std::snprintf(t, sizeof(t), "draw %u indices: native %zu bytes, RPCS3 %llu bytes (size %u/%u)%s", k, nbytes,
++				static_cast<unsigned long long>(rbytes), isz, risz, risz == isz && rbytes == nbytes ? " differ" : "");
++			nat_note(n.i_mis, 1, n.wfirst, t);
++		}
++	}
++	if (!icount) { n.drawn += cov; return; }
++	const u64 ioff = utils::align<u64>(n.ibuf_used, 64);
++	if (ioff + nbytes > nat_ibuf_size) return skip("native index buffer full");
++	std::memcpy(n.ibuf->map(ioff, nbytes), idx.data(), nbytes);
++	n.ibuf->unmap();
++	n.ibuf_used = ioff + nbytes;
++
++	// own constants: a copy in the transform ring inside the window this draw binds, and a vertex layout entry pointing
++	// at it (the draw parameters index); without room or draw parameters the RPCS3 copy (compared above) is used
++	u32 first_instance = d.first_instance;
++	const auto& win = m_vertex_constants_buffer_info;
++	if (m_vs_binding_table && m_vs_binding_table->cbuf_location != umax && n.layout_ok && m_device->get_shader_draw_parameters_support() &&
++		!pack.empty() && win.buffer == m_transform_constants_ring_info.heap->value && win.offset % 16 == 0 &&
++		m_transform_constants_ring_info.r2_fits<256>(pack.size()) && m_vertex_layout_ring_info.r2_fits<8>(336))
++	{
++		const usz off = m_transform_constants_ring_info.alloc<256>(pack.size());
++		if (off >= win.offset && (win.range == VK_WHOLE_SIZE || off + pack.size() <= win.offset + win.range))
++		{
++			std::memcpy(m_transform_constants_ring_info.map(off, pack.size()), pack.data(), pack.size());
++			m_transform_constants_ring_info.unmap();
++			u8 e[168];
++			std::memcpy(e, n.layout, sizeof(e));
++			const u32 xo = static_cast<u32>((off - win.offset) / 16);
++			std::memcpy(e + 12, &xo, 4); // xform_constants_offset (update_vertex_env's entry layout)
++			const usz lo = m_vertex_layout_ring_info.alloc<8>(336);
++			const usz li = (lo + 167) / 168;
++			std::memcpy(m_vertex_layout_ring_info.map(li * 168, 168), e, 168);
++			m_vertex_layout_ring_info.unmap();
++			first_instance = static_cast<u32>(li);
++			n.c_own++;
++		}
++	}
++
++	// the draw: RPCS3's pass ends, the private targets' pass with the same render pass, back to RPCS3's pass. Pipeline,
++	// descriptor sets and dynamic state persist across the passes; the index binding is forgotten.
++	if (vk::is_renderpass_open(cmd)) vk::end_renderpass_raw(cmd);
++	if (cmd.flags & vk::command_buffer::cb_has_open_query)
++	{
++		// keep the native draw out of the guest's occlusion query (it reopens at the next draw)
++		emergency_query_cleanup(&cmd);
++		cmd.flags |= vk::command_buffer::cb_load_occluson_task;
++	}
++	nat_barrier(cmd);
++	for (usz i = 0; i < n.img.size(); i++) n.img[i]->change_layout(cmd, n.orig[i]->current_layout);
++	const VkRenderPass pass = get_render_pass();
++	const u32 fw = m_draw_fbo->width(), fh = m_draw_fbo->height();
++	if (!n.fb || n.fb_pass != pass || n.fb->width() != fw || n.fb->height() != fh)
++	{
++		if (n.fb) vk::get_resource_manager()->dispose(n.fb);
++		std::vector<std::unique_ptr<vk::image_view>> views;
++		for (auto& img : n.img)
++		{
++			const VkImageSubresourceRange range = { img->aspect(), 0, 1, 0, 1 };
++			views.push_back(std::make_unique<vk::image_view>(*m_device, img.get(), img->format(), VK_IMAGE_VIEW_TYPE_2D, vk::default_component_map, range));
++		}
++		n.fb = std::make_unique<vk::framebuffer>(*m_device, pass, fw, fh, std::move(views));
++		n.fb_pass = pass;
++	}
++	vk::begin_renderpass(cmd, pass, n.fb->value, { positionu{ 0u, 0u }, sizeu{ fw, fh } });
++	vkCmdBindIndexBuffer(cmd, n.ibuf->value, ioff, u16i ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
++	vkCmdDrawIndexed(cmd, icount, 1, 0, 0, first_instance);
++	vk::end_renderpass_raw(cmd);
++	nat_barrier(cmd);
++	cmd.r2_forget_index_buffer();
++	begin_render_pass();
++	n.drawn += cov;
++}
++
 +void VKGSRender::r2nv_before_bind()
 +{
 +	auto& s = g_nv;
@@ -31401,10 +31834,12 @@ index 0000000..281188f
 +		if (why != 1 && s.open && s.sample && s.draws)
 +			nv_log("  run %04x bucket 0x%02X emitter 0x%08X draws %u%s\n", s.ord, s.bucket, s.emitter, s.draws,
 +				s.split ? " (split by a surface change: diffed up to it)" : " (not diffed)");
++		nat_reset();
 +		return;
 +	}
 +	s.snapped = false;
 +	s.f_diffed++;
++	vk::r2nv_emit_on = false;
 +
 +	finish_draw(s);
 +	if (s.stepping)
@@ -31429,6 +31864,20 @@ index 0000000..281188f
 +		a.rt = b.rt; a.index = b.index; a.address = b.address; a.sx = b.sx; a.sy = b.sy;
 +		if (b.ok) a.ok = r2pd_record_raw(b.rt, umax, umax, a.tmp, a.buf, a.fmt, a.w, a.h, a.depth, &a.sbuf);
 +	}
++	// R2_NATIVE_EMIT: the private side is the native draws' result instead of the "before" copy
++	const bool nat = g_nat.active;
++	std::vector<r2nv_snap> natv;
++	if (nat)
++	{
++		for (auto& b : g_snaps)
++		{
++			auto& a = natv.emplace_back();
++			a.rt = b.rt; a.index = b.index; a.address = b.address; a.sx = b.sx; a.sy = b.sy;
++			const auto it = std::find(g_nat.orig.begin(), g_nat.orig.end(), static_cast<vk::image*>(b.rt));
++			if (b.ok && it != g_nat.orig.end()) a.ok = r2nv_record_native(a, it - g_nat.orig.begin());
++		}
++	}
++	auto& priv = nat ? natv : g_snaps;
 +	flush_command_queue(true);
 +	std::string reps;
 +	if (why == 0) r2nv_read_reports(reps);
@@ -31447,7 +31896,7 @@ index 0000000..281188f
 +	u32 k = 0;
 +	for (usz i = 0; i < g_snaps.size(); i++)
 +	{
-+		auto& b = g_snaps[i];
++		auto& b = priv[i];
 +		auto& a = after[i];
 +		const char* name = b.depth ? "z" : "c";
 +		const u32 tk = b.depth ? 0 : k++; // the same numbering as write_set
@@ -31486,7 +31935,23 @@ index 0000000..281188f
 +		else std::snprintf(tmp, sizeof(tmp), " t%u 0x%08X fmt %d %ux%u", tk, local_offset(b.address), static_cast<int>(b.fmt), b.w, b.h);
 +		targets += tmp;
 +	}
-+	if (!touched && guest) { s.f_untouched++; line += " UNTOUCHED"; }
++	std::string natline;
++	if (nat)
++	{
++		// R2_NATIVE_EMIT: "differ" above is native vs RSX
++		std::snprintf(tmp, sizeof(tmp), " native %u/%u skipped %u words %u indices %u constants %u own-constants %u", g_nat.drawn, guest,
++			g_nat.skipped, g_nat.w_mis, g_nat.i_mis, g_nat.c_mis, g_nat.c_own);
++		natline = tmp;
++		if (!g_nat.why.empty()) natline += " why \"" + g_nat.why + "\"";
++		if (!g_nat.wfirst.empty()) natline += " first \"" + g_nat.wfirst + "\"";
++		line += touched ? " NATIVE-DIFF" : " NATIVE-MATCH";
++		line += natline;
++	}
++	else if (g_nat.want)
++	{
++		line += " native off (" + (g_nat.why.empty() ? std::string("no targets") : g_nat.why) + ")";
++	}
++	else if (!touched && guest) { s.f_untouched++; line += " UNTOUCHED"; }
 +	nv_log("%s%s\n", line.c_str(), reps.c_str());
 +
 +	if (dump)
@@ -31494,7 +31959,16 @@ index 0000000..281188f
 +		char prefix[32];
 +		std::snprintf(prefix, sizeof(prefix), "pass%03u", s.dump_pass);
 +		write_set(s.dump + "/rsx", prefix, after);
-+		write_set(s.dump + "/priv", prefix, g_snaps);
++		write_set(s.dump + "/priv", prefix, priv);
++		if (nat)
++		{
++			if (!s.nat_idx) s.nat_idx = std::fopen((s.dump + "/priv/native.txt").c_str(), "w");
++			if (s.nat_idx)
++			{
++				std::fprintf(s.nat_idx, "pass %03u seq %u%s %s\n", s.dump_pass, s.seq, natline.c_str(), touched ? "DIFF" : "MATCH");
++				std::fflush(s.nat_idx);
++			}
++		}
 +		std::string hs, ss;
 +		for (usz i = 0; i < s.hashes.size(); i++)
 +		{
@@ -31538,6 +32012,8 @@ index 0000000..281188f
 +
 +	dispose(g_snaps);
 +	dispose(after);
++	dispose(natv);
++	nat_reset();
 +}
 +
 +void VKGSRender::r2nv_marker(u32 payload, u32 emitter, u32 seq, u32 fd_frame)
@@ -31563,6 +32039,23 @@ index 0000000..281188f
 +		{
 +			if (s.fd_mode) s.sample = !!(payload & (1u << 30));
 +			s.f_sampled |= s.sample;
++			if (g_emit_cfg)
++			{
++				// R2_NATIVE_EMIT: this run's records (queued by the PPU before it wrote this marker), if it has any
++				nat_reset();
++				if (s.sample && seq && s.f_diffed < s.max_runs)
++				{
++					std::lock_guard lk(g_q_mu);
++					while (!g_q.empty() && g_q.front().first != seq && static_cast<s32>(g_q.front().first - seq) < 0) g_q.pop_front();
++					if (!g_q.empty() && g_q.front().first == seq)
++					{
++						g_nat.rec = std::move(g_q.front().second);
++						g_q.pop_front();
++						g_nat.want = true;
++						rsx::g_r2nv_fifo |= 2u; // one backend draw per guest draw, so each native draw pairs with one RSX draw
++					}
++				}
++			}
 +			if (s.sample && s.step_on && !s.step_done && s.f_diffed < s.max_runs && bucket == s.step_bucket && s.ord == s.step_ord)
 +			{
 +				s.stepping = true;

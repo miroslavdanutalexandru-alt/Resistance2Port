@@ -29,11 +29,16 @@
 #include <cstdarg>
 #include <mutex>
 #include <string>
+#include <vector>
+#include <map>
+#include <array>
 #include "ppu_recomp.h"
+#include "r2_native_rec.h"
 
 extern "C" int g_r2nv_on;
 int g_r2nv_on = 0;
 static int g_r2nv_shadow = 0;   /* R2_NATIVE=shadow: also write the S2a ncs_f<frame>.txt word-oracle records */
+static int g_r2nv_emit = 0;     /* + R2_NATIVE_EMIT=1: also hand the records to the RSX side (r2nv_push_run, r2_native_rec.h) */
 
 namespace {
 
@@ -92,6 +97,7 @@ struct Init {
         if (const char* b = getenv("R2_NATIVE_BUCKETS")) if (*b) parse_buckets(b);
         g_r2nv_on = 1;
         g_r2nv_shadow = !_stricmp(e, "shadow");
+        if (const char* m = getenv("R2_NATIVE_EMIT")) g_r2nv_emit = g_r2nv_shadow && *m && *m != '0';
     }
 } s_init;
 
@@ -148,10 +154,71 @@ void tok_c(std::string& s, uint32_t n, const uint32_t* v)
 
 /* run state the callback has written so far (emitted as tokens on every draw, so per-draw coverage holds) */
 struct NcsState {
-    bool has_1690 = false, has_181c = false, has_1834 = false, has_183c = false, has_c21 = false, has_c24 = false;
+    bool has_1690 = false, has_181c = false, has_1834 = false, has_183c = false;
     uint32_t r1738 = 0, r1690 = 0, r181c = 0, r1820 = 0, r1834 = 0, r183c = 0;
-    uint32_t c16[4]{}, c17[4]{}, c20[4]{}, c21[4]{}, c24[4]{}, c25[12]{}, c32[16]{};
+    /* every transform constant the run has written, in FIFO order (later writes win: the flag-change VP upload's
+       constants come after the prologue c20 and before the record's c16/c17/c21/c24/c25-27/c32-35) */
+    std::map<uint32_t, std::array<uint32_t, 4>> c;
+    /* flag-change state (006B6F5C vertex formats, 00A927D8 VP, 00A931B4 FP): registers written in this run */
+    std::map<uint32_t, uint32_t> reg;
+    uint32_t vpw_n = 0, vpw_h = 0;  /* the last VP upload of the run: instructions, FNV-1a of its 0B80 words */
+    bool has_vpw = false, fp_unp = false;
+    void setc(uint32_t id, const uint32_t* v) { auto& a = c[id]; memcpy(a.data(), v, 16); }
 };
+
+/* 006B6F5C(gctx, tab, n, mask): 1740+4*i = fmt for the masked entries, then 1740+4*i = 2 for ((old | 7) & ~new) */
+void ncs_va_formats(NcsState& st, uint32_t tab, uint32_t n, uint32_t mask, uint16_t& va_mask)
+{
+    uint64_t now = 0;
+    for (uint32_t j = 0; j < n; j++) {
+        const uint32_t e = tab + 4 * j, i = ld8(e) & 0x3F;
+        const uint64_t bit = i < 32 ? (uint64_t)(1u << i) : 0; /* slw: shift amounts 32-63 give 0 */
+        if (!(mask & bit)) continue;
+        now |= bit;
+        st.reg[0x1740 + 4 * i] = (uint32_t)ld8(e + 2) << 4 | (uint32_t)ld8(e + 3) << 8 | ld8(e + 1);
+    }
+    uint64_t off = ((uint64_t)va_mask | 7) & ~now;
+    va_mask = (uint16_t)now;
+    for (uint32_t i = 0; off; i++, off >>= 1)
+        if (off & 1) st.reg[0x1740 + 4 * i] = 2;
+}
+
+/* 00A927D8(gctx, vp): 1E9C = slot, ucode in 0B80 bursts, 1EA0 = slot, 1FF0/1FF4, 1EF8, then the program's constants */
+void ncs_vp(NcsState& st, uint32_t vp)
+{
+    const uint32_t ni = ld16(vp), slot = ld16(vp + 2), code = vp + ld16(vp + 0x12);
+    st.reg[0x1E9C] = slot;
+    uint32_t h = 2166136261u;
+    for (uint32_t w = 0; w < ni * 4; w++) {
+        const uint32_t v = ld32(code + 4 * w);
+        for (int b = 3; b >= 0; b--) { h ^= (v >> (8 * b)) & 0xFF; h *= 16777619u; }
+    }
+    st.vpw_n = ni; st.vpw_h = h; st.has_vpw = true;
+    st.reg[0x1EA0] = slot;
+    st.reg[0x1FF0] = ld32(vp + 4);
+    st.reg[0x1FF4] = ld32(vp + 8);
+    st.reg[0x1EF8] = ld32(vp + 0xC);
+    const uint32_t nc = ld16(vp + 0x16), vals = vp + ((nc * 4 + 0x27) & ~0xFu);
+    for (uint32_t j = 0; j < nc; j++) {
+        uint32_t v[4];
+        for (int q = 0; q < 4; q++) v[q] = ld32(vals + 16 * j + 4 * q);
+        st.setc(ld32(vp + 0x18 + 4 * j), v);
+    }
+}
+
+/* 00A931B4(gctx, fp): same FP -> 00A92F98 only (08E4); else 00A93104: 08E4, 1D60 = fp+8, 0B40-0B64 (TEX_COORD_CONTROL).
+   08E4 is fp+0xC unless fp+0x14 != 0 (then the ucode is copied to a ring on every call: unpredictable). */
+void ncs_fp(NcsState& st, uint32_t fp, uint32_t& fp_cur)
+{
+    if (fp != fp_cur) {
+        fp_cur = fp;
+        st.reg[0x1D60] = ld32(fp + 8);
+        uint32_t a = ld16(fp + 6), b = (uint32_t)ld16(fp + 4) << 4;
+        for (uint32_t j = 0; j < 10; j++, a >>= 1, b >>= 1) st.reg[0x0B40 + 4 * j] = (a & 1) | (b & 0x10);
+    }
+    if (ld32(fp + 0x14)) { st.reg.erase(0x08E4); st.fp_unp = true; }
+    else st.reg[0x08E4] = ld32(fp + 0xC);
+}
 
 void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, uint32_t frame)
 {
@@ -160,16 +227,23 @@ void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, 
     static std::mutex mu;   /* 005A6458 single-threaded is unverified */
     std::lock_guard<std::mutex> lk(mu);
     ncs_open(frame);
-    if (!g_ncs.f) return;
     std::string body;
     uint32_t draws = 0;
+    static std::vector<r2nv_ndraw> nd;   /* R2_NATIVE_EMIT: the same draws as records */
+    nd.clear();
 
     const uint32_t cfg = ld32(toc - 0x7FF8);
     const uint32_t pool = ld32(cfg + 0x60);
     const bool gate = n && ld8(ld32(ld32(toc - 0x7EE0)) + 0xC80) != 0 && ld32(pool + (uint32_t)ld16(recs + 8) * 0x100 + 0xB0) != 0;
     if (gate) {
         NcsState st;
-        st.c20[0] = st.c20[1] = st.c20[2] = 0x40000000u; st.c20[3] = 0x3F800000u;
+        { const uint32_t c20[4] = {0x40000000u, 0x40000000u, 0x40000000u, 0x3F800000u}; st.setc(20, c20); }
+        /* the gcm context's cached VP / FP / enabled vertex arrays as the callback starts (it updates them; we track) */
+        const uint32_t gctx = ld32(ld32(toc - 0x8000));
+        uint32_t vp_cur = ld32(gctx + 0x60), fp_cur = ld32(gctx + 0x5C);
+        uint16_t va_mask = ld16(gctx + 0x18);
+        const uint32_t va_tabs = ld32(toc - 0x7ED4), va_cfg = ld32(toc - 0x7F08);
+        const uint32_t vp_tab = ld32(toc - 0x7F10), fp_tab = ld32(toc - 0x7F0C);
         const uint32_t mat_base = ld32(ld32(toc - 0x7F90));
         const uint32_t rep_base = ld32(cfg + 0x6C), rep_n = ld32(cfg + 0x68);
         const uint32_t kf = ld32(toc - 0x7EDC);
@@ -191,8 +265,14 @@ void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, 
             const bool rep = idx < rep_n && rep_base + idx != 0;
             std::string unp;
             if (flags != prev_flags) {
+                /* 0066B024 flag change, in FIFO order: vertex formats, VP (if it changed), FP */
+                ncs_va_formats(st, ld32(va_cfg + 0x44), ld32(va_cfg + 0x40), ld32(va_tabs + 4 * (flags & 7)), va_mask);
+                const uint32_t vp = ld32(vp_tab + (flags & 7) * 4 + 0x10C);
+                if (vp != vp_cur) { vp_cur = vp; ncs_vp(st, vp); }
+                st.fp_unp = false;
+                ncs_fp(st, ld32(fp_tab + flags * 4 + 0x900), fp_cur);
+                if (st.fp_unp) unp = "flags"; /* 08E4 from the ring */
                 leaf194 = flags & 1;
-                unp = "flags";
             }
             const uint32_t cull = ld16(inst + 0xEA);
             if (cull != prev_cull) { st.has_1834 = true; st.r1834 = 0x901 - cull; }
@@ -204,25 +284,33 @@ void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, 
                 c2.gpr[4] = ld32(inst + 0xB0);
                 c2.gpr[5] = inst + 0x80;
                 func_00693C00(&c2);
-                for (int j = 0; j < 12; j++) st.c25[j] = ld32(out_ea + 4 * j);
+                for (int j = 0; j < 3; j++) {
+                    uint32_t v[4];
+                    for (int q = 0; q < 4; q++) v[q] = ld32(out_ea + 16 * j + 4 * q);
+                    st.setc(25 + j, v);
+                }
             }
-            for (int j = 0; j < 16; j++) st.c32[j] = ld32(inst + 4 * j);
+            for (int j = 0; j < 4; j++) {
+                uint32_t v[4];
+                for (int q = 0; q < 4; q++) v[q] = ld32(inst + 16 * j + 4 * q);
+                st.setc(32 + j, v);
+            }
             const uint32_t mat_idx = ld16(meshes + 0x28);
             if (mat_idx != prev_mat) {
                 const uint32_t mat = mat_base + mat_idx * 0x80;
                 const uint32_t m0e = ld32(mat + 0x38);
                 float f; memcpy(&f, &m0e, 4);
                 f *= k;
-                st.c24[0] = st.c24[1] = st.c24[3] = 0; memcpy(&st.c24[2], &f, 4); st.has_c24 = true;
+                { uint32_t c24[4] = {0, 0, 0, 0}; memcpy(&c24[2], &f, 4); st.setc(24, c24); }
                 st.r183c = ((ld8(mat + 0x13) ^ 2u) >> 1) & 1; st.has_183c = true;
-                if (!(flags & 4)) { st.c21[0] = ld32(mat + 0x68); st.c21[1] = ld32(mat + 0x34); st.c21[2] = st.c21[3] = 0; st.has_c21 = true; }
+                if (!(flags & 4)) { const uint32_t c21[4] = {ld32(mat + 0x68), ld32(mat + 0x34), 0, 0}; st.setc(21, c21); }
                 unp = "flags"; /* 00A92CDC: 1A00-1BFF + 1840-185C */
                 prev_mat = mat_idx;
             }
             if (leaf194) unp = "flags"; /* 00668194 path: units 0xC / 9 / 0xB */
             prev_flags = flags;
-            st.c16[0] = ld32(meshes + 0x30); st.c16[1] = ld32(meshes + 0x34); st.c16[2] = ld32(meshes + 0x38); st.c16[3] = 0;
-            for (int j = 0; j < 4; j++) st.c17[j] = ld32(inst + 0xC0 + 4 * j);
+            { const uint32_t c16[4] = {ld32(meshes + 0x30), ld32(meshes + 0x34), ld32(meshes + 0x38), 0}; st.setc(16, c16); }
+            { uint32_t c17[4]; for (int j = 0; j < 4; j++) c17[j] = ld32(inst + 0xC0 + 4 * j); st.setc(17, c17); }
 
             uint32_t m = (leaf194 ? (mask & 0x7FFFFFFFu) : mask) << 1 | 1;
             bool first = true;
@@ -254,11 +342,9 @@ void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, 
                 if (st.has_181c) { tok(d, "181C=%08X", st.r181c); tok(d, "1820=%08X", st.r1820); }
                 if (st.has_1834) tok(d, "1834=%08X", st.r1834);
                 if (st.has_183c) tok(d, "183C=%08X", st.r183c);
-                tok_c(d, 16, st.c16); tok_c(d, 17, st.c17); tok_c(d, 20, st.c20);
-                if (st.has_c21) tok_c(d, 21, st.c21);
-                if (st.has_c24) tok_c(d, 24, st.c24);
-                for (int j = 0; j < 3; j++) tok_c(d, 25 + j, st.c25 + 4 * j);
-                for (int j = 0; j < 4; j++) tok_c(d, 32 + j, st.c32 + 4 * j);
+                for (const auto& [m, v] : st.reg) tok(d, "%04X=%08X", m, v);
+                if (st.has_vpw) tok(d, "vpw=%X:%08X", st.vpw_n, st.vpw_h);
+                for (const auto& [id, v] : st.c) tok_c(d, id, v.data());
                 if (deferred) tok(d, "draw=05:I:?");
                 else {
                     std::string r = "draw=05:I:";
@@ -277,11 +363,28 @@ void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, 
                 if (last && rep) tok(d, "rep=%08X", (((rep_base + idx) << 4) + 0x1000u) | 0x1000000u);
                 body += d;
                 body += '\n';
+                if (g_r2nv_emit) {
+                    r2nv_ndraw& r = nd.emplace_back();
+                    memset(&r, 0, sizeof r);
+                    r.flags = (deferred ? R2NV_D_DEFERRED : 0u) | (st.has_1690 ? R2NV_D_HAS1690 : 0u) | (st.has_181c ? R2NV_D_HAS181C : 0u) |
+                              (st.has_1834 ? R2NV_D_HAS1834 : 0u) | (st.has_183c ? R2NV_D_HAS183C : 0u) |
+                              (first && !unp.empty() ? R2NV_D_UNP : 0u) | (first && rep ? R2NV_D_CLR : 0u) | (last && rep ? R2NV_D_REP : 0u);
+                    r.r1738 = st.r1738; r.r1690 = st.r1690; r.r181c = st.r181c; r.r1820 = st.r1820; r.r1834 = st.r1834; r.r183c = st.r183c;
+                    r.rep = (((rep_base + idx) << 4) + 0x1000u) | 0x1000000u;
+                    r.first = (ld32(mesh) + off) & 0xFFFFFFu;
+                    r.count = cnt;
+                    for (const auto& [id, v] : st.c) {
+                        if (r.nc == R2NV_MAX_C) { r.flags |= R2NV_D_COVF; break; }
+                        r.cid[r.nc] = (uint16_t)id; memcpy(r.cv[r.nc], v.data(), 16); r.nc++;
+                    }
+                }
                 draws++;
                 first = false;
             }
         }
     }
+    if (g_r2nv_emit) r2nv_push_run(seq, nd.data(), (uint32_t)nd.size());
+    if (!g_ncs.f) return;
     fprintf(g_ncs.f, "run seq %u bucket 0x%02X emitter 0x%08X draws %u\n%s", seq, bucket & 0xFF, emitter, draws, body.c_str());
     fflush(g_ncs.f);
 }
