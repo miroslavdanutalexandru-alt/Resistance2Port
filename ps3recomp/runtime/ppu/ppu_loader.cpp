@@ -2505,15 +2505,24 @@ static ppu_fn ppu_lookup(uint32_t a)
  * (vtables, callbacks), so each thread keeps its last hits, tagged with the
  * registration count they were found under; any later registration retires
  * them. */
+/* PPU_ICALL_2WAY (default on; 0 = direct-mapped, old): each of the 512 sets holds two
+ * targets, most recent first, so two hot targets whose (a>>2)&511 collide (functions
+ * 2 KB apart) stop evicting each other. A replay of PGO-weighted vtable targets put the
+ * direct-mapped miss rate at 2-14% for 128-512 hot targets and the 2-way one at 0.04-3%. */
+static const int s_icall_2way = [] { const char* e = getenv("PPU_ICALL_2WAY"); return !(e && *e == '0'); }();
 static ppu_fn ppu_lookup_icall(uint32_t a)
 {
     struct IcSlot { uint32_t addr, gen; ppu_fn fn; };
-    static PPU_THREAD_LOCAL IcSlot t_ic[512];
-    IcSlot& s = t_ic[(a >> 2) & 511u];
+    static PPU_THREAD_LOCAL IcSlot t_ic[512][2];
+    IcSlot* w = t_ic[(a >> 2) & 511u];
     const uint32_t gen = __atomic_load_n(&g_fn_gen, __ATOMIC_ACQUIRE);
-    if (s.fn && s.addr == a && s.gen == gen) return s.fn;
+    if (w[0].fn && w[0].addr == a && w[0].gen == gen) return w[0].fn;
+    if (s_icall_2way && w[1].fn && w[1].addr == a && w[1].gen == gen) {
+        const IcSlot t = w[1]; w[1] = w[0]; w[0] = t;
+        return t.fn;
+    }
     ppu_fn fn = ppu_lookup(a);
-    if (fn) { s.addr = a; s.gen = gen; s.fn = fn; }
+    if (fn) { if (s_icall_2way) w[1] = w[0]; w[0].addr = a; w[0].gen = gen; w[0].fn = fn; }
     return fn;
 }
 
@@ -2888,8 +2897,52 @@ extern "C" void ps3_indirect_call_to(ppu_context* ctx, uint32_t target)
     ps3_indirect_call(ctx);
 }
 
+/* PPU_ICALL_FAST (default on; 0 = old): with no per-call diagnostic switch set, a
+ * non-zero registered target below the recursion cap is dispatched straight away, so
+ * the hot path is one predictable branch on a flag read once instead of ~15 getenv-
+ * backed checks (same as R1/R3). Same steps as ps3_indirect_call_impl; a null or
+ * unknown target or the recursion cap falls through to it with the call state untouched. */
+static int icall_diag_on(void)
+{
+    const char* f = getenv("PPU_ICALL_FAST");
+    if (f && *f == '0') return 1;
+    const char* d = getenv("R2_DIAG_TRACE");
+    if (d && *d && *d != '0') return 1;
+    static const char* const k[] = {
+        "PPU_CSCHECK", "PS3_ICALL_GATE", "BCTRL_RING", "PS3_BREADCRUMB",
+        "PPU_TOCWATCH", "PS3_CALLTRACE", "PS3_CALLTRACE_LR", "PS3_CALLTRACE_TO",
+        "PS3_CALLTRACE_FROM", "PS3_CALLTRACE_R5", "FLOW_FORCE_RTCFG", "SPURS_TRACE",
+        "PS3_PRX_CALLTRACE", "PPU_TOCFIX", "PPU_RETWATCH" };
+    for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
+        if (getenv(k[i])) return 1;
+    return 0;
+}
+static const int s_icall_diag = icall_diag_on();
+
 extern "C" void ps3_indirect_call(ppu_context* ctx)
 {
+    if (!s_icall_diag) {
+        const uint32_t addr = g_icall_target_set ? g_icall_target : (uint32_t)ctx->ctr;
+        ppu_fn fn = addr ? ppu_lookup_icall(addr) : (ppu_fn)0;
+        if (fn && g_dispatch_depth <= 4000) {
+            g_icall_target_set = 0;
+            g_active_ctx = ctx;
+            g_dispatch_depth++;
+            if (g_vcall_sp < 128) g_vcall_stk[g_vcall_sp] = addr;
+            g_vcall_sp++;
+            fn(ctx);
+            while (g_trampoline_fn) {
+                void (*tf)(void*) = g_trampoline_fn;
+                g_trampoline_fn = 0;
+                tf(ctx);
+            }
+            if (g_vcall_sp > 0) g_vcall_sp--;
+            g_dispatch_depth--;
+            return;
+        }
+        ps3_indirect_call_impl(ctx);
+        return;
+    }
     static int on = -1;
     if (on < 0) on = getenv("PPU_CSCHECK") ? 1 : 0;
     { static int hg = -1; if (hg < 0) hg = getenv("PS3_ICALL_GATE") ? 1 : 0;
