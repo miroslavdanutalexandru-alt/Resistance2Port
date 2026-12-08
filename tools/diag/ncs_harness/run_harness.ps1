@@ -1,0 +1,51 @@
+# Offline NCS harness (NATIVE_RE 9.13): extract the lifted emitters, build ncs_harness.exe, run it, check with word_oracle.py.
+# Nothing here boots the game or touches the build tree; outputs go to tools\diag\ncs_harness\gen\ and out\.
+# usage: run_harness.ps1 [-Oracle <word_oracle.py>] [-NoExtract]
+param(
+    [string]$Oracle = "",
+    [switch]$NoExtract
+)
+$ErrorActionPreference = 'Stop'
+$here = $PSScriptRoot
+$root = (Resolve-Path "$here\..\..\..").Path
+$gen = Join-Path $here 'gen'
+$out = Join-Path $here 'out'
+New-Item -ItemType Directory -Force $gen, $out | Out-Null
+Get-ChildItem $out -File | Remove-Item -Force
+if (-not $Oracle) {
+    $Oracle = @("$root\tools\diag\word_oracle.py", "$root\..\r2-native-oracle\tools\diag\word_oracle.py") |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+if (-not $Oracle) { throw 'word_oracle.py not found (pass -Oracle)' }
+if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 00670A78 0066E324
+    if ($LASTEXITCODE) { throw 'extract failed' }
+}
+$inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
+$flags = '/nologo /O1 /EHsc -std:c++20 -MD -fno-strict-aliasing -fwrapv /GS- -w -DNDEBUG -DPPU_NO_INLINE_LOADS -DPPU_NO_INLINE_STORES'
+$bat = Join-Path $gen 'build.bat'
+@"
+@call "$root\tools\toolchain_env.bat" >nul
+cd /d "$gen"
+clang-cl $flags $inc /c "$gen\lifted.cpp" /Fo"$gen\lifted.obj" || exit /b 1
+clang-cl $flags $inc /c "$root\project\r2_native.cpp" /Fo"$gen\r2_native.obj" || exit /b 1
+clang-cl $flags $inc /c "$here\ncs_harness.cpp" /Fo"$gen\ncs_harness.obj" || exit /b 1
+clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r2_native.obj" "$gen\lifted.obj" /Fe"$gen\ncs_harness.exe" || exit /b 1
+"@ | Set-Content -Encoding ascii $bat
+& $env:ComSpec /c "`"$bat`"" 2>&1 | Tee-Object "$gen\build.log" | Select-Object -Last 30
+if ($LASTEXITCODE) { throw "harness build failed ($gen\build.log)" }
+$env:R2_NATIVE = 'shadow'
+Remove-Item Env:R2_NATIVE_EMIT, Env:R2_NATIVE_RECORD, Env:R2_NATIVE_BUCKETS -ErrorAction SilentlyContinue
+& "$gen\ncs_harness.exe" $out
+$hx = $LASTEXITCODE
+# word_oracle.py before the TEXTURE_CONTROL3 units 8-15 fix: UNP_SET 0x1840-0x185F -> 0x1840-0x187F (local copy)
+$src = Get-Content $Oracle -Raw
+if ($src.Contains("(0x1840, 0x1860)")) {
+    $Oracle = Join-Path $gen 'word_oracle_local.py'
+    Set-Content -Encoding utf8 $Oracle $src.Replace("(0x1840, 0x1860)", "(0x1840, 0x1880)")
+    'note: word_oracle.py UNP_SET patched locally to 0x1840-0x187F (TEXTURE_CONTROL3 of units 8-15)'
+}
+python $Oracle $out --out "$out\report.txt"
+$ox = $LASTEXITCODE
+"harness exit $hx, word_oracle exit $ox (report: $out\report.txt)"
+exit ($hx -bor $ox)
