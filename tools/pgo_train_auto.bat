@@ -14,7 +14,7 @@ if not exist build_pgo_gen\Resistance2.exe (echo build_pgo_gen\Resistance2.exe n
 if not exist pgo\raw mkdir pgo\raw
 set "MIN=%~1"
 if "%MIN%"=="" set "MIN=15"
-echo Recording a PGO profile unattended for %MIN% min -> pgo\raw\
+echo Recording a PGO profile unattended for %MIN% min -^> pgo\raw\
 python tools\qa\qa_soak.py --minutes %MIN% --tag pgo --exe build_pgo_gen\Resistance2.exe --env "LLVM_PROFILE_FILE=%CD%\pgo\raw\r2-%%p.profraw" --env PORT_PGO_DUMP_S=30 --env R2_FIFO_TRACE=0
 echo.
 dir /b pgo\raw\*.profraw 2>nul || echo No .profraw written - check tools\qa\runs\soak_*_pgo\ logs for the "[pgo]" line.
