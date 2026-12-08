@@ -258,6 +258,14 @@ static void register_options()
                "PCF filtering). Works well together with Shadow resolution. Low: 9 samples. High: 16 samples, softer. "
                "Costs a little GPU time on shadowed surfaces. New and experimental.",
                "R2_SHADOW_PCF", { {"Off  (PS3 original)", ""}, {"Low", "low"}, {"High", "high"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp (patch) r2aa_run: PORT_MBLUR, remaster motion blur from the upscaler's motion vectors
+    add_option(SEC_RENDER_QUALITY, "mblur", "Motion blur (remaster)",
+               "PC remaster option, Off = the PS3 look. Blurs moving parts of the picture along their motion, before "
+               "the HUD is drawn (the HUD and your weapon stay sharp). Needs Anti-aliasing / upscaling set to DLSS, "
+               "DLAA, FSR 3.1 or XeSS (it uses their motion data); with anything else it does nothing. Strength is how "
+               "much of one frame's motion is blurred. Costs GPU time only when on.",
+               "PORT_MBLUR", { {"Off  (PS3 original)", ""}, {"Low  (25%)", "25"}, {"Medium  (50%)", "50"},
+                               {"High  (75%)", "75"}, {"Full  (100%)", "100"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "hudfix", "Ultrawide HUD",
                "With an ultrawide aspect ratio, keeps the HUD and menus in a centred 16:9 area instead of stretching "
                "them. Experimental.",
@@ -718,6 +726,21 @@ static void register_testing_options()
                "shader last found for the same code address and the pipeline last used with the same shaders and "
                "settings (R3 has done this for a long time). Same shaders, same picture. Off: full search every time (old).",
                "R2_PROG_MRU", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // texture_cache.h upload_texture RSX_TEX_SLOT_MEMO: repeat texture units answered from the texture search memo entry
+    add_option(SEC_PC, "t_tex_slot_memo", "Faster repeated texture lookups  (performance)",
+               "Busy scenes look up about 1,500 textures a frame, mostly the same ones again. Each lookup worked out the "
+               "texture's size and layout from its settings before checking the texture cache. On: when a texture unit "
+               "has exactly the same settings as an earlier lookup, and that texture has not been changed, moved or "
+               "re-protected since, the earlier answer is reused. Same textures, same picture. Off: the full lookup "
+               "every time (old).",
+               "RSX_TEX_SLOT_MEMO", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKGSRender.cpp memo2 2048x2 + ProgramStateCache.h ucode MRUs 1024/256 (RSX_PIPE_MEMO_BIG)
+    add_option(SEC_PC, "t_pipe_memo_big", "Larger pipeline lookup memory  (performance)",
+               "Busy frames use about 500 different shader and render-state combinations. The memory that skips the "
+               "full pipeline search after a shader switch had 512 single slots, so combinations kept pushing each other "
+               "out (about 300 full searches a frame). On: 4,096 slots in pairs, and larger shader lookup tables. Same "
+               "pipelines, same picture; about 5 MB more memory. Off: the old sizes.",
+               "RSX_PIPE_MEMO_BIG", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // RSXOffload.cpp: Offloader idle poll only after real jobs; 30 us below 8 logical CPUs (R2_OFFLOAD_SPINFIX, from R3 #33)
     add_option(SEC_PC, "t_offload_spin", "Less idle spinning on 4-core CPUs  (performance)",
                "A renderer helper thread kept a CPU core busy while it waited for work: 200 microseconds after each "
@@ -1185,6 +1208,14 @@ static void register_testing_options()
                "graphics thread stopped at; a crash report in logs\\crash gets the game's own registers and recent "
                "calls. Can cost a few frames per second. Off: nothing recorded.",
                "R2_DIAG_TRACE", { {"Off", ""}, {"On  (one run, writes logs)", "1"} }, 0);
+    // r2_fifodiff.cpp: FIFO-diff trace for the native-renderer research (tmp NATIVE_RE.md §7.1)
+    add_option(SEC_PC, "fifodiff", "FIFO-diff capture  (renderer research)",
+               "For one research run only, then turn it Off again. Press the Pause key in the game (for example in a "
+               "big fight) and the next 3 frames are recorded to logs\\fifodiff: the graphics commands each part of "
+               "the scene drawing wrote, next to the game data they came from (20-100 MB per frame). The game "
+               "stutters for a moment while a frame is written. Send the whole logs\\fifodiff folder (zipped) and "
+               "logs\\run.log. Changes nothing on screen. Off: nothing recorded.",
+               "R2_FIFO_DIFF", { {"Off", ""}, {"On  (Pause key records 3 frames)", "1"} }, 0);
     // cpu_profile.inc port_pgo_start; build_cpu.bat pgo-gen
     add_option(SEC_PC, "t_pgo_train", "PGO training run  (record a speed profile)",
                "Plays the special measuring build build_pgo_gen\\Resistance2.exe instead of the normal game, which "
