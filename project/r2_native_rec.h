@@ -17,9 +17,12 @@ enum {
     R2NV_D_REP      = 1u << 6,   /* the draw closes a report (rep valid) */
     R2NV_D_CLR      = 1u << 7,   /* the draw opens a report (zpass clear) */
     R2NV_D_COVF     = 1u << 8,   /* more constants than R2NV_MAX_C: cid/cv incomplete */
+    R2NV_D_WOVF     = 1u << 9,   /* more register words than R2NV_MAX_W: wm/wv incomplete */
+    R2NV_D_FPH      = 1u << 10,  /* fp_len / fp_hash valid: the FP ucode at SHADER_PROGRAM (a ring copy of the patched FP) */
+    R2NV_D_COND     = 1u << 11,  /* the run wrote SET_RENDER_ENABLE (0x1E98) before this draw: it may render conditionally */
 };
 
-enum { R2NV_MAX_C = 64 };
+enum { R2NV_MAX_C = 64, R2NV_MAX_W = 128 };
 
 struct r2nv_ndraw {
     uint32_t flags;
@@ -29,6 +32,12 @@ struct r2nv_ndraw {
     uint32_t nc;                 /* transform constants the callback writes for this draw */
     uint16_t cid[R2NV_MAX_C];
     uint32_t cv[R2NV_MAX_C][4];  /* raw f32 bits, the order the guest stores them (host u32 values) */
+    /* v2 (slice 2): every NV4097 register word the run has written up to this draw (method, value; FIFO order of last
+       writes is irrelevant, one entry per method). Slice-1 records leave nw = 0 and use the fixed fields above. */
+    uint32_t nw;
+    uint16_t wm[R2NV_MAX_W];
+    uint32_t wv[R2NV_MAX_W];
+    uint32_t fp_len, fp_hash;    /* R2NV_D_FPH: FNV-1a 32 over fp_len bytes of FP ucode (memory byte order) */
 };
 
 #ifdef __cplusplus

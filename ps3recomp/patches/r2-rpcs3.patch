@@ -30775,10 +30775,10 @@ index 0000000..e50602a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Native.cpp b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 new file mode 100644
-index 0000000..d9aad4c
+index 0000000..317730f
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
-@@ -0,0 +1,1459 @@
+@@ -0,0 +1,1494 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +//
 +// R2_NATIVE: native renderer, Sprint 1 (tmp NATIVE_RE.md §6.1 / §9 / §10). Inert unless R2_NATIVE is set.
@@ -30834,7 +30834,7 @@ index 0000000..d9aad4c
 +// Record / replay (NATIVE_RE §9.10): R2_NATIVE=shadow + R2_NATIVE_RECORD=<dir> (live run; implies R2_NATIVE_EMIT) has
 +// the PPU record every tie run with its own seq and cpu-replay capture one frame into <dir>\rsx_capture.rprx
 +// (rpcs3_shim/cpu_replay_rsx.cpp, R2_NATIVE_RECORD_AT=<flip>, default 3600, or Ctrl+Shift+F8); the records of that
-+// frame's runs go to <dir>\r2nv_records.bin ("R2NR" v1: u32 version, sizeof(r2nv_ndraw), R2NV_MAX_C; then per run
++// frame's runs go to <dir>\r2nv_records.bin ("R2NR" v2: u32 version, sizeof(r2nv_ndraw), R2NV_MAX_C; then per run
 +// u32 seq, bucket, emitter, n, n records), written at the run's begin marker while the RSX is capturing. With
 +// PORT_RSX_REPLAY=<dir>\rsx_capture.rprx + R2_NATIVE=shadow (+ R2_NATIVE_DUMP) the exe never runs the game: the
 +// captured FIFO (markers included) is replayed and every run that has records (R2_NATIVE_REPLAY_RECORDS, default the
@@ -30906,7 +30906,7 @@ index 0000000..d9aad4c
 +	std::unordered_map<u32, rp_run> g_rp;  // replay: the recorded runs by seq (r2nv_records.bin)
 +	FILE* g_rec_out = nullptr;             // record: r2nv_records.bin
 +	std::string g_rec_path;
-+	constexpr u32 rec_version = 1;
++	constexpr u32 rec_version = 2; // v2: nw / wm / wv, fp_len / fp_hash (slice 2)
 +
 +	struct nat_t
 +	{
@@ -30924,7 +30924,7 @@ index 0000000..d9aad4c
 +		u8 layout[168]{};       // the current backend draw's vertex layout entry (update_vertex_env)
 +		bool layout_ok = false;
 +		u32 k0 = 0, cov = 0;    // the current backend draw's guest draws
-+		u32 drawn = 0, skipped = 0, w_mis = 0, i_mis = 0, c_mis = 0, c_own = 0;
++		u32 drawn = 0, skipped = 0, w_mis = 0, i_mis = 0, c_mis = 0, c_own = 0, cond = 0;
 +		std::string why, wfirst;
 +	} g_nat;
 +
@@ -31579,7 +31579,7 @@ index 0000000..d9aad4c
 +		vk::r2nv_emit_on = false;
 +		n.rec.clear(); n.tc0.clear();
 +		n.k0 = n.cov = 0;
-+		n.drawn = n.skipped = n.w_mis = n.i_mis = n.c_mis = n.c_own = 0;
++		n.drawn = n.skipped = n.w_mis = n.i_mis = n.c_mis = n.c_own = n.cond = 0;
 +		n.why.clear(); n.wfirst.clear();
 +	}
 +}
@@ -31699,7 +31699,7 @@ index 0000000..d9aad4c
 +	if (r.flags & R2NV_D_COVF) return skip("more constants than R2NV_MAX_C");
 +	if (REGS(m_ctx)->current_draw_clause.pass_count() != 1) return skip("multi-pass draw");
 +	if (!d.indexed || d.instances != 1) return skip("not a plain indexed draw");
-+	if (cmd.flags & vk::command_buffer::cb_has_conditional_render) return skip("conditional render");
++	const bool cond = !!(cmd.flags & vk::command_buffer::cb_has_conditional_render);
 +	if (m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING) return skip("programmable blending");
 +	if (vk::g_r2_pre_end_hook) return skip("R2_FX_MASK_BATCH draws pending in the pass");
 +	if (!m_draw_fbo || m_fbo_images.size() != n.orig.size() || !std::equal(m_fbo_images.begin(), m_fbo_images.end(), n.orig.begin()))
@@ -31725,6 +31725,28 @@ index 0000000..d9aad4c
 +	word(0x1820, r.r1820);
 +	if (r.flags & R2NV_D_HAS1834) word(0x1834, r.r1834);
 +	if (r.flags & R2NV_D_HAS183C) word(0x183C, r.r183c);
++	// v2: every register word the run wrote (1E9C / 1EFC are load pointers RPCS3 advances as it loads)
++	if (r.flags & R2NV_D_WOVF) return skip("more register words than R2NV_MAX_W");
++	for (u32 j = 0; j < r.nw && j < R2NV_MAX_W; j++)
++		if (r.wm[j] != 0x1E9C && r.wm[j] != 0x1EFC) word(r.wm[j], r.wv[j]);
++	if (r.flags & R2NV_D_FPH)
++	{
++		// SHADER_PROGRAM points at a ring copy of the patched FP: compare its content with the one the PPU predicted
++		const auto [off, loc] = REGS(m_ctx)->shader_program_address();
++		const u32 a = rsx::get_address(m_ctx, off, loc);
++		u32 h = 2166136261u;
++		if (a)
++		{
++			const u8* b = vm::_ptr<const u8>(a);
++			for (u32 i = 0; i < r.fp_len; i++) { h ^= b[i]; h *= 16777619u; }
++		}
++		if (!a || h != r.fp_hash)
++		{
++			words_ok = false;
++			std::snprintf(t, sizeof(t), "draw %u FP ucode at %08X: fnv %08X record %08X (%u bytes)", k, a, h, r.fp_hash, r.fp_len);
++			nat_note(n.w_mis, 1, n.wfirst, t);
++		}
++	}
 +	if (!words_ok) return skip("record words differ from the registers");
 +
 +	// native transform constants: the run's inherited ones with the record's over them, packed as RPCS3 packs them
@@ -31834,7 +31856,17 @@ index 0000000..d9aad4c
 +	}
 +
 +	// the draw: RPCS3's pass ends, the private targets' pass with the same render pass, back to RPCS3's pass. Pipeline,
-+	// descriptor sets and dynamic state persist across the passes; the index binding is forgotten.
++	// descriptor sets and dynamic state persist across the passes; the index binding is forgotten. Conditional
++	// rendering begun inside RPCS3's pass ends with it and is begun again (same predicate) around the native draw.
++	VkConditionalRenderingBeginInfoEXT cri{};
++	cri.sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT;
++	if (cond)
++	{
++		cri.buffer = m_r2_cr_use_batch ? m_r2_cr_batch_buffer->value : m_cond_render_buffer->value;
++		cri.offset = m_r2_cr_use_batch ? m_r2_cr_offset : 0;
++		_vkCmdEndConditionalRenderingEXT(cmd);
++		n.cond++;
++	}
 +	if (vk::is_renderpass_open(cmd)) vk::end_renderpass_raw(cmd);
 +	if (cmd.flags & vk::command_buffer::cb_has_open_query)
 +	{
@@ -31859,12 +31891,15 @@ index 0000000..d9aad4c
 +		n.fb_pass = pass;
 +	}
 +	vk::begin_renderpass(cmd, pass, n.fb->value, { positionu{ 0u, 0u }, sizeu{ fw, fh } });
++	if (cond) _vkCmdBeginConditionalRenderingEXT(cmd, &cri);
 +	vkCmdBindIndexBuffer(cmd, n.ibuf->value, ioff, u16i ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
 +	vkCmdDrawIndexed(cmd, icount, 1, 0, 0, first_instance);
++	if (cond) _vkCmdEndConditionalRenderingEXT(cmd);
 +	vk::end_renderpass_raw(cmd);
 +	nat_barrier(cmd);
 +	cmd.r2_forget_index_buffer();
 +	begin_render_pass();
++	if (cond) _vkCmdBeginConditionalRenderingEXT(cmd, &cri);
 +	n.drawn += cov;
 +}
 +
@@ -31993,8 +32028,8 @@ index 0000000..d9aad4c
 +	if (nat)
 +	{
 +		// R2_NATIVE_EMIT: "differ" above is native vs RSX
-+		std::snprintf(tmp, sizeof(tmp), " native %u/%u skipped %u words %u indices %u constants %u own-constants %u", g_nat.drawn, guest,
-+			g_nat.skipped, g_nat.w_mis, g_nat.i_mis, g_nat.c_mis, g_nat.c_own);
++		std::snprintf(tmp, sizeof(tmp), " native %u/%u skipped %u words %u indices %u constants %u own-constants %u conditional %u", g_nat.drawn, guest,
++			g_nat.skipped, g_nat.w_mis, g_nat.i_mis, g_nat.c_mis, g_nat.c_own, g_nat.cond);
 +		natline = tmp;
 +		if (!g_nat.why.empty()) natline += " why \"" + g_nat.why + "\"";
 +		if (!g_nat.wfirst.empty()) natline += " first \"" + g_nat.wfirst + "\"";
