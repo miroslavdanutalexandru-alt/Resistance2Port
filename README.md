@@ -250,7 +250,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Upscaling & Frame Gen › Frame generation and latency | Frame generation backend | **Auto**, DLSS Frame Generation only, AMD FSR 3 (takes effect at the next start) | `R2_FG_BACKEND` (`dlss`/`fsr3`) |
 | Upscaling & Frame Gen › Anti-aliasing and upscaling | Anti-aliasing, Upscaling, Sharpening | see the Upscaling & Frame Gen page help | `RSX_FSR`, `RSX_UPSCALE`, `RSX_SHARPEN` |
 | Performance › Processor | CPU profile | Auto, Low, Mid, High | `PORT_CPU_PROFILE` |
-| Performance › Processor | Reduce detail when the CPU is slow | **Never**, Original (36.6 ms), Earlier (30 ms, weak CPUs) | `R2_GOVERNOR_MS` (`orig` / `30`) |
+| Performance › Processor | Reduce detail when the CPU is slow | **Never**, Original (36.6 ms), Earlier (30 ms, weak CPUs) | `R2_GOVERNOR_MS` (`orig` / `30`); *Recommended for this PC* picks Original on 4-core CPUs |
 | Performance › Processor | Renderer helper threads | **On**, Off | `RSX_HELPER_THREADS` (`0` = Off; see *Renderer helper threads* below) |
 | Performance › Shader cache | Shader compilation | see the Performance page help | `R2_SHADER_MODE` |
 | Performance › Shader cache | Shared shader list (preload shaders other players recorded) | **On** (when `tools\pipeline_seed.bin` is there), Off | `PORT_SHADER_SEED` (`0`; old name `PORT_PIPELINE_SEED=0`) |

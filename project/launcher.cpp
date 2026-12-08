@@ -210,7 +210,8 @@ static void register_options()
                "(below about 27 fps) and restores it under 30 ms. Earlier (30 ms) steps in from about 33 fps: on "
                "4-core processors (Ryzen 5 3400G, Core i5 quad-cores) big fights stay smoother and the game's sound "
                "keeps its speed, with the game's reduced detail in those moments. Never (default) keeps full detail "
-               "and stops lights such as the med bay caustics flickering on and off when a frame runs long.",
+               "and stops lights such as the med bay caustics flickering on and off when a frame runs long. "
+               "Recommended for this PC picks Original on 4-core processors and Never on faster ones.",
                "R2_GOVERNOR_MS", { {"Never", ""}, {"Original  (36.6 ms)", "orig"}, {"Earlier  (30 ms, weak CPUs)", "30"} }, 0);
     add_option(SEC_GAME_QUALITY, "fov", "Field of view",
                "Widens the view (RPCS3's \"Extended FOV\" patch). Only the 3D camera is widened, so shadows stay "
@@ -1521,6 +1522,8 @@ static void detect_hardware(const char* sim = nullptr)
     pick(S_SHADER, g_rec.shader);
     for (size_t i = S_COUNT; i < g_set.size(); i++)
         if (const char* v = g_set[i].tier_val[g_rec.tier]) pick((int)i, v);
+    for (size_t i = S_COUNT; i < g_set.size(); i++)
+        if (!strcmp(g_set[i].key, "governor")) pick((int)i, g_rec.governor);
     char b[512];
     r2ac::describe_hw(g_hwi, b, sizeof b); g_hw_desc = b;
     r2ac::describe(g_rec, b, sizeof b); g_rec_desc = b;
