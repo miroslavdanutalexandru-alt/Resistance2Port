@@ -1416,9 +1416,14 @@ static void r2_gov_hostwait(int floors, uint64_t ticks)
  * target / 2 (/ 3 ... never under 30 fps); a late frame then waits for the next 1/target slot like a
  * vblank-synchronised flip. The lock is released one level only after 2 s in which every frame's work
  * fit in 88% of the faster slot. Work = time from the end of the previous pacing wait to this frame's
- * end, so the wait itself never counts. On a VRR display any target / k is presented evenly. */
+ * end, so the wait itself never counts. On a VRR display any target / k is presented evenly.
+ * Fixed-refresh pacing (R2_DISPLAY_SYNC) is left alone: its limiter runs just above the refresh so the
+ * vsync block, not this hook, holds the frame, and PORT_PACING_ADAPT already steps it down. With a
+ * blocking (FIFO) vsync a frame on time can still wait up to the next refresh inside the game (present
+ * back-pressure), so a miss needs the work to pass the slot by half a refresh; a frame that really
+ * missed waits a whole refresh more. */
 static uint64_t s_pace_exit = 0;
-static int r2_pace_lock_div(double eff, uint64_t frame_end, int discard)
+static int r2_pace_lock_div(double eff, double pace_fps, uint64_t frame_end, int discard)
 {
     static int on = -1;
     static int k = 1;
@@ -1430,7 +1435,13 @@ static int r2_pace_lock_div(double eff, uint64_t frame_end, int discard)
         on = !(e && (*e == '0' || !_stricmp(e, "off") || !_stricmp(e, "false") || !_stricmp(e, "no")));
         fprintf(stderr, "[fps] steady cadence when the target is missed (R2_PACE_LOCK): %s\n", on ? "on" : "off");
     }
-    if (!on || !(eff > 0.0)) { k = 1; return 1; }
+    if (!on || !(eff > 0.0) || pace_fps > 0.0) { k = 1; miss = 0; fit = 0; return 1; }
+    static double vs_margin = -1.0;   /* ticks */
+    if (vs_margin < 0.0) {
+        const char* v = getenv("RSX_VSYNC");
+        const int fifo = v && _stricmp(v, "adaptive") && atoi(v) > 0;
+        vs_margin = fifo ? 0.5 * 79800000.0 / r2_display_refresh_hz() : 0.0;
+    }
     int kmax = (int)(eff / 29.5);
     if (kmax < 1) kmax = 1;
     if (eff != last_eff) { last_eff = eff; k = 1; miss = 0; fit = 0; }
@@ -1438,12 +1449,12 @@ static int r2_pace_lock_div(double eff, uint64_t frame_end, int discard)
     if (discard || !s_pace_exit || frame_end <= s_pace_exit) return k;
     const double work = (double)(frame_end - s_pace_exit);
     const double vbl = 79800000.0 / eff;
-    const int m = work > vbl * k ? 1 : 0;
+    const int m = work > vbl * k + vs_margin ? 1 : 0;
     miss = ((miss << 1) | (uint32_t)m) & 0xFFFFu;
     int pop = 0; for (uint32_t b = miss; b; b &= b - 1) ++pop;
     if (m && pop >= 3 && k < kmax) {
         ++k; miss = 0; fit = 0;
-        static int n = 0; if (n++ < 64)
+        static int n = 0; if ((!g_port_hitch.off || r2_diag()) && n++ < 64)
             port_log_async(1, "[fps] cadence locked to %.2f fps (frame work %.1f ms over the %.1f ms slot)\n",
                            eff / k, work / 79800.0, vbl * (k - 1) / 79800.0);
         return k;
@@ -1452,7 +1463,7 @@ static int r2_pace_lock_div(double eff, uint64_t frame_end, int discard)
         if (work <= vbl * (k - 1) * 0.88) {
             if (++fit >= (int)(2.0 * eff / k)) {
                 --k; fit = 0; miss = 0;
-                static int n = 0; if (n++ < 64)
+                static int n = 0; if ((!g_port_hitch.off || r2_diag()) && n++ < 64)
                     port_log_async(1, "[fps] cadence back to %.2f fps (2 s of headroom)\n", eff / k);
             }
         } else fit = 0;
@@ -1546,7 +1557,7 @@ extern "C" double r2_frame_period(double f1)
      * fractional ticks so 59.94 or 144 do not drift. */
     static double next = 0.0;
     uint64_t now = ppu_timebase_now();
-    const int lock_div = r2_pace_lock_div(eff, gov_t0, hitch_discard);
+    const int lock_div = r2_pace_lock_div(eff, pace_fps, gov_t0, hitch_discard);
     if (eff > 0.0) {
         const double vbl = 79800000.0 / eff;
         const double step = vbl * lock_div;
