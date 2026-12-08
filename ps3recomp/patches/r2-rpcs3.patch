@@ -33740,10 +33740,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..7f69143
+index 0000000..32f60fe
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13580 @@
+@@ -0,0 +1,13583 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -34318,7 +34318,9 @@ index 0000000..7f69143
 +		// were static last frame on every moving frame: each move was a late start with camera motion only (FB3/FB6/FB7
 +		// run.log: 30-40 late starts per frame).
 +		u32 om_defer_hold = 8;
-+		// RSX_AA_OBJMV_DEFER_HOLD_HIST (default 1; 0 = FB12 behaviour): those held draws keep a GPU history copy while static
++		// RSX_AA_OBJMV_DEFER_HOLD_HIST (default 1; 0 = FB12 behaviour): those held draws keep a GPU history copy while static.
++		// Also with RSX_AA_OBJMV_DEFER=0: a draw classified at draw time that moved in the last RSX_AA_OBJMV_DEFER_HOLD frames
++		// keeps its copy on its still frames too (it had none, so each alternate-frame move was "no-history": camera motion).
 +		bool om_defer_hold_hist = true;
 +		// RSX_AA_FAST_EXIT (default: on with RSX_AA_OBJMV_DEFER; 1 / 0 force): a draw outside the scene surfaces with the
 +		// targets, depth / stencil / colour state and frame state of the previous draw, which needed nothing (no jitter,
@@ -42298,8 +42300,9 @@ index 0000000..7f69143
 +	if (r2live_on()) [[unlikely]] r2live_flip(); // R2_LIVE: counters for an attached tool, live variant requests
 +
 +	// Next frame
-+	// RSX_AA_OBJMV_DEFER_HOLD: frames since each draw last moved (after om_defer_late_flush classified the deferred ones)
-+	if (r2cfg().om_defer)
++	// RSX_AA_OBJMV_DEFER_HOLD: frames since each draw last moved (after om_defer_late_flush classified the deferred ones);
++	// also tracked without the deferral for RSX_AA_OBJMV_DEFER_HOLD_HIST
++	if (r2cfg().om_defer || (r2cfg().om_defer_hold && r2cfg().om_defer_hold_hist))
 +	{
 +		const u32 np = size32(st.prev_F.e);
 +		for (auto& e : st.cur_F.e)
@@ -46857,7 +46860,7 @@ index 0000000..7f69143
 +		// motion only, the same ghost as the late start it replaced (FB12 run.log: late starts 47 -> 6 per frame,
 +		// no-history 35 -> 62 per frame). Lowest priority: only while a quarter of the slots is still free.
 +		const bool static_now = !(e.om & (om_skin | om_rigid)) && (e.om & om_matched) && !e.prog->indexed && !dfm;
-+		bool held = static_now && r2cfg().om_defer && r2cfg().om_defer_hold && r2cfg().om_defer_hold_hist &&
++		bool held = static_now && r2cfg().om_defer_hold && r2cfg().om_defer_hold_hist &&
 +			e.prev < st.prev_F.e.size() && st.prev_F.e[e.prev].om_mage < r2cfg().om_defer_hold;
 +		if (held && o.cap && o.hn >= o.cap - o.cap / 4)
 +		{
