@@ -13,7 +13,7 @@ static const CatGroup g_cat[] = {
     { P_GRAPHICS, "RESOLUTION",                    "res filter" },
     { P_GRAPHICS, "QUALITY",                       "aniso lodbias shadowscale fxfullres ssao aoquality waterssr shadowpcf fullres lodscale noloadshed" },
     { P_GRAPHICS, "VIEW",                          "fov" },
-    { P_GRAPHICS, "EFFECTS AND ACCESSIBILITY",     "fx_* colorblind" },
+    { P_GRAPHICS, "EFFECTS AND ACCESSIBILITY",     "fx_* colorblind lut lutmix" },
     { P_GRAPHICS, "RENDERER",                      "renderer" },
     { P_UPSCALE,  "ANTI-ALIASING AND UPSCALING",   "fsr upscale dlsspreset sharpen objmv" },
     { P_UPSCALE,  "FRAME GENERATION AND LATENCY",  "dlss_fg fg_backend reflex latency" },

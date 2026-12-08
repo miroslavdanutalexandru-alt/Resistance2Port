@@ -13,6 +13,7 @@ This is a **beta**. The campaign has been played through the opening Iceland lev
 Launcher > Advanced > *Testing (new fixes)* turns each fix below on or off without test files, and *Testing (diagnostic logs)* holds the logs (all off by default).
 
 ### New
+- **Colour grading (LUT) (remaster option, off by default).** Launcher *Graphics › Effects and accessibility › Colour grading (LUT)* and *Colour grading strength* (`R2_LUT`, `R2_LUT_MIX`): grades the picture with a `.cube` LUT from the new `luts` folder (`original.cube` = identity template, `custom.cube` = yours). Compatible renderer.
 - **Verify game files.** Launcher *Saves & tools › Game files folder* button (`tools\verify_gamefiles.ps1`): SHA-256 of every game file against a known-good dump; lists what to copy again. Read-only.
 - **Export discovered shader pipelines (for testers).** Launcher *Saves & tools* button: writes `shadercache\my_pipeline_seed.bin` from your own shader cache (identifiers and render state only, same format as `tools\pipeline_seed.bin`) to send in. Nothing is uploaded.
 - **Benchmark comparison (remaster).** A scripted benchmark now also writes a run folder (`logs\bench\R2_bench_<date>\`: frames.csv, summary.txt, screenshots at 10 / 30 / 50 s, `R2_BENCH_SHOTS`), leaves the first 5 s out of the statistics (*Benchmark warm-up*, `R2_BENCH_WARMUP`) and has an opt-in *Benchmark fixed clock* (`PORT_BENCH_FIXED_CLOCK`, scripted runs only). New `tools\bench_compare.ps1` compares two runs offline: fps deltas and a particle-tolerant (median tile) screenshot difference.
