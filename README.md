@@ -282,6 +282,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Advanced › Start-up | Skip intro logo | On, Off | `R2_SKIP_INTRO` |
 | Advanced › Start-up | Game language | Auto (Windows language), English, English (UK), French, Spanish, German, Italian, Portuguese (Brazil), Portuguese, Dutch, Russian, Polish | `PS3_LANG` (a code or a `CELL_SYSUTIL_LANG_*` number) |
 | Advanced › Mods and textures | Mods folder | Off, On | `R2_MODS` |
+| Advanced › Mods and textures | DualSense adaptive triggers (remaster) | **Off**, On | `PAD_ADAPTIVE_TRIGGERS` (`1`): PS5 controller only, R2 resistance wall and light L2 during play; cleared in menus, pause, on disconnect and at exit |
 | Advanced › Saves | Save location | **Game folder**, Saved Games\Resistance 2, a picked folder | `PS3_GAMEDATA_ROOT` |
 | Advanced › Gameplay | Gore, Adaptive difficulty | **Full**, As the console region, Reduced / **On**, Off | `PORT_GORE` (`0` / `-1`), `PORT_DYNDIFF` (`0`) |
 | Advanced › Saves | Back up saves before playing | On (keep 10), keep 5, keep 30, Off | `R2_SAVE_BACKUP` (`5`/`30`/`0`; read by the launcher) |

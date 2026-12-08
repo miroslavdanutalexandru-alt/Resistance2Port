@@ -1295,6 +1295,12 @@ static void register_pc_options()
                "Cons: the first start of a modded level takes a moment to build the patched archive (kept in "
                "mods\\.cache). The replaced files are listed in logs\\run.log.",
                "R2_MODS", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "adtrig", "DualSense adaptive triggers",
+               "Remaster option, off by default, DualSense (PS5 controller) only, SDL3 controller support. During "
+               "play R2 (fire) gets a resistance wall halfway down and L2 (zoom / alt-fire) a light resistance. "
+               "Menus, pause, photo mode, loading and leaving the game clear it within a quarter second; other "
+               "controllers are not touched. Off = normal triggers.",
+               "PAD_ADAPTIVE_TRIGGERS", { {"Off", ""}, {"On", "1"} }, 0);
     // cellAvconfExt.c / r2rsx_bridge.cpp: the PS3 video-out gamma (out = in^g)
     add_option(SEC_PC, "gamma", "Brightness",
                "Display gamma applied to the final picture (HUD included), on top of the game's own brightness "
