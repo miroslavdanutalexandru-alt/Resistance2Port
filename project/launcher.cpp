@@ -296,6 +296,13 @@ static void register_options()
                "the game in big fights); cloth and other dynamic meshes only get partial motion. Off uses camera "
                "motion only and is the better choice when big fights slow down.",
                "RSX_DLSS_OBJMV", { {"Off", "0"}, {"On", "1"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp RSX_FSR_FX_REACTIVE: effect-draw coverage as FSR 3.1's reactive mask (remaster, opt-in)
+    add_option(SEC_RENDER_QUALITY, "fsr_fxreactive", "FSR: steadier smoke and sparks (reactive mask)",
+               "FSR only (Anti-aliasing = AMD FSR). On: smoke, fire, sparks and muzzle flashes are marked in FSR's "
+               "reactive mask, as Resistance 1 does and DLSS already gets, so FSR leans on the current frame there "
+               "instead of dragging them along the surface behind them (less smearing and trailing). "
+               "Off: as before.",
+               "RSX_FSR_FX_REACTIVE", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp r2cfg RSX_DLSS_PRESET (NVSDK_NGX_DLSS_Hint_Render_Preset, DLSS 310.x)
     add_option(SEC_RENDER_QUALITY, "dlsspreset", "DLSS preset",
                "Which DLSS model to use (Anti-aliasing = NVIDIA DLSS only). Auto: CNN preset E on RTX 20/30 (the "
@@ -440,6 +447,13 @@ static void register_testing_options()
                "functions, so two often-used functions no longer push each other out and the long search runs "
                "less often. Same functions are called. Off: one function per slot (old).",
                "PPU_ICALL_2WAY", on_off0, 0);
+    // VKPresent.cpp port_subopt_rebuild R2_SUBOPT_KEEP (VK_SUBOPTIMAL_KHR with an unchanged window: no swapchain rebuild)
+    add_option(SEC_PC, "t_subopt_keep", "Keep presenting when a notification or overlay appears",
+               "When Windows shows a notification, the volume overlay or another overlay, the graphics driver can report "
+               "the window picture as no longer ideal although its size has not changed. The renderer then rebuilt the "
+               "window picture, which waits for the graphics card (a hitch). On: it keeps presenting and rebuilds only when "
+               "the window size changed, or if the report lasts 240 frames in a row. Off: the old behaviour (as RPCS3).",
+               "R2_SUBOPT_KEEP", on_off0, 0);
     // ProgramStateCache.h / VKPipelineCompiler.cpp R2_PIPE_KEY_NORM (one pipeline per draw state that renders the same)
     add_option(SEC_PC, "t_pipe_norm", "Fewer shader freezes  (pipeline sharing)",
                "Short freezes the first time a scene, enemy or effect shows up. Many of the graphics pipelines built "

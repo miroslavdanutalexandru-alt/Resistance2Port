@@ -18362,7 +18362,7 @@ index c9bed75..2a9aa6b 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..90133df 100644
+index 4afff84..cab4cf8 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,13 @@
@@ -18531,7 +18531,38 @@ index 4afff84..90133df 100644
  extern atomic_t<recording_mode> g_recording_mode;
  
  namespace
-@@ -52,9 +196,11 @@ bool VKGSRender::reinitialize_swapchain()
+@@ -37,8 +181,30 @@ namespace
+ 	}
+ }
+ 
++// R2PORT: R2_SUBOPT_KEEP (default 1; 0 = stock). VK_SUBOPTIMAL_KHR still presents correctly; Windows drivers
++// can report it for overlays / toasts / flip-model changes with the window size unchanged, and every rebuild is a
++// hard GPU sync (a frame hitch). Keep presenting unless the client size differs from the swapchain; a SUBOPTIMAL
++// that persists for 240 consecutive frames (a real cause such as a colour-space change) still rebuilds once. The
++// streak counts present results only (acquire only checks the size): it grows on each SUBOPTIMAL present and
++// restarts on any other present result and on every swapchain rebuild, so a SUBOPTIMAL reported only by
++// vkQueuePresentKHR (monitor move, flip-model demotion) still rebuilds after 240 frames.
++static u32 s_port_subopt_streak = 0;
++static void port_subopt_reset() { s_port_subopt_streak = 0; }
++static bool port_subopt_rebuild(u32 sw_w, u32 sw_h, u32 cl_w, u32 cl_h, bool at_present)
++{
++	static const bool keep = [] { const char* e = std::getenv("R2_SUBOPT_KEEP"); return !(e && e[0] == '0'); }();
++	const bool fg_req = vk::r2fg_take_rebuild_request(); // frame generation's vsync re-check (FIFO restore)
++	if (!keep || fg_req || sw_w != cl_w || sw_h != cl_h || (at_present && ++s_port_subopt_streak >= 240))
++	{
++		port_subopt_reset();
++		return true;
++	}
++	return false;
++}
++
+ bool VKGSRender::reinitialize_swapchain()
+ {
++	port_subopt_reset(); // R2PORT: R2_SUBOPT_KEEP streak
+ 	m_swapchain_dims.width = m_frame->client_width();
+ 	m_swapchain_dims.height = m_frame->client_height();
+ 
+@@ -52,9 +218,11 @@ bool VKGSRender::reinitialize_swapchain()
  	}
  
  	// NOTE: This operation will create a hard sync point
@@ -18543,7 +18574,7 @@ index 4afff84..90133df 100644
  
  	for (auto &ctx : m_frame_context_storage)
  	{
-@@ -137,11 +283,13 @@ bool VKGSRender::reinitialize_swapchain()
+@@ -137,11 +305,13 @@ bool VKGSRender::reinitialize_swapchain()
  	vk::fence resize_fence(*m_device);
  
  	// Flush the command buffer
@@ -18557,7 +18588,7 @@ index 4afff84..90133df 100644
  
  	swapchain_unavailable = false;
  	should_reinitialize_swapchain = false;
-@@ -152,13 +300,18 @@ bool VKGSRender::reinitialize_swapchain()
+@@ -152,25 +322,34 @@ bool VKGSRender::reinitialize_swapchain()
  void VKGSRender::present(vk::frame_context_t *ctx)
  {
  	ensure(ctx->present_image != umax);
@@ -18576,8 +18607,25 @@ index 4afff84..90133df 100644
 +		switch (VkResult error = r2_present_result)
  		{
  		case VK_SUCCESS:
++			port_subopt_reset(); // R2PORT: R2_SUBOPT_KEEP streak
  			break;
-@@ -185,6 +338,8 @@ void VKGSRender::present(vk::frame_context_t *ctx)
+ 		case VK_SUBOPTIMAL_KHR:
+ #ifndef ANDROID
+-			should_reinitialize_swapchain = true;
++			if (port_subopt_rebuild(m_swapchain_dims.width, m_swapchain_dims.height, m_frame->client_width(), m_frame->client_height(), true)) // R2PORT: R2_SUBOPT_KEEP
++				should_reinitialize_swapchain = true;
+ #endif
+ 			break;
+ 		case VK_ERROR_OUT_OF_DATE_KHR:
+ 			swapchain_unavailable = true;
++			port_subopt_reset(); // R2PORT: R2_SUBOPT_KEEP streak
+ 			break;
+ 		default:
++			port_subopt_reset(); // R2PORT: R2_SUBOPT_KEEP streak
+ 			// Other errors not part of rpcs3. This can be caused by 3rd party injectors with bad code, of which we have no control over.
+ 			// Let the application attempt to recover instead of crashing outright.
+ 			rsx_log.error("VkPresent returned unexpected error code %lld. Will attempt to recreate the swapchain. Please disable 3rd party injector tools.", static_cast<s64>(error));
+@@ -185,6 +364,8 @@ void VKGSRender::present(vk::frame_context_t *ctx)
  
  void VKGSRender::advance_queued_frames()
  {
@@ -18586,7 +18634,7 @@ index 4afff84..90133df 100644
  	// Check all other frames for completion and clear resources
  	check_present_status();
  
-@@ -195,9 +350,27 @@ void VKGSRender::advance_queued_frames()
+@@ -195,9 +376,27 @@ void VKGSRender::advance_queued_frames()
  	if (const auto resources = res())
  	{
  		// Surface storage is double buffered and should be safe to tag on frame boundary
@@ -18615,7 +18663,7 @@ index 4afff84..90133df 100644
  		resources->texture_cache.on_frame_end();
  	}
  	m_samplers_dirty.store(true);
-@@ -209,6 +382,8 @@ void VKGSRender::advance_queued_frames()
+@@ -209,6 +408,8 @@ void VKGSRender::advance_queued_frames()
  		resources->vertex_cache->purge();
  	}
  	m_current_frame->tag_frame_end();
@@ -18624,7 +18672,7 @@ index 4afff84..90133df 100644
  
  	m_queued_frames.push_back(m_current_frame);
  	ensure(m_queued_frames.size() <= m_max_async_frames);
-@@ -228,10 +403,13 @@ void VKGSRender::queue_swap_request()
+@@ -228,10 +429,13 @@ void VKGSRender::queue_swap_request()
  	if (m_swapchain->is_headless())
  	{
  		m_swapchain->end_frame(*m_current_command_buffer, m_current_frame->present_image);
@@ -18638,7 +18686,7 @@ index 4afff84..90133df 100644
  		close_and_submit_command_buffer(nullptr,
  			m_current_frame->acquire_signal_semaphore,
  			m_current_frame->present_wait_semaphore,
-@@ -245,6 +423,9 @@ void VKGSRender::queue_swap_request()
+@@ -245,6 +449,9 @@ void VKGSRender::queue_swap_request()
  	m_current_command_buffer = m_primary_cb_list.next();
  	m_current_command_buffer->reset();
  	m_current_command_buffer->begin();
@@ -18648,7 +18696,7 @@ index 4afff84..90133df 100644
  
  	// Set up new pointers for the next frame
  	advance_queued_frames();
-@@ -253,13 +434,16 @@ void VKGSRender::queue_swap_request()
+@@ -253,13 +460,16 @@ void VKGSRender::queue_swap_request()
  void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
  {
  	ensure(ctx->swap_command_buffer);
@@ -18665,7 +18713,7 @@ index 4afff84..90133df 100644
  
  	// Resource cleanup.
  	{
-@@ -315,6 +499,9 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
+@@ -315,6 +525,9 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
  vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surface_info* info, const rsx::avconf& avconfig)
  {
  	vk::viewable_image* image_to_flip = nullptr;
@@ -18675,7 +18723,7 @@ index 4afff84..90133df 100644
  
  	// @FIXME: This entire function needs to be rewritten to go through the texture cache's "upload_texture" routine.
  	// That method is not a 1:1 replacement due to handling of insets that is done differently here.
-@@ -329,11 +516,13 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -329,11 +542,13 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		const auto& section = overlap_info.back();
  		auto surface = vk::as_rtt(section.surface);
  		bool viable = false;
@@ -18689,7 +18737,7 @@ index 4afff84..90133df 100644
  
  			if (section.base_address == info->address)
  			{
-@@ -356,9 +545,29 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -356,9 +571,29 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  			if (viable)
  			{
  				image_to_flip = section.surface->get_surface(rsx::surface_access::transfer_read);
@@ -18720,7 +18768,7 @@ index 4afff84..90133df 100644
  					std::min(surface_width, info->width),
  					std::min(surface_height, info->height));
  			}
-@@ -370,6 +579,11 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -370,6 +605,11 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		// Hack - this should be the first location to check for output
  		// The render might have been done offscreen or in software and a blit used to display
  		image_to_flip = dynamic_cast<vk::viewable_image*>(surface->get_raw_texture());
@@ -18732,7 +18780,7 @@ index 4afff84..90133df 100644
  	}
  
  	// The correct output format is determined by the AV configuration set in CellVideoOutConfigure by the game.
-@@ -398,8 +612,10 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -398,8 +638,10 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  			flush_command_queue();
  		}
  
@@ -18743,7 +18791,7 @@ index 4afff84..90133df 100644
  	}
  	else if (image_to_flip->format() != expected_format)
  	{
-@@ -429,17 +645,35 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -429,17 +671,35 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		}
  	}
  
@@ -18779,7 +18827,7 @@ index 4afff84..90133df 100644
  	if (!info.emu_flip)
  	{
  		// Native UI flips are requested from the local task. Submit outstanding work first.
-@@ -456,6 +690,11 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -456,6 +716,11 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -18791,7 +18839,7 @@ index 4afff84..90133df 100644
  	if (m_vsync_mode != g_cfg.video.vsync)
  	{
  		swapchain_unavailable = true;
-@@ -484,9 +723,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -484,9 +749,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -18809,7 +18857,7 @@ index 4afff84..90133df 100644
  
  	if (m_current_frame == &m_aux_frame_context)
  	{
-@@ -566,6 +811,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -566,6 +837,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (res() && info.buffer < m_ctx->display_buffers_count && buffer_width && buffer_height)
  	{
@@ -18817,7 +18865,7 @@ index 4afff84..90133df 100644
  		vk::present_surface_info present_info
  		{
  			.address = rsx::get_address(m_ctx, display_buffer.offset, CELL_GCM_LOCATION_LOCAL),
-@@ -605,14 +851,18 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -605,14 +877,18 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (info.emu_flip)
  	{
@@ -18836,7 +18884,26 @@ index 4afff84..90133df 100644
  	while (VkResult status = m_swapchain->acquire_next_swapchain_image(m_current_frame->acquire_signal_semaphore, timeout, &m_current_frame->present_image))
  	{
  		switch (status)
-@@ -655,6 +905,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -633,7 +909,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+ 			continue;
+ 		}
+ 		case VK_SUBOPTIMAL_KHR:
+-			should_reinitialize_swapchain = true;
++			if (port_subopt_rebuild(m_swapchain_dims.width, m_swapchain_dims.height, m_frame->client_width(), m_frame->client_height(), false)) // R2PORT: R2_SUBOPT_KEEP
++				should_reinitialize_swapchain = true;
+ 			break;
+ 		case VK_ERROR_OUT_OF_DATE_KHR:
+ 			rsx_log.warning("vkAcquireNextImageKHR failed with VK_ERROR_OUT_OF_DATE_KHR. Flip request ignored until surface is recreated.");
+@@ -646,7 +923,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+ 				return false;
+ 		}
+ 
+-		if (should_reinitialize_swapchain)
++		if (should_reinitialize_swapchain || status == VK_SUBOPTIMAL_KHR) // R2PORT: R2_SUBOPT_KEEP: a kept SUBOPTIMAL image is valid too
+ 		{
+ 			// Image is valid, new swapchain will be generated later
+ 			break;
+@@ -655,6 +932,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	// Confirm that the driver did not silently fail
  	ensure(m_current_frame->present_image != umax);
@@ -18845,7 +18912,7 @@ index 4afff84..90133df 100644
  
  	// Calculate output dimensions. Done after swapchain acquisition in case it was recreated.
  	areai aspect_ratio;
-@@ -847,9 +1099,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -847,9 +1126,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	{
  		const bool use_full_rgb_range_output = g_cfg.video.full_rgb_range_output.get();
  
@@ -18864,7 +18931,7 @@ index 4afff84..90133df 100644
  			if (image_to_flip2) calibration_src.push_back(image_to_flip2);
  
  			if (m_output_scaling == output_scaling_mode::fsr && !avconfig.stereo_enabled) // 3D will be implemented later
-@@ -890,11 +1149,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -890,11 +1176,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		else
  		{
  			// Do raw transfer here as there is no image object associated with textures owned by the driver (TODO)
@@ -18881,7 +18948,7 @@ index 4afff84..90133df 100644
  			rgn.dstOffsets[0] = { aspect_ratio.x1, aspect_ratio.y1, 0 };
  			rgn.dstOffsets[1] = { aspect_ratio.x2, aspect_ratio.y2, 1 };
  
-@@ -904,10 +1167,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -904,10 +1194,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				target_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
  			}
  
@@ -18895,7 +18962,7 @@ index 4afff84..90133df 100644
  	if (g_cfg.video.debug_overlay || has_overlay)
  	{
  		if (target_layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-@@ -997,6 +1262,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -997,6 +1289,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		direct_fbo->release();
  	}
  
@@ -23184,10 +23251,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..d254674
+index 0000000..cc56c93
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,3536 @@
+@@ -0,0 +1,3542 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -23402,6 +23469,11 @@ index 0000000..d254674
 +
 +namespace vk
 +{
++	// R2_DLSS_FG_VSYNC_RECHECK: a swapchain rebuild the presenter must do even with the window size unchanged
++	// (R2_SUBOPT_KEEP otherwise keeps presenting through the VK_SUBOPTIMAL_KHR the re-check reports)
++	static std::atomic<bool> g_fg_rebuild_req{false};
++	bool r2fg_take_rebuild_request() { return g_fg_rebuild_req.exchange(false, std::memory_order_acq_rel); }
++
 +	bool r2fg_cut_reset(int kind)
 +	{
 +		if (!pfg_cut_reset(fgcfg().cut_reset, kind) || !fgcfg().want) return false;
@@ -26063,6 +26135,7 @@ index 0000000..d254674
 +			{
 +				g_sl.vsync_ok = true;
 +				fglog("frame generation: DLSS-G vsync support is available after all; restoring vsync (FIFO)");
++				vk::g_fg_rebuild_req.store(true, std::memory_order_release);
 +				if (res == VK_SUCCESS) res = VK_SUBOPTIMAL_KHR; // the presenter recreates the swapchain on the next flip
 +			}
 +			else fglog("frame generation: DLSS-G vsync support still unavailable while running; keeping the Reflex frame cap");
@@ -26726,10 +26799,10 @@ index 0000000..d254674
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.h b/rpcs3/Emu/RSX/VK/VKR2FrameGen.h
 new file mode 100644
-index 0000000..8b9f165
+index 0000000..cce2c16
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.h
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,99 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation: NVIDIA DLSS Frame Generation (2x, 3x/4x Multi Frame Generation) through Streamline
 +// (sl.interposer.dll and its plugins), or AMD FSR 3 frame interpolation (2x, amd_fidelityfx_vk.dll) for GPUs
@@ -26816,6 +26889,9 @@ index 0000000..8b9f165
 +	// R3_PHOTO_HIDE_HUD). Returns the image to present instead of 'src' (the last game frame before its HUD) while
 +	// photo mode is on, else 'src'. game_flip: a flip by the game (info.emu_flip), not a re-present.
 +	vk::viewable_image* r2fg_photo_source(vk::viewable_image* src, bool game_flip);
++
++	// VKPresent.cpp port_subopt_rebuild: true once after frame generation asked for a swapchain rebuild (vsync re-check)
++	bool r2fg_take_rebuild_request();
 +}
 +
 +extern "C"
@@ -34276,10 +34352,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..94d8f8c
+index 0000000..6ce0698
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13712 @@
+@@ -0,0 +1,13718 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -34661,6 +34737,11 @@ index 0000000..94d8f8c
 +		// accumulates the animated sprites into a flat smear while the camera is still and the real content pops in
 +		// when motion rejects the history). 0: off, no extra GPU work.
 +		bool fx_mask = true;
++		// RSX_FSR_FX_REACTIVE (remaster, opt-in; default 0 = old): the same effect-draw coverage (smoke, fire, sparks,
++		// muzzle flashes; PORT_DLSS_BIAS_MASK_VALUE) also goes to FSR 3.1 as its reactive mask, as R1 hands its FSR the
++		// reactive mask of blended draws; FSR then leans on the current frame there instead of dragging the particles
++		// along the motion of the surface behind them. Independent of PORT_DLSS_BIAS_MASK (which is DLSS's).
++		bool fsr_fx = false;
 +		float fx_value = 0.6f;
 +		float fx_add_value = -1.f; // PORT_DLSS_BIAS_MASK_ADD_VALUE: additive effects (pdq_is_additive); < 0: fx_value
 +		bool fx_dilate = true;     // PORT_DLSS_BIAS_MASK_DILATE (default 1): 3x3 max of the effect coverage (sub-pixel motes)
@@ -35178,6 +35259,7 @@ index 0000000..94d8f8c
 +			unit("RSX_DLSS_BIAS_DYN", r.bias_dyn);
 +			unit("RSX_DLSS_BIAS_NEW", r.bias_new);
 +			r.fx_mask = pdq_env_int("PORT_DLSS_BIAS_MASK", 1) != 0;
++			r.fsr_fx = pdq_env_int("RSX_FSR_FX_REACTIVE", 0) != 0;
 +			unit("PORT_DLSS_BIAS_MASK_VALUE", r.fx_value);
 +			unit("PORT_DLSS_BIAS_MASK_ADD_VALUE", r.fx_add_value);
 +			r.fx_dilate = pdq_env_int("PORT_DLSS_BIAS_MASK_DILATE", 1) != 0;
@@ -40841,7 +40923,7 @@ index 0000000..94d8f8c
 +			st.cur_jit = false;
 +			st.stat_atest_unjit++;
 +		}
-+		if (r2cfg().fx_mask && rt_addr == st.scene_rt && (st.backend == 0 || st.backend == 2) && !st.fx_unsupported)
++		if (((r2cfg().fx_mask && (st.backend == 0 || st.backend == 2)) || (r2cfg().fsr_fx && st.backend == 1)) && rt_addr == st.scene_rt && !st.fx_unsupported)
 +		{
 +			// PORT_DLSS_BIAS_MASK: the same rule as R1's FSR reactive mask, minus depth-writing blends (their camera
 +			// motion comes from the depth); redrawn into the coverage target by r2aa_objmv_after_draw
@@ -42673,7 +42755,7 @@ index 0000000..94d8f8c
 +			st.jd_env = st.jd_env_bad = 0;
 +			st.jd_worst = st.jd_s_j = st.jd_s_dx = st.jd_s_vw = st.jd_s_vpw = st.jd_s_fbw = 0.f;
 +			st.om_repaired = 0;
-+			if (r2cfg().fx_mask)
++			if (r2cfg().fx_mask || r2cfg().fsr_fx)
 +			{
 +				r2log("PORT_DLSS_BIAS_MASK: %llu effect draws redrawn, %llu skipped/pending, mask used in %llu frames",
 +					static_cast<unsigned long long>(st.fx_tot_draws), static_cast<unsigned long long>(st.fx_tot_skipped),
@@ -45922,7 +46004,7 @@ index 0000000..94d8f8c
 +	st.run_jndc[1] = jndc_y;
 +	const bool use_mask_old = r2cfg().mask && ((st.backend == 2 && g_dlss.set_mask) || (st.backend == 1 && r2cfg().fsr_reactive));
 +	// PORT_DLSS_BIAS_MASK: this frame's effect draws were redrawn into fx_img (same depth target); max'ed into the mask after prep
-+	const bool fx_used = r2cfg().fx_mask && st.backend == 2 && g_dlss.set_mask && st.fx_img && st.fx_frame == st.frame && st.fx_ds == ds && !reset;
++	const bool fx_used = ((r2cfg().fx_mask && st.backend == 2 && g_dlss.set_mask) || (r2cfg().fsr_fx && st.backend == 1)) && st.fx_img && st.fx_frame == st.frame && st.fx_ds == ds && !reset;
 +	const bool use_mask = use_mask_old || fx_used;
 +	// opts2.x: 0 no mask, 1 + RSX_DLSS_MASK_THIN (neighbours at the same depth a masked pixel needs)
 +	pc[24] = (use_mask_old && st.depth_prev_valid && !reset) ? 1.f + static_cast<float>(r2cfg().mask_thin) : 0.f;
