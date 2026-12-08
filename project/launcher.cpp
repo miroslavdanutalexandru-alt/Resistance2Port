@@ -842,6 +842,13 @@ static void register_testing_options()
                "e.g. after the game sends a message to an SPU worker that had already finished, used the PC's "
                "rounding instead. On: SPU rounding there too. Off: PC rounding, as before.",
                "PS3_SPU_FP_MODE_SYNC", on_off0, 0);
+    // spu_helpers.h spu__dp_enter (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_dpnear", "CPU maths: SPU double precision rounds to nearest (as on a PS3)",
+               "Accuracy fix. The SPU co-processors round their rare double-precision maths to nearest, like a PC. "
+               "The port runs SPU code with round-toward-zero (correct for their single-precision maths), which also "
+               "truncated the double-precision results by one last bit. On: round to nearest, as on a PS3 (RPCS3 truncates here). "
+               "Off: truncate, as before.",
+               "PS3_SPU_DP_NEAREST", on_off0, 0);
     // ppu_loader.cpp ppu_guest_text_protect, main.cpp vm_commit_veh
     add_option(SEC_PC, "t_guest_text_ro", "Game code memory read-only (PS3 accurate)",
                "On a PS3 the memory holding the game's program code and constant data (including the code "
