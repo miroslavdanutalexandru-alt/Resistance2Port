@@ -1179,6 +1179,13 @@ static void register_pc_options()
                "little more. Smaller: tighter sound, but may crackle on a busy CPU.",
                "PORT_AUDIO_BUFFER_MS", { {"Auto", ""}, {"80 ms", "80"}, {"100 ms", "100"}, {"150 ms", "150"},
                                          {"200 ms", "200"} }, 0);
+    add_option(SEC_PC, "fullrange", "Full dynamic range",
+               "Remaster option, off by default. The games have no compressor of their own; the port's safety "
+               "limiter pulls the volume down whenever the mix would clip and lets it come back over about 0.3 s, so "
+               "big explosions pump. On gives the whole mix 6 dB of headroom first, so loud and quiet parts keep "
+               "their original distance and the limiter only catches rare peaks. Sound is quieter overall: turn "
+               "Windows or your amplifier up to match.",
+               "PORT_AUDIO_FULL_RANGE", { {"Off", ""}, {"On", "1"} }, 0);
     // cellAudio.c audio_mix_one_block (ps3emu/port_pc_extras.h pcx_audio_apply); also F9 > More PC Options
     add_option(SEC_PC, "volume", "Master volume",
                "All game sound, on top of the game's own volume options (also in game: F9).",
