@@ -121,7 +121,8 @@ uint32_t cur_put()
 void rec(uint32_t type, const void* a, uint32_t na, const void* b = nullptr, uint32_t nb = 0)
 {
     const uint32_t len = na + nb;
-    const size_t cap = FRAME_CAP - NOTE_RESERVE - (g_late ? 0 : g_late_reserve);
+    const size_t late = g_late ? 0 : g_late_reserve; /* <= FRAME_CAP - NOTE_RESERVE (clamped in r2fd_cb_end) */
+    const size_t cap = FRAME_CAP - NOTE_RESERVE - (std::min)(late, FRAME_CAP - NOTE_RESERVE);
     if (g_buf.size() + 8 + len > (type == REC_NOTE ? FRAME_CAP : cap)) { g_dropped += 8 + len; return; }
     const size_t o = g_buf.size();
     g_buf.resize(o + 8 + len);
@@ -329,7 +330,7 @@ extern "C" void r2fd_cb_end(ppu_context* ctx, uint32_t kind, uint32_t bucket)
     fifo(g_cb.put0, put1, FIFO_EARLY, bucket, g_cb.seq, &draws);
     g_ranges.push_back({ g_cb.put0, put1, bucket, g_cb.seq });
     /* the late copy is the same range again (+ header and its JUMP/CALL targets, bounded by FOLLOW_MAX each) */
-    if (put1 > g_cb.put0 && put1 - g_cb.put0 <= RANGE_MAX) g_late_reserve += 8 + 24 + (put1 - g_cb.put0);
+    if (put1 > g_cb.put0 && put1 - g_cb.put0 <= RANGE_MAX) g_late_reserve = (std::min)(g_late_reserve + 8 + 24 + (put1 - g_cb.put0), FRAME_CAP - NOTE_RESERVE);
     char line[200];
     snprintf(line, sizeof line, "%u,%u,%u,%u,%08X,%08X,%08X,%08X,%d,%u,%u,%u\n", g_frame, g_cb.seq, kind, bucket, g_cb.opd, g_cb.func,
              g_cb.put0, put1, (put1 > g_cb.put0 && put1 - g_cb.put0 <= RANGE_MAX) ? (int)(put1 - g_cb.put0) : -1, draws, g_cb.args, g_cb.blobs);
