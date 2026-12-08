@@ -728,6 +728,37 @@ static void opt_add(const wchar_t* title, const wchar_t* help, const char* ini, 
     s_opts.push_back(std::move(o));
 }
 #define ENVN(x) PCX_PREFIX "_" x
+/* PC remaster rows (launcher keys / envs; '' = Off = the PS3 look). "Original PS3 look" turns all of them off,
+ * also the ones on other branches that have no row here yet (motion blur, HD textures). */
+extern "C" void cellaudio_set_full_range(int on);                       /* cellAudio.c */
+static void live_fullrange(const std::string& v) { cellaudio_set_full_range(v == "1"); }
+static void live_sixaxis(const std::string& v) { cellpad_set_pad_opt("PAD_SIXAXIS", v.c_str()); }
+static void live_adtrig(const std::string& v) { cellpad_set_pad_opt("PAD_ADAPTIVE_TRIGGERS", v.c_str()); }
+static const struct { const char* ini; const char* env; } s_remaster_keys[] = {
+    { "lut", ENVN("LUT") }, { "lutmix", ENVN("LUT_MIX") }, { "spatial", "PORT_SPATIAL_AUDIO" },
+    { "fullrange", "PORT_AUDIO_FULL_RANGE" }, { "sixaxis", "PAD_SIXAXIS" }, { "adtrig", "PAD_ADAPTIVE_TRIGGERS" },
+    { "mblur", "PORT_MBLUR" },
+    { "texhd", "RSX_TEXTURES_HD" },
+};
+static void live_ps3look(const std::string& v)
+{
+    if (v != "1") return;
+    int n = 0;
+    for (auto& o : s_opts) {
+        if (!strcmp(o.ini, "ps3look")) { o.sel = 0; ini_set(o.ini, ""); bat_set(o.env, ""); continue; }
+        for (const auto& k : s_remaster_keys) {
+            if (strcmp(o.ini, k.ini)) continue;
+            for (size_t j = 0; j < o.ch.size(); j++)
+                if (o.ch[j].value.empty() && (int)j != o.sel) { o.sel = (int)j; ini_set(o.ini, ""); bat_set(o.env, ""); if (o.live) o.live(""); n++; }
+        }
+    }
+    for (const auto& k : s_remaster_keys) {   /* the rest (no row in this menu): settings only, next start */
+        bool row = false;
+        for (auto& o : s_opts) if (!strcmp(o.ini, k.ini)) row = true;
+        if (!row) { ini_set(k.ini, ""); bat_set(k.env, ""); }
+    }
+    LOG("Original PS3 look: remaster options off (%d changed in the menu; colour grading / 3D audio / motion blur / HD textures at the next start)", n);
+}
 static void opts_init(void)
 {
     if (!s_opts.empty()) return;
@@ -739,6 +770,22 @@ static void opts_init(void)
     opt_add(L"Cinematic black bars", L"Letterbox bars in in-engine cutscenes.", "fx_letterbox", ENVN("FX_LETTERBOX"), 0, onoff, "", live_fx_lbox);
     opt_add(L"Colour-blind filter", L"Daltonization filter on the final image.", "colorblind", ENVN("COLORBLIND"), 0,
             { {L"Off", ""}, {L"Protanopia (red)", "1"}, {L"Deuteranopia (green)", "2"}, {L"Tritanopia (blue)", "3"} }, "", live_cvd);
+    /* PC remaster (same keys / values as the launcher rows; Off = the PS3 look) */
+    opt_add(L"Original PS3 look", L"Turns every PC remaster option off at once (colour grading, 3D audio, full range, Sixaxis, "
+            L"adaptive triggers, motion blur, HD textures). Choose Apply.", "ps3look", "PORT_PS3LOOK", 0,
+            { {L"\u2014", ""}, {L"Apply", "1"} }, "", live_ps3look);
+    opt_add(L"Colour grading (LUT)", L"Remaster: grade the picture with a .cube LUT from the luts folder. Takes effect on restart.",
+            "lut", ENVN("LUT"), 1, { {L"Off (PS3 look)", ""}, {L"Original (identity)", "original"}, {L"Custom (luts\\custom.cube)", "custom"} }, "", NULL);
+    opt_add(L"Colour grading strength", L"Remaster: how much of the LUT is used. Takes effect on restart.", "lutmix", ENVN("LUT_MIX"), 1,
+            { {L"100%", ""}, {L"75%", "75"}, {L"50%", "50"}, {L"25%", "25"} }, "", NULL);
+    opt_add(L"Headphone 3D audio", L"Remaster: the 7.1 mix through Windows Spatial Sound (Windows Sonic / Dolby Atmos / DTS). Takes effect on restart.",
+            "spatial", "PORT_SPATIAL_AUDIO", 1, { {L"Off", ""}, {L"On", "1"} }, "", NULL);
+    opt_add(L"Full dynamic range", L"Remaster: 6 dB of headroom before the port's limiter, so loud scenes keep their punch (quieter overall).",
+            "fullrange", "PORT_AUDIO_FULL_RANGE", 0, { {L"Off", ""}, {L"On", "1"} }, "", live_fullrange);
+    opt_add(L"Sixaxis motion", L"Remaster: the controller's motion sensors drive the game's tilt / shake prompts (SDL3 controller support).",
+            "sixaxis", "PAD_SIXAXIS", 0, { {L"Off", ""}, {L"On", "1"} }, "", live_sixaxis);
+    opt_add(L"DualSense adaptive triggers", L"Remaster: R2 resistance wall, L2 light resistance during play (DualSense, SDL3 controller support).",
+            "adtrig", "PAD_ADAPTIVE_TRIGGERS", 0, { {L"Off", ""}, {L"On", "1"} }, "", live_adtrig);
     /* same key, values and env as launcher.cpp "gamma"; title / help as R1's row (R2/R3 apply it at the next start) */
     opt_add(L"Brightness", L"Picture gamma on top of the game's own brightness option (SDR; in HDR use HDR paper white). Takes effect on restart.",
             "gamma", "PS3_DISPLAY_GAMMA", 1,
