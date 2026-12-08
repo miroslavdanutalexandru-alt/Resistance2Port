@@ -187,7 +187,7 @@ PASS_RE = re.compile(r'^pass (\d+):')
 FIELD_RE = {
     'run': re.compile(r'\brun ([0-9a-fA-F]+)'), 'bucket': re.compile(r'\bbucket (0x[0-9a-fA-F]+)'),
     'emitter': re.compile(r'\bemitter (0x[0-9a-fA-F]+)'), 'frame': re.compile(r'\bframe (\d+)'),
-    'draw0': re.compile(r'\bdraw0 (\d+)'), 'draws': re.compile(r'\bdraws (\d+)'),
+    'draw0': re.compile(r'\bdraw0 (\d+)'), 'draws': re.compile(r'\bdraws (\d+)'), 'seq': re.compile(r'\bseq (\d+)'),
     'hashes': re.compile(r'\bhashes ([0-9a-fA-F,]+)'),
 }
 REP_RE = re.compile(r'\brep=([0-9a-fA-F]+):(\d+|\?)')   # occlusion report offset (hex) : value ('?' unmapped), write order
@@ -260,11 +260,26 @@ def load_fifodiff(d):
     return out
 
 
+def _fd_row(r, extra):
+    return (f"fifodiff seq {r.get('seq')} kind {r.get('kind')} bucket {r.get('bucket')} func {r.get('func')} "
+            f"put 0x{int(r.get('put0') or '0', 16):08X}..0x{int(r.get('put1') or '0', 16):08X}, {extra}")
+
+
+def fifodiff_by_seq(fd, frame, seq, k):
+    """Join used by VKR2Native.cpp dumps: passes.txt `seq` = fifodiff_index.csv seq of the same callback."""
+    for (s, e, r) in fd.get(frame, []):
+        if int(r.get('seq') or -1) == seq:
+            n = e - s
+            return _fd_row(r, f'draw {k} of {n} in it' + ('' if k < n else ' (BEYOND the row: pairing or draw count mismatch)'))
+    return (f'no fifodiff row with seq {seq} in frame {frame} (frame is the fifodiff frame only when R2_FIFO_DIFF '
+            'was on for the oracle run)')
+
+
 def fifodiff_lookup(fd, frame, draw):
+    """Fallback for dumps without `seq`: cumulative fifodiff draws (counts callback draws only)."""
     for (s, e, r) in fd.get(frame, []):
         if s <= draw < e:
-            return (f"fifodiff seq {r.get('seq')} kind {r.get('kind')} bucket {r.get('bucket')} func {r.get('func')} "
-                    f"put 0x{int(r.get('put0') or '0', 16):08X}..0x{int(r.get('put1') or '0', 16):08X}, draw {draw - s} of {e - s} in it")
+            return _fd_row(r, f'draw {draw - s} of {e - s} in it')
     return 'no fifodiff record covers it (the oracle frame must be the fifo-diff capture frame, section 10.2)'
 
 
@@ -343,10 +358,13 @@ def check(dump, tol_u8=0, tol_ulp=0, edge=0, fifodiff=None, out=None):
         else:
             msg = f'First diverging draw: draw {k} of the run (by {how})'
             if 'draw0' in ia:
-                g = int(ia['draw0']) + k
-                msg += f', frame draw index {g}'
-                if fd and 'frame' in ia:
-                    msg += '; ' + fifodiff_lookup(fd, int(ia['frame']), g)
+                msg += f', frame draw index {int(ia["draw0"]) + k}'
+            if fd and 'frame' in ia:
+                if 'seq' in ia:
+                    # the pass's callback is fifodiff row `seq`; draw k of the pass is draw k inside that row
+                    msg += '; ' + fifodiff_by_seq(fd, int(ia['frame']), int(ia['seq']), k)
+                elif 'draw0' in ia:
+                    msg += '; ' + fifodiff_lookup(fd, int(ia['frame']), int(ia['draw0']) + k)
             lines.append(msg + '.')
     text = '\n'.join(lines) + '\n'
     if out:
@@ -408,6 +426,18 @@ def selftest():
         assert 'draw 2 of the run (by pixels (step dumps)), frame draw index 110' in txt[1], txt[1]
         assert 'fifodiff seq 2' in txt[1] and 'draw 5 of 10' in txt[1], txt[1]
         assert 'put 0x0040B000..0x0040BE28' in txt[1], txt[1]       # fifodiff_index.csv writes put0/put1 as bare hex
+        fdl = load_fifodiff(fdd)
+        assert 'fifodiff seq 2' in fifodiff_by_seq(fdl, 9, 2, 3) and 'draw 3 of 10 in it' in fifodiff_by_seq(fdl, 9, 2, 3)
+        assert 'BEYOND' in fifodiff_by_seq(fdl, 9, 2, 10) and 'no fifodiff row with seq 7' in fifodiff_by_seq(fdl, 9, 7, 0)
+        # dumps with `seq` (VKR2Native.cpp) join on it, not on draw0
+        for sub in ('rsx', 'priv'):
+            with open(os.path.join(root, sub, 'passes.txt'), 'w') as f:
+                f.writelines(line.replace('draw0 {d}', 'draw0 {d} seq {s}').format(p=p, d=d, s=s)
+                             for p, d, s in ((0, 100, 1), (1, 104, 1), (2, 900, 2)))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            check(root, tol_u8=1, fifodiff=fdd)
+        assert 'frame draw index 902; fifodiff seq 2' in buf.getvalue() and 'draw 2 of 10 in it' in buf.getvalue(), buf.getvalue()
         one = struct.pack('<f', 1.0)
         assert texel_delta('f32', 1, 4, one, struct.pack('<I', struct.unpack('<I', one)[0] + 1)) == 1
         assert texel_delta('f32', 1, 4, struct.pack('<f', 0.0), struct.pack('<f', -0.0)) == 1
