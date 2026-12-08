@@ -397,6 +397,14 @@ static void register_testing_options()
                "prison switched off and on. On: the pacing wait is not counted, as on the PS3. Off: the old "
                "behaviour.",
                "R2_GOV_HOSTWAIT", on_off0, 0);
+    // stubs.cpp r2_pace_lock_div R2_PACE_LOCK (steady 30 fps cadence while a higher target is missed)
+    add_option(SEC_PC, "t_pace_lock", "Steady frame pacing when the PC can't hold the frame rate",
+               "With the frame rate set above 30 (for example 60) and a scene that needs more than the frame time, "
+               "frames used to come out unevenly (17 to 80 ms apart) and the game's physics ran 1, 2 or 3 steps a frame: "
+               "microstutter, with or without frame generation. On: after a few missed frames the pace locks to half "
+               "the target (30 fps at 60), every frame two refreshes and two physics steps as on the PS3, and goes back "
+               "to the full rate after 2 seconds with room to spare. Off: the old behaviour.",
+               "R2_PACE_LOCK", on_off0, 0);
     // ProgramStateCache.h / VKPipelineCompiler.cpp R2_PIPE_KEY_NORM (one pipeline per draw state that renders the same)
     add_option(SEC_PC, "t_pipe_norm", "Fewer shader freezes  (pipeline sharing)",
                "Short freezes the first time a scene, enemy or effect shows up. Many of the graphics pipelines built "

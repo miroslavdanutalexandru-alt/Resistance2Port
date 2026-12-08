@@ -1408,6 +1408,76 @@ static void r2_gov_hostwait(int floors, uint64_t ticks)
     const uint32_t cur = vm_read32(0x00D525B8u);
     if (cur != want && (cur == 0x012CEA10u || cur == scratch)) vm_write32(0x00D525B8u, want);
 }
+/* R2_PACE_LOCK (default on; 0 = old): a steady cadence when the CPU cannot hold the frame-rate target.
+ * With host pacing a frame that misses its 1/fps slot runs straight on, so at a 60 target and 24-36 ms
+ * of work per frame the game dt swung 17-80 ms and the 1/60 s physics alternated 1, 2 and 3 steps per
+ * frame (microstutter). The PS3 flips on vblank: a 30 fps frame always takes two refreshes and the
+ * physics two steps. Here, when 3 of the last 16 frames needed more than their slot, the pace drops to
+ * target / 2 (/ 3 ... never under 30 fps); a late frame then waits for the next 1/target slot like a
+ * vblank-synchronised flip. The lock is released one level only after 2 s in which every frame's work
+ * fit in 88% of the faster slot. Work = time from the end of the previous pacing wait to this frame's
+ * end, so the wait itself never counts. On a VRR display any target / k is presented evenly.
+ * Fixed-refresh pacing (R2_DISPLAY_SYNC) is left alone: its limiter runs just above the refresh so the
+ * vsync block, not this hook, holds the frame, and PORT_PACING_ADAPT already steps it down. With a
+ * blocking (FIFO) vsync on a display measured as fixed refresh ("[display] VRR effective: no") a frame
+ * on time can still wait up to the next refresh inside the game (present back-pressure; a window at the
+ * refresh rate reads "saturated" and counts as fixed too), so there a miss
+ * needs the work to pass the slot by half a refresh; a frame that really missed waits a whole refresh
+ * more. With VRR effective, or not measured, FIFO does not hold frames under the refresh: no margin. */
+extern "C" int port_pds_verdict(void);   /* VKPresent.cpp: last window, 2 fixed / 3 saturated (port_display_sync.h) */
+extern "C" int port_pds_verdict_default(void) { return 0; }
+#pragma comment(linker, "/alternatename:port_pds_verdict=port_pds_verdict_default")
+static uint64_t s_pace_exit = 0;
+static int r2_pace_lock_div(double eff, double pace_fps, uint64_t frame_end, int discard)
+{
+    static int on = -1;
+    static int k = 1;
+    static uint32_t miss = 0;     /* last 16 frames: needed more than their slot */
+    static int fit = 0;           /* consecutive frames that would fit the faster slot */
+    static double last_eff = 0.0;
+    if (on < 0) {
+        const char* e = getenv("R2_PACE_LOCK");
+        on = !(e && (*e == '0' || !_stricmp(e, "off") || !_stricmp(e, "false") || !_stricmp(e, "no")));
+        fprintf(stderr, "[fps] steady cadence when the target is missed (R2_PACE_LOCK): %s\n", on ? "on" : "off");
+    }
+    if (!on || !(eff > 0.0) || pace_fps > 0.0) { k = 1; miss = 0; fit = 0; return 1; }
+    static int fifo = -1;
+    if (fifo < 0) {
+        const char* v = getenv("RSX_VSYNC");
+        fifo = v && _stricmp(v, "adaptive") && atoi(v) > 0;
+    }
+    /* 2 FIXED, 3 SATURATED (presents at >= 90% of the refresh: a fixed display held at its rate reads so) */
+    const int pv = port_pds_verdict();
+    const double vs_margin = fifo && (pv == 2 || pv == 3) ? 0.5 * 79800000.0 / r2_display_refresh_hz() : 0.0;
+    int kmax = (int)(eff / 29.5);
+    if (kmax < 1) kmax = 1;
+    if (eff != last_eff) { last_eff = eff; k = 1; miss = 0; fit = 0; }
+    if (k > kmax) k = kmax;
+    if (discard || !s_pace_exit || frame_end <= s_pace_exit) return k;
+    const double work = (double)(frame_end - s_pace_exit);
+    const double vbl = 79800000.0 / eff;
+    const int m = work > vbl * k + vs_margin ? 1 : 0;
+    miss = ((miss << 1) | (uint32_t)m) & 0xFFFFu;
+    int pop = 0; for (uint32_t b = miss; b; b &= b - 1) ++pop;
+    if (m && pop >= 3 && k < kmax) {
+        ++k; miss = 0; fit = 0;
+        static int n = 0; if ((!g_port_hitch.off || r2_diag()) && n++ < 64)
+            port_log_async(1, "[fps] cadence locked to %.2f fps (frame work %.1f ms over the %.1f ms slot)\n",
+                           eff / k, work / 79800.0, vbl * (k - 1) / 79800.0);
+        return k;
+    }
+    if (k > 1) {
+        if (work <= vbl * (k - 1) * 0.88) {
+            if (++fit >= (int)(2.0 * eff / k)) {
+                --k; fit = 0; miss = 0;
+                static int n = 0; if ((!g_port_hitch.off || r2_diag()) && n++ < 64)
+                    port_log_async(1, "[fps] cadence back to %.2f fps (2 s of headroom)\n", eff / k);
+            }
+        } else fit = 0;
+    }
+    return k;
+}
+
 extern "C" double r2_frame_period(double f1)
 {
     const uint64_t gov_t0 = ppu_timebase_now();
@@ -1494,8 +1564,13 @@ extern "C" double r2_frame_period(double f1)
      * fractional ticks so 59.94 or 144 do not drift. */
     static double next = 0.0;
     uint64_t now = ppu_timebase_now();
+    const int lock_div = r2_pace_lock_div(eff, pace_fps, gov_t0, hitch_discard);
     if (eff > 0.0) {
-        const double step = 79800000.0 / eff;
+        const double vbl = 79800000.0 / eff;
+        const double step = vbl * lock_div;
+        /* locked cadence: a late frame waits for the next refresh slot, as the PS3 flip does */
+        if (lock_div > 1 && next > 0.0 && (double)now > next && (double)now - next < 79800000.0)
+            next += ceil(((double)now - next) / vbl) * vbl;
         if (next > 0.0 && (double)now < next) {
             const uint64_t ht = port_hitch_t0();
             struct hitch_scope { uint64_t t; ~hitch_scope() { port_hitch_end(PH_LIMIT, t); } } hs{ ht };
@@ -1527,13 +1602,14 @@ extern "C" double r2_frame_period(double f1)
       if (!t0) t0 = now;
       n++;
       if (now - t0 >= 5ull * 79800000ull) {
-          if (!g_port_hitch.off) port_log_async(1, "[fps] 5 s: %.1f fps (target %s%.3f%s)\n", n * 79800000.0 / (double)(now - t0),
-                  eff > 0.0 ? "" : "uncapped ", eff, pace_fps > 0.0 ? ", fixed-refresh pacing" : "");
+          if (!g_port_hitch.off) port_log_async(1, "[fps] 5 s: %.1f fps (target %s%.3f%s%s)\n", n * 79800000.0 / (double)(now - t0),
+                  eff > 0.0 ? "" : "uncapped ", eff, pace_fps > 0.0 ? ", fixed-refresh pacing" : "", lock_div > 1 ? ", steady cadence (missed target)" : "");
           t0 = now; n = 0;
       } }
     port_hitchcatch_frame(g_port_frame_no, hitch_discard);
-    port_hitch_frame(eff, hitch_discard);
+    port_hitch_frame(lock_div > 1 ? eff / lock_div : eff, hitch_discard);
     r2_gov_hostwait(1, ppu_timebase_now() - gov_t0);
+    s_pace_exit = ppu_timebase_now();
     return 0.0001;   /* the game's own wait then never holds the frame */
 }
 
