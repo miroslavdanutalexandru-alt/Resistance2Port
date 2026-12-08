@@ -716,16 +716,19 @@ void s2_formats(S2& s, uint32_t tab_off, uint32_t n_off, uint32_t mask)
 }
 
 /* 0066B9D4 (00670A78's flags&8 handoff): phase 1 until a record with flags&4, then phase 2 */
-void s2_b9d4(S2& s, uint32_t recs, uint32_t n, uint32_t pool, uint32_t rep_base, uint32_t rep_n)
+/* a34: 00671000 (00671B88's handoff, NCS_MAP_0x13.md section I, dec20.c): the same with FP tables +0x80, tex 8/10 from
+   the SECOND material (no 0066B9D4 quirk), and a phase 2 keyed on flags&0xE with FP +0x45C / +0x25C, no mat2 / lightmap */
+void s2_b9d4(S2& s, uint32_t recs, uint32_t n, uint32_t pool, uint32_t rep_base, uint32_t rep_n, bool a34)
 {
+    const uint32_t fa = a34 ? 0x80u : 0u;
     uint32_t prevf = 0xFFFFFFFFu, last1834 = 0xFFFFFFFFu, m1p = 0, m2p = 0, fp = 0, i = 0;
     for (; i < n; i++) {
         const uint32_t rec = recs + i * 0x10, f = ld16(rec + 2) >> 12;
         const uint32_t mw = ld32(rec + 4), mesh = mw & ~0xFu, lod = mw & 0xF, inst = pool + (uint32_t)ld16(rec + 8) * 0x100;
         if (f != prevf) {
             if (f & 4) break;
-            if (!(f & 2)) { s2_formats(s, 0x4C, 0x48, 0x17); s2_vp(s, ld32(s.vp_tab + 0xC0)); fp = ld32(s.fp_tab + 0x3EC); }
-            else { s2_formats(s, 0x44, 0x40, 0x17); s2_vp(s, ld32(s.vp_tab + 0xA0)); fp = ld32(s.fp_tab + ((f & 1) ? 0x2EC : 0x1EC)); }
+            if (!(f & 2)) { s2_formats(s, 0x4C, 0x48, 0x17); s2_vp(s, ld32(s.vp_tab + 0xC0)); fp = ld32(s.fp_tab + 0x3EC + fa); }
+            else { s2_formats(s, 0x44, 0x40, 0x17); s2_vp(s, ld32(s.vp_tab + 0xA0)); fp = ld32(s.fp_tab + ((f & 1) ? 0x2EC : 0x1EC) + fa); }
             m1p = m2p = 0;
             s2_fp(s, fp);
         }
@@ -745,7 +748,8 @@ void s2_b9d4(S2& s, uint32_t recs, uint32_t n, uint32_t pool, uint32_t rep_base,
             const uint32_t mat2 = s.mat_base + (uint32_t)ld16(mesh + 0x2A) * 0x80;
             if (mat2 != m2p) {
                 s2_patch(s, fp, 0xB, 3, 0x44, mat2 + 0x30);
-                s2_tex(s, 8, ld32(mat1)); s2_tex(s, 10, ld32(mat1 + 8));   /* sic: the FIRST material's (0066B9D4 phase 1) */
+                if (a34) { s2_tex(s, 8, ld32(mat2)); s2_tex(s, 10, ld32(mat2 + 8)); }
+                else { s2_tex(s, 8, ld32(mat1)); s2_tex(s, 10, ld32(mat1 + 8)); }   /* sic: the FIRST material's (0066B9D4 phase 1) */
                 b = true;
                 m2p = mat2;
             }
@@ -759,12 +763,13 @@ void s2_b9d4(S2& s, uint32_t recs, uint32_t n, uint32_t pool, uint32_t rep_base,
         m1p = mat1; last1834 = d; prevf = f;
     }
     s2_1aec_off(s);
+    if (a34) prevf = 0xFFFFFFFFu;
     for (; i < n; i++) {
         const uint32_t rec = recs + i * 0x10, f = ld16(rec + 2) >> 12;
         const uint32_t mw = ld32(rec + 4), mesh = mw & ~0xFu, lod = mw & 0xF, inst = pool + (uint32_t)ld16(rec + 8) * 0x100;
-        if (f != prevf) {
-            if (!(f & 2)) { s2_formats(s, 0x4C, 0x48, 0x13); s2_vp(s, ld32(s.vp_tab + 0xBC)); fp = ld32(s.fp_tab + 0x3DC); }
-            else { s2_formats(s, 0x44, 0x40, 0x13); s2_vp(s, ld32(s.vp_tab + 0x9C)); fp = ld32(s.fp_tab + ((f & 1) ? 0x2DC : 0x1DC)); }
+        if ((a34 ? f & 0xE : f) != prevf) {
+            if (!(f & 2)) { s2_formats(s, 0x4C, 0x48, 0x13); s2_vp(s, ld32(s.vp_tab + 0xBC)); fp = ld32(s.fp_tab + 0x3DC + fa); }
+            else { s2_formats(s, 0x44, 0x40, 0x13); s2_vp(s, ld32(s.vp_tab + 0x9C)); fp = ld32(s.fp_tab + (a34 ? 0x25Cu : (f & 1) ? 0x2DCu : 0x1DCu)); }
             m1p = m2p = 0;
             s2_fp(s, fp);
         }
@@ -777,7 +782,7 @@ void s2_b9d4(S2& s, uint32_t recs, uint32_t n, uint32_t pool, uint32_t rep_base,
             s2_tex(s, 0, ld32(mat1)); s2_tex(s, 2, ld32(mat1 + 8));
             s.st.reg[0x183C] = ((ld8(mat1 + 0x13) ^ 2u) >> 1) & 1;
         }
-        if (f & 1) {
+        if ((f & 1) && !a34) {
             const uint32_t mat2 = s.mat_base + (uint32_t)ld16(mesh + 0x2A) * 0x80;
             if (mat2 != m2p) { s2_tex(s, 8, ld32(mat2)); s2_tex(s, 10, ld32(mat2 + 8)); m2p = mat2; }
             s2_tex12(s, ld16(mesh + 0xA));
@@ -785,14 +790,14 @@ void s2_b9d4(S2& s, uint32_t recs, uint32_t n, uint32_t pool, uint32_t rep_base,
         s.st.reg[0x1E98] = s2_1e98(rep_base, rep_n, ld16(rec + 0xA));
         s2_c4(s, mesh, inst);
         s2_meshes(s, mesh, inst, lod, ld32(rec + 0xC) >> 16, (f & 2) ? L1690_D8 : L1690_D0, (f & 2) != 0);
-        m1p = mat1; last1834 = d; prevf = f;
+        m1p = mat1; last1834 = d; prevf = a34 ? f & 0xE : f;
     }
 }
 
 /* 0066F3A4 (00670A78, !(flags&2)) */
-void s2_f3a4(S2& s, uint32_t mat1, uint32_t sel, uint32_t tex7)
+void s2_f3a4(S2& s, uint32_t mat1, uint32_t sel, uint32_t tex7, uint32_t fa)
 {
-    const uint32_t fp = ld32(s.fp_tab + sel * 4 + 0x3DC), mat = s.mat_base + mat1 * 0x80;
+    const uint32_t fp = ld32(s.fp_tab + sel * 4 + 0x3DC + fa), mat = s.mat_base + mat1 * 0x80;
     const bool matc = mat1 != s.m1, fpc = fp != s.fpc;
     if (matc || fpc) {
         s.fpc = fp;
@@ -859,21 +864,31 @@ void s2_run(ppu_context* ctx, uint32_t kind, uint32_t bucket, uint32_t opd, uint
         s.pl_cur = ld32(pl + 0x18); s.pl_end = ld32(pl + 0x1C);
         const uint32_t a70 = ld8(ld32(ld32(toc - 0x7EE0)) + 0xC80) == 0 ? 1u : 0u;
 
-        if (kind == 0x14) s2_call(s, 2);
+        /* 00671B88 / 0066D830 (alpha-test families 0x34 / 0x35): BLEND_ENABLE 1, ALPHA_TEST_ENABLE 1, 00A92DD0(1,0,0,0)
+           BLEND_FUNC_SFACTOR/DFACTOR = (1, 0), ALPHA_FUNC GEQUAL / ALPHA_REF 0x80; no 0A70; c5 = 0 before c20 */
+        const bool alpha = kind == 0x34 || kind == 0x35;
+        const uint32_t fa = alpha ? 0x80u : 0u;   /* their FP table index carries 1 << 5 */
+        if (alpha) {
+            s.st.reg[0x0310] = 1; s.st.reg[0x0304] = 1; s.st.reg[0x0314] = 1; s.st.reg[0x0318] = 0;
+            s.st.reg[0x0308] = 0x206; s.st.reg[0x030C] = 0x80;
+        }
+        if (kind == 0x35) s2_formats(s, 0x3C, 0x38, 0xFFFFFFFFu);
+        if (kind == 0x14 || kind == 0x35) s2_call(s, 2);
         /* 00ADE680, 0A70, 0064D8F0(1,1) (tex 6 / 5, not tracked), c20 */
         s.st.reg[0x1680] = 0x80000000u; s.st.reg[0x1684] = 0x80000008u; s.st.reg[0x1688] = 0x8000000Cu; s.st.reg[0x168C] = 0x80000010u;
-        s.st.reg[0x0A70] = a70;
+        if (!alpha) s.st.reg[0x0A70] = a70;
         s.unp = true;
+        if (alpha) s2_c(s, 5, 0, 0, 0, 0);
         s2_c(s, 20, 0x40000000u, 0x40000000u, 0x40000000u, 0x3F800000u);
 
-        if (kind == 0x13) {
+        if (kind == 0x13 || kind == 0x34) {
             uint32_t prev = 0xFFFFFFFFu;
             for (uint32_t i = 0; i < n; i++) {
                 const uint32_t rec = recs + i * 0x10, f = ld16(rec + 2) >> 12;
                 const uint32_t mw = ld32(rec + 4), mesh = mw & ~0xFu, lod = mw & 0xF, inst = pool + (uint32_t)ld16(rec + 8) * 0x100;
                 const uint32_t sel = ld32(rec + 0xC) & 0x1F, mask = ld32(rec + 0xC) >> 16;
                 if ((f & 0xE) != prev) {
-                    if (f & 8) { s2_b9d4(s, rec, n - i, pool, rep_base, rep_n); break; }
+                    if (f & 8) { s2_b9d4(s, rec, n - i, pool, rep_base, rep_n, kind == 0x34); break; }
                     if (!(f & 2)) s2_formats(s, 0x4C, 0x48, 0xFFFFFFFFu); else s2_formats(s, 0x44, 0x40, 0xFFFFFFFFu);
                     s2_call(s, (f & 2) ? 0 : 1);
                 }
@@ -885,12 +900,13 @@ void s2_run(ppu_context* ctx, uint32_t kind, uint32_t bucket, uint32_t opd, uint
                 s.st.reg[0x1E98] = s2_1e98(rep_base, rep_n, ld16(rec + 0xA));
                 const uint32_t tex7 = ld32(inst + 0xE0);
                 if (!(f & 2)) {
-                    s2_f3a4(s, ld16(mesh + 0x28), sel, tex7);
+                    s2_f3a4(s, ld16(mesh + 0x28), sel, tex7, fa);
                     s2_c16_c17(s, mesh, inst);
                     s2_meshes(s, mesh, inst, lod, mask, L1690_D0, false);
                 } else {
-                    const uint32_t mat2 = ld16(mesh + 0x2A);
-                    const uint32_t fp = ld32(s.fp_tab + (((mat2 != 0xFFFF) ? 0x40u : 0u) | sel) * 4 + 0x1DC);
+                    /* 00671B88 passes mat2 = -1 to 006692E8 (no second material, no lightmap) */
+                    const uint32_t mat2 = kind == 0x34 ? 0xFFFFu : ld16(mesh + 0x2A);
+                    const uint32_t fp = ld32(s.fp_tab + (((mat2 != 0xFFFF) ? 0x40u : 0u) | sel) * 4 + 0x1DC + fa);
                     s2_two_mat(s, fp, ld16(mesh + 0x28), mat2, sel, ld16(mesh + 0xA), tex7, false);
                     s2_tex(s, 4, ld32(s.mat_s + 0x48) + (uint32_t)ld16(inst + 0xE8) * 0x40);
                     s2_tex(s, 14, ld32(s.mat_s + 0x48) + (uint32_t)ld16(inst + 0xE8) * 0x40 + 0x20);
@@ -913,17 +929,18 @@ void s2_run(ppu_context* ctx, uint32_t kind, uint32_t bucket, uint32_t opd, uint
                 s.st.reg[0x1E98] = s2_1e98(rep_base, rep_n, ld16(rec + 0xA));
                 const uint32_t mat2 = ld16(mesh + 0x2A);
                 uint32_t sel;
-                if (mat2 == 0xFFFF) { sel = w & 0x1F; s2_packet(s, sel >> 2); s2_formats(s, 0x3C, 0x38, 0xFFFFFFFFu); }
+                if (kind == 0x35) { sel = w & 0x1F; s2_packet(s, sel >> 2); }   /* 0066D830: formats set once, no mat2 branch */
+                else if (mat2 == 0xFFFF) { sel = w & 0x1F; s2_packet(s, sel >> 2); s2_formats(s, 0x3C, 0x38, 0xFFFFFFFFu); }
                 else { sel = w & 0xF; s2_packet(s, (sel >> 2) + 8); s2_formats(s, 0x44, 0x40, 0xFFFFFFFFu); }
-                /* 0066C6CC: FP [tab + ((mat2 != -1) << 6 | sel) * 4 + 0x6DC], 0 -> sel & ~0x10 */
+                /* 0066C6CC: FP [tab + ((mat2 != -1) << 6 | alpha << 5 | sel) * 4 + 0x6DC], 0 -> sel & ~0x10 */
                 const uint32_t hi = mat2 != 0xFFFF ? 0x40u : 0u;
-                uint32_t fp = ld32(s.fp_tab + (hi | sel) * 4 + 0x6DC);
-                if (!fp) { sel &= ~0x10u; fp = ld32(s.fp_tab + (hi | sel) * 4 + 0x6DC); }
+                uint32_t fp = ld32(s.fp_tab + (hi | sel) * 4 + 0x6DC + fa);
+                if (!fp) { sel &= ~0x10u; fp = ld32(s.fp_tab + (hi | sel) * 4 + 0x6DC + fa); }
                 s2_two_mat(s, fp, ld16(mesh + 0x28), mat2, sel, ld16(mesh + 0xA), ld32(inst + 0xE0), true);
-                /* 006686E0 / 00668474: c4 = (0, -0, 0, [inst+0xF8]), c16, c17, 1738 (+ 1690 d8) */
+                /* 006686E0 / 00668474: c4 = (0, -0, 0, [inst+0xF8]), c16, c17, 1738 (+ 1690 d8); 0x35 always 006686E0 */
                 s2_c(s, 4, 0, 0x80000000u, 0, ld32(inst + 0xF8));
                 s2_c16_c17(s, mesh, inst);
-                s2_meshes(s, mesh, inst, lod, mask, mat2 == 0xFFFF ? L1690_NONE : L1690_D8, false);
+                s2_meshes(s, mesh, inst, lod, mask, (kind == 0x35 || mat2 == 0xFFFF) ? L1690_NONE : L1690_D8, false);
             }
         }
     }
@@ -953,6 +970,8 @@ extern "C" void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint
             if (emitter == 0x0066B024u && (b == 2 || b == 4)) ncs_bucket2(ctx, bucket, opd, fseq, fd_frame, seq);
             else if (emitter == 0x00670A78u) s2_run(ctx, 0x13, bucket, opd, fseq, fd_frame, seq);
             else if (emitter == 0x0066E324u) s2_run(ctx, 0x14, bucket, opd, fseq, fd_frame, seq);
+            else if (emitter == 0x00671B88u) s2_run(ctx, 0x34, bucket, opd, fseq, fd_frame, seq);
+            else if (emitter == 0x0066D830u) s2_run(ctx, 0x35, bucket, opd, fseq, fd_frame, seq);
         }
         const uint32_t w[6] = { 0x40000000u | 5u << 18 | 0x0100u, 0x4E415456u, 1u << 31 | (seq ? 1u << 30 : 0u) | bucket << 16 | run,
                                 emitter, seq, fd_frame };

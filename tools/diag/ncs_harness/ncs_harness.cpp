@@ -276,6 +276,8 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     const uint32_t put0 = R32(GCTX + 8);
     ppu_context g = ctx;
     if (emitter == 0x00670A78u) func_00670A78(&g);
+    else if (emitter == 0x00671B88u) func_00671B88(&g);
+    else if (emitter == 0x0066D830u) func_0066D830(&g);
     else func_0066E324(&g);
     while (g_trampoline_fn) { auto f = g_trampoline_fn; g_trampoline_fn = nullptr; f(&g); }
     const uint32_t put1 = R32(GCTX + 8);
@@ -374,6 +376,40 @@ int main(int argc, char** argv)
         recs({{0, A, 0, 0, 0, 0x11, 0}, {0, A, 1, 2, 1, 0x05, 1}, {0, B, 0, 1, 2, 0x13, 0}, {0, B, 1, 0, 3, 0x0A, 1},
               {0, C, 0, 2, 7, 0x1F, 0}, {0, C, 2, 1, 0, 0x02, 0}});
         ok &= run(k++, 0x0066E324u, 0x14, 6);
+    }
+    k = 10;   /* frames 3-9: the shadow buckets (wip/r2-native-s3-shadow) */
+    /* 0x34: alpha-test 0x13 (FP +0x80, 006692E8 with mat2 -1), then the 00671000 handoff: phase 1 with flags&1
+       (tex 8/10 from mat2), phase 2 with a flags&1-only change (no re-setup: tracker is flags&0xE) */
+    {
+        vm_reset(); common(0x00671B88u, true);
+        const uint32_t A = mesh(0, 1, 0xFFFF, 2, 0x24), B = mesh(1, 2, 3, 0xFFFF, 0x40), C = mesh(2, 3, 4, 5, 0x18);
+        const uint32_t D = mesh(3, 4, 5, 0xFFFF, 600);
+        inst(0, false, 0xFFFF); inst(1, true, 3); inst(2, false, 4); inst(3, false, 0xFFFF);
+        recs({{0, A, 0, 0, 0, 1, 0}, {0, B, 1, 1, 2, 6, 1}, {2, C, 0, 2, 5, 4, 0}, {3, D, 2, 3, 3, 0x11, 0},
+              {0xB, C, 0, 0, 0, 1, 0}, {0xB, D, 1, 2, 1, 2, 1}, {0xA, B, 0, 3, 2, 3, 0},
+              {0xC, B, 0, 1, 3, 0, 0}, {0xD, C, 2, 0, 0, 1, 1}, {0xE, D, 0, 2, 9, 2, 0}, {0xF, C, 1, 3, 1, 0, 0}});
+        ok &= run(k++, 0x00671B88u, 0x34, 11);
+    }
+    /* 0x34 starting in the handoff, phase 2 straight away */
+    {
+        vm_reset(); common(0x00671B88u, false);
+        const uint32_t A = mesh(0, 1, 2, 4, 0x24), B = mesh(1, 2, 3, 0xFFFF, 0x140);
+        inst(0, false, 0xFFFF); inst(1, false, 2);
+        recs({{0xC, A, 0, 0, 0, 1, 1}, {0xD, B, 1, 1, 1, 0, 0}, {0xE, B, 0, 0, 2, 0, 0}, {0xF, A, 0, 1, 0, 0, 1}});
+        ok &= run(k++, 0x00671B88u, 0x34, 4);
+    }
+    /* 0x35: alpha-test 0x14 (formats once, sel & 0x1F always, FP +0x80 with fallback, 006686E0 for every record) */
+    {
+        vm_reset(); common(0x0066D830u, true);
+        W32(TOC - 0x7F14, K14); for (uint32_t w = 0; w < 8; w++) W32(K14 + 4 * w, fbits(7.0f + w));
+        W32(TOC - 0x7F18, FPS14); for (uint32_t e = 0; e < 128; e++) W32(FPS14 + 4 * e, e < 6 ? fpobj(e % 5, 12) : 0);
+        W32(TOC - 0x7F1C, SRC14); for (uint32_t w = 0; w < 20; w++) W32(SRC14 + 4 * w, 0x11110000u + w);
+        for (uint32_t i = 0x75C / 4; i < 0x75C / 4 + 0x80; i++) if ((i - 0x75C / 4) & 0x10) W32(FPTAB + 4 * i, (i & 1) ? 0 : fpobj(4, 13));
+        const uint32_t A = mesh(0, 1, 0xFFFF, 2, 0x24), B = mesh(1, 2, 3, 0xFFFF, 0x80), C = mesh(2, 4, 5, 6, 0x110);
+        inst(0, false, 0xFFFF); inst(1, true, 3); inst(2, false, 4);
+        recs({{0, A, 0, 0, 0, 0x11, 0}, {0, A, 1, 2, 1, 0x05, 1}, {0, B, 0, 1, 2, 0x13, 0}, {0, B, 1, 0, 3, 0x1A, 1},
+              {0, C, 0, 2, 7, 0x1F, 0}, {0, C, 2, 1, 0, 0x02, 0}});
+        ok &= run(k++, 0x0066D830u, 0x35, 6);
     }
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
