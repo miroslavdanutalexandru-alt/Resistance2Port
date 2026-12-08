@@ -212,8 +212,8 @@ static void register_extra_options()
                "Remaster option for comparing builds, off by default; only used by Saves & tools > Run benchmark, never in normal play. The date and wall clock the game reads start at the same moment in every benchmark run, so anything the game seeds from the date repeats. Not fully repeatable: the game's threads still run at PC speed, so particles and enemies can differ a little (tools\\bench_compare.ps1 allows for that).",
                "PORT_BENCH_FIXED_CLOCK", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_X_DISPLAY, "benchwarm", "Benchmark warm-up",
-               "Seconds at the start of the measured part of a benchmark that are not counted in the average and lows (the level streaming in and frame generation settling after the load). All frames stay in the CSV.",
-               LX_ENV("BENCH_WARMUP"), { {"5 s", ""}, {"0 s", "0"}, {"10 s", "10"}, {"20 s", "20"} }, 0);
+               "Seconds at the start of the measured part of a benchmark that are not counted in the average and lows (the level streaming in and frame generation settling after the load). Off by default (every frame counts). All frames stay in the CSV.",
+               LX_ENV("BENCH_WARMUP"), { {"Off  (0 s)", ""}, {"5 s", "5"}, {"10 s", "10"}, {"20 s", "20"} }, 0);
 
     // Controls page: "CONTROLLER" and "CONTROLLER BUTTONS"
     add_option(SEC_X_PAD, "pad_disconnect_pause", "Pause when the controller disconnects",
