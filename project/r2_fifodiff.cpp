@@ -164,7 +164,7 @@ Walk walk(const uint8_t* p, uint32_t nw, bool stop_at_jump)
             if (stop_at_jump && (v & 3) != 2) break;
             continue;
         }
-        if ((v & 0xFFFC0003u) == 0x00020000u) { i++; if (stop_at_jump) break; continue; }   /* return */
+        if ((v & 0xFFFF0003u) == 0x00020000u) { i++; if (stop_at_jump) break; continue; }   /* return */
         const uint32_t cnt = (v >> 18) & 0x7FF, m = v & 0xFFFC;
         if (m == 0x1808 && cnt && i + 1 < nw && be32(p + 4 * (i + 1))) w.draws++;
         i += 1 + cnt;

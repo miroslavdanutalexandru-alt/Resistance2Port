@@ -56,7 +56,7 @@ def be32(b, o): return struct.unpack_from('>I', b, o)[0]
 # ---------------------------------------------------------------- NV4097 walking
 def is_jump(v): return (v & 0xE0000003) == 0x20000000 or (v & 3) == 1
 def is_call(v): return (v & 3) == 2
-def is_ret(v): return (v & 0xFFFC0003) == 0x00020000
+def is_ret(v): return (v & 0xFFFF0003) == 0x00020000
 
 
 def methods(data, base_off=0):
@@ -378,6 +378,7 @@ def hdr(m, n, ni=False): return (n << 18) | m | (0x40000000 if ni else 0)
 def selftest():
     import random
     rnd = random.Random(7)
+    assert is_ret(0x00020000) and not is_ret(hdr(0x0100, 1)) and is_jump(0x20001000) and is_call(0x00001002)
     d = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_fifodiff_selftest')
     shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
     expect = {}
