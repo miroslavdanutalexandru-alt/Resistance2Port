@@ -23,7 +23,11 @@ $ErrorActionPreference = 'Stop'
 $rprx = Join-Path $Capture 'rsx_capture.rprx'
 $recs = Join-Path $Capture 'r2nv_records.bin'
 if (-not (Test-Path $rprx)) { throw "missing $rprx" }
-if (-not (Test-Path $recs)) { throw "missing $recs (the capture frame had no recorded tie run?)" }
+if (-not (Test-Path $recs)) { throw "missing $recs (R2_NATIVE_RECORD was not set for this capture?)" }
+# header 'R2NR' (16 bytes), then per run u32 seq, bucket, emitter, n and n records: header only = no tie run recorded
+$rb = [System.IO.File]::ReadAllBytes((Resolve-Path $recs))
+if ($rb.Length -lt 16 -or [BitConverter]::ToUInt32($rb, 0) -ne 0x524E3252) { throw "$recs is not an r2nv_records.bin (bad header)" }
+if ($rb.Length -le 16) { throw "$recs has no runs: the capture frame had no recorded tie run (nothing to compare)" }
 if (-not $Out) { $Out = Join-Path $Capture 'replay_dump' }
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 New-Item -ItemType Directory -Force $Out | Out-Null

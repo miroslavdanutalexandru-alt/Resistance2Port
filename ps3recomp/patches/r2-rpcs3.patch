@@ -30775,10 +30775,10 @@ index 0000000..e50602a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Native.cpp b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 new file mode 100644
-index 0000000..317730f
+index 0000000..038b5ea
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
-@@ -0,0 +1,1494 @@
+@@ -0,0 +1,1497 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +//
 +// R2_NATIVE: native renderer, Sprint 1 (tmp NATIVE_RE.md §6.1 / §9 / §10). Inert unless R2_NATIVE is set.
@@ -31315,6 +31315,14 @@ index 0000000..317730f
 +		std::error_code ec0;
 +		std::filesystem::create_directories(rd, ec0);
 +		g_rec_path = (std::filesystem::path(rd) / "r2nv_records.bin").string();
++		// truncate now (once per process; a renderer reset keeps the open file): a capture whose frame has no tie
++		// runs must not leave a previous capture's records next to its FIFO
++		if (!g_rec_out && (g_rec_out = std::fopen(g_rec_path.c_str(), "wb")))
++		{
++			const u32 h[4] = { 0x524E3252u, rec_version, static_cast<u32>(sizeof(r2nv_ndraw)), R2NV_MAX_C };
++			std::fwrite(h, 4, 4, g_rec_out);
++			std::fflush(g_rec_out);
++		}
 +	}
 +	if (g_nv.rr)
 +	{
@@ -32158,12 +32166,7 @@ index 0000000..317730f
 +				}
 +				if (have && s.rr == 1 && s.sample)
 +				{
-+					if (!g_rec_out && (g_rec_out = std::fopen(g_rec_path.c_str(), "wb")))
-+					{
-+						const u32 h[4] = { 0x524E3252u, rec_version, static_cast<u32>(sizeof(r2nv_ndraw)), R2NV_MAX_C };
-+						std::fwrite(h, 4, 4, g_rec_out);
-+					}
-+					if (g_rec_out)
++					if (g_rec_out) // opened and truncated by r2nv_init
 +					{
 +						const u32 e[4] = { seq, bucket, emitter, static_cast<u32>(rec.size()) };
 +						std::fwrite(e, 4, 4, g_rec_out);
