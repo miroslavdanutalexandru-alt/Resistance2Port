@@ -266,7 +266,7 @@ def copied_runs(fr, a, seg, em, acc):
 
 
 # ---------------------------------------------------------------- state deltas (M3 MDI input)
-DRAW_TRIGGERS = {0x1808, 0x1810, 0x1814, 0x1824, 0x0100, 0x1710, 0x1714, 0x1EFC}
+DRAW_TRIGGERS = {0x1808, 0x1810, 0x1814, 0x1824, 0x0100, 0x1710, 0x1714}
 
 
 def packets(data, base):
@@ -296,6 +296,18 @@ def ranges(slots):
     return ','.join(('c[%d]' % a) if a == b else ('c[%d..%d]' % (a, b)) for a, b in out) or '-'
 
 
+def tc_writes(m, ni, vals, load, consts):
+    """expand a packet in 0x1EFC..0x1F7C into its per-register writes: 0x1EFC sets the load slot, 0x1F00+4c
+    writes component c of the 32-word window at c[load + c // 4]"""
+    for j, v in enumerate(vals):
+        r = m if ni else m + 4 * j
+        if r == 0x1EFC:
+            load[0] = v
+        elif 0x1F00 <= r < 0x1F80:
+            c = (r - 0x1F00) // 4
+            consts[(load[0] + c // 4, c % 4)] = v
+
+
 def state_deltas(cb, acc):
     """register/constant file walk over one callback run (JUMP/CALL targets inlined at the jump word); at each
     draw, records which c[] slots and which other registers differ from the previous draw of the same run"""
@@ -321,14 +333,11 @@ def state_deltas(cb, acc):
                 if tgt is not None and attr_ea is None: feed(packets(tgt, 0), it[1])
                 continue
             _, ea, m, ni, vals = it
-            if m == 0x1EFC and vals:
-                load[0] = vals[-1]
-            if 0x1F00 <= m < 0x1F80:
-                comp0 = (m - 0x1F00) // 4
-                for j, v in enumerate(vals):
-                    c = comp0 if ni else comp0 + j
-                    consts[(load[0] + c // 4, c % 4)] = v
-                if not ni: load[0] += (comp0 + len(vals)) // 4
+            if 0x1EFC <= m < 0x1F80:
+                # one packet may carry the load slot and the data: 0x1EFC count 5/9/13/17/33, word0 = slot,
+                # words 1.. = 0x1F00+4j. The slot is not advanced by the writes (RPCS3 nv4097.cpp
+                # set_transform_constant::compute_write_range uses the load register as written).
+                tc_writes(m, ni, vals, load, consts)
                 continue
             if m == 0x1808 and vals and vals[-1]:
                 cur_r, cur_c = dict(regs), dict(consts)
@@ -508,6 +517,13 @@ def hdr(m, n, ni=False): return (n << 18) | m | (0x40000000 if ni else 0)
 def selftest():
     import random
     rnd = random.Random(7)
+    cs, ld = {}, [0]
+    tc_writes(0x1EFC, False, [0x12, 1, 2, 3, 4, 5, 6, 7, 8], ld, cs)      # combined packet: slot + 2 vec4
+    assert ld[0] == 0x12 and cs == {(0x12 + k // 4, k % 4): k + 1 for k in range(8)}, cs
+    tc_writes(0x1F00, False, [9] * 4, ld, cs)                            # no auto-increment after a write
+    assert ld[0] == 0x12 and cs[(0x12, 0)] == 9
+    tc_writes(0x1F00, True, [7, 8], ld, cs)                              # non-incrementing: all to x
+    assert cs[(0x12, 0)] == 8 and cs[(0x12, 1)] == 9
     assert is_ret(0x00020000) and not is_ret(hdr(0x0100, 1)) and is_jump(0x20001000) and is_call(0x00001002)
     d = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_fifodiff_selftest')
     shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
@@ -560,6 +576,20 @@ def selftest():
             late = bytearray(fifo); late[-4:] = b'\0\0\0\x01'      # the SPU patched one word later
             w.rec(REC_FIFO, [put0, put1, 2, bucket, seq, 0], bytes(late))
             put = put1
+        # moby-like run with combined constant packets (0x1EFC count 9 / 13: slot word, then 0x1F00+4j):
+        # c[16..17] fixed per run, c[24..26] per draw
+        seq += 1
+        put0, fifo = put, bytearray()
+        w.rec(REC_CB, [2, 0x20, 0x00D00020, 0x00664020, 0x30000000, 10, put0, seq])
+        for i in range(10):
+            w.rec(REC_ARGS, [0x0069B894, 0x00664000, put0 + len(fifo), seq, 0x30900000 + 0x100 * i, 0, 0, 0, 0, 0, 0, 0])
+            words = [hdr(0x1EFC, 9), 16] + [0x3F800000] * 8 + [hdr(0x1EFC, 13), 24] + [0x40000000 + 16 * i + k for k in range(12)] + [
+                     hdr(0x1808, 1), 5, hdr(0x1824, 1, True), 0x02000000, hdr(0x1808, 1), 0]
+            fifo += struct.pack('>%dI' % len(words), *words)
+        put1 = put0 + len(fifo)
+        w.rec(REC_CBEND, [2, 0x20, put1, seq])
+        w.rec(REC_FIFO, [put0, put1, 1, 0x20, seq, 0], bytes(fifo))
+        put, total = put1, total + 10
         w.rec(REC_VIEW, [1, 0, 0x002C3500, put, 0])
         w.rec(REC_JOBPARAM, [0x005EEB74, 0x00F00000, 4, 0x00E00000, 0x00F10010, put, 0, 0])
         open(os.path.join(d, 'fifodiff_f%06u.bin' % frame), 'wb').write(struct.pack('<5I', MAGIC, 1, frame, 0x00DE0000, 0x100) + w.b)
@@ -580,6 +610,8 @@ def selftest():
     assert set(dt['slots']) <= set(range(0x20, 0x26)) and dt['max_slots'] <= 6, dict(dt['slots'])
     assert dt['regs'][0x1680] > 0 and 0x1F00 not in dt['regs'] and 0x1824 not in dt['regs']
     assert acc['deltas'][0x00ADEC40]['draws'] == 24 * 3
+    dm = acc['deltas'][0x0069B894]
+    assert dm['draws'] == 9 * 3 and set(dm['slots']) == {24, 25, 26} and dm['const_sig']['c[24..26]'] == 27, (dict(dm['slots']), dict(dm['const_sig']))
     assert sum(1 for (f, v, em, r3), bs in acc['mesh_buckets'].items() if em == 0x00664B54 and bs == {2, 0x13}) == 30 * 3
     assert all(acc['total_draws'][f] == expect[f] for f in expect)
     assert acc['patched'][2] == 3 and acc['patched'][0x10] == 3

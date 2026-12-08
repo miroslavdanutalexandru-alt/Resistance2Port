@@ -69,6 +69,9 @@ uint32_t g_r30 = 0;                  /* render subsystem base (R30 of 005A6458) 
 uint32_t g_seq = 0;
 uint32_t g_pause_was = 0;
 size_t g_dropped = 0;
+size_t g_late_reserve = 0;           /* bytes kept free for the late copies of this frame's ranges */
+bool g_late = false;                 /* writing the late copies / the closing note: may use the reserve */
+constexpr size_t NOTE_RESERVE = 256; /* the "dropped" note always fits */
 
 std::vector<uint8_t> g_buf;
 std::vector<std::string> g_csv;
@@ -118,7 +121,8 @@ uint32_t cur_put()
 void rec(uint32_t type, const void* a, uint32_t na, const void* b = nullptr, uint32_t nb = 0)
 {
     const uint32_t len = na + nb;
-    if (g_buf.size() + 8 + len > FRAME_CAP) { g_dropped += len; return; }
+    const size_t cap = FRAME_CAP - NOTE_RESERVE - (g_late ? 0 : g_late_reserve);
+    if (g_buf.size() + 8 + len > (type == REC_NOTE ? FRAME_CAP : cap)) { g_dropped += 8 + len; return; }
     const size_t o = g_buf.size();
     g_buf.resize(o + 8 + len);
     memcpy(&g_buf[o], &type, 4); memcpy(&g_buf[o + 4], &len, 4);
@@ -207,8 +211,11 @@ void fifo(uint32_t put0, uint32_t put1, uint32_t flags, uint32_t bucket, uint32_
 void flush_frame(uint32_t frame)
 {
     /* late copy: the SPU patches (igIndexTrim) have landed by the next frame */
+    g_late = true;
     for (const Range& r : g_ranges) fifo(r.put0, r.put1, FIFO_LATE, r.bucket, r.seq, nullptr);
-    if (g_dropped) { char m[64]; int n = snprintf(m, sizeof m, "dropped %zu bytes", g_dropped); rec(REC_NOTE, m, (uint32_t)n); }
+    const size_t dropped = g_dropped;
+    if (dropped) { char m[64]; int n = snprintf(m, sizeof m, "dropped %zu bytes", dropped); rec(REC_NOTE, m, (uint32_t)n); }
+    g_late = false;
     char path[MAX_PATH];
     snprintf(path, sizeof path, "%s\\fifodiff_f%06u.bin", g_dir.c_str(), frame);
     if (FILE* f = fopen(path, "wb")) {
@@ -224,8 +231,9 @@ void flush_frame(uint32_t frame)
         for (auto& l : g_csv) fputs(l.c_str(), f);
         fclose(f);
     }
-    fprintf(stderr, "[fifodiff] frame %u: %zu callbacks, %.1f MB -> %s\n", frame, g_csv.size(), g_buf.size() / 1048576.0, g_dir.c_str());
-    g_buf.clear(); g_csv.clear(); g_seen.clear(); g_ranges.clear(); g_dropped = 0;
+    fprintf(stderr, "[fifodiff] frame %u: %zu callbacks, %.1f MB -> %s, %zu bytes dropped\n", frame, g_csv.size(), g_buf.size() / 1048576.0, g_dir.c_str(), dropped);
+    if (dropped) fprintf(stderr, "[fifodiff] frame %u: TRUNCATED, %zu bytes dropped at the %zu MB cap (late copies kept)\n", frame, dropped, FRAME_CAP >> 20);
+    g_buf.clear(); g_csv.clear(); g_seen.clear(); g_ranges.clear(); g_dropped = 0; g_late_reserve = 0;
 }
 
 uint32_t cur_view() { return !g_view_depth ? 0 : g_view_depth <= 8 ? g_vstack[g_view_depth - 1] : g_view; }
@@ -320,6 +328,8 @@ extern "C" void r2fd_cb_end(ppu_context* ctx, uint32_t kind, uint32_t bucket)
     uint32_t draws = 0;
     fifo(g_cb.put0, put1, FIFO_EARLY, bucket, g_cb.seq, &draws);
     g_ranges.push_back({ g_cb.put0, put1, bucket, g_cb.seq });
+    /* the late copy is the same range again (+ header and its JUMP/CALL targets, bounded by FOLLOW_MAX each) */
+    if (put1 > g_cb.put0 && put1 - g_cb.put0 <= RANGE_MAX) g_late_reserve += 8 + 24 + (put1 - g_cb.put0);
     char line[200];
     snprintf(line, sizeof line, "%u,%u,%u,%u,%08X,%08X,%08X,%08X,%d,%u,%u,%u\n", g_frame, g_cb.seq, kind, bucket, g_cb.opd, g_cb.func,
              g_cb.put0, put1, (put1 > g_cb.put0 && put1 - g_cb.put0 <= RANGE_MAX) ? (int)(put1 - g_cb.put0) : -1, draws, g_cb.args, g_cb.blobs);
