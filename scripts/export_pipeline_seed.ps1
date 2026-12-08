@@ -9,14 +9,22 @@ without microcode). raw\*.vp / *.fp (the RSX shader microcode) are never read or
 come from shaderscan, which extracts them from the player's own game files. A record is only taken when both of its
 shaders are in shaderscan_manifest.txt (so shaderscan recreates them there).
 
+The cache's own shaderscan_manifest.txt only lists what shaderscan wrote into that cache (shaders already there from
+play are not listed again), so a played cache under-reports what shaderscan finds on a new PC and most play records
+were left out. -ScanManifest <file or shaders_cache folder> takes the manifest of a full shaderscan run into an empty
+cache instead (the shaders and pipelines a new player gets) to decide which shaders shaderscan finds; records
+made by either shaderscan run (both manifests' pipeline lists) are skipped, the play records are taken.
+
 Usage (after a playthrough with shaderscan installed):
   powershell -NoProfile -File scripts\export_pipeline_seed.ps1 [-Cache <shaders_cache>] [-Out <file>] [-Merge]
+         [-ScanManifest <shaderscan_manifest.txt or shaders_cache of a full shaderscan run>]
 -Merge keeps the records already in -Out (adds the new ones), so several playthroughs / PCs add up.
 #>
 param(
     [string]$Cache = '',
     [string]$Out = '',
-    [switch]$Merge
+    [switch]$Merge,
+    [string]$ScanManifest = ''
 )
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path -Parent $PSScriptRoot
@@ -31,6 +39,16 @@ foreach ($l in [IO.File]::ReadAllLines($manifest)) {
     elseif ($l -match '^P pipelines/.*/([^/]+\.bin)\s*$') { $scanPipe[$matches[1].ToUpperInvariant()] = 1 }
 }
 if (-not $scanRaw.Count) { throw "$manifest lists no shaders" }
+if ($ScanManifest) {
+    # Shaders from the full run; pipelines made by either shaderscan run are not play records
+    if (Test-Path -LiteralPath $ScanManifest -PathType Container) { $ScanManifest = Join-Path $ScanManifest 'shaderscan_manifest.txt' }
+    $scanRaw = @{}
+    foreach ($l in [IO.File]::ReadAllLines($ScanManifest)) {
+        if ($l -match '^R raw/([0-9A-Fa-f]+\.(vp|fp))\s*$') { $scanRaw[$matches[1].ToUpperInvariant()] = 1 }
+        elseif ($l -match '^P pipelines/.*/([^/]+\.bin)\s*$') { $scanPipe[$matches[1].ToUpperInvariant()] = 1 }
+    }
+    if (-not $scanRaw.Count) { throw "$ScanManifest lists no shaders" }
+}
 
 $verDirs = @(Get-ChildItem -LiteralPath (Join-Path $Cache 'pipelines\vulkan') -Directory | Where-Object { $_.Name -match '^v[0-9.]+$' })
 if ($verDirs.Count -ne 1) { throw "expected one pipelines\vulkan\v<version> folder in $Cache, found $($verDirs.Count)" }
