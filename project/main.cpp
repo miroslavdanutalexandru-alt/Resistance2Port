@@ -54,6 +54,11 @@
  * there is nothing to shim: the 15.6 ms default timer granularity this works
  * around is a Windows problem. */
 #include <timeapi.h>
+/* Hybrid-GPU laptops: ask the NVIDIA/AMD driver for the discrete GPU. */
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
 #endif
 
 /* ---------------------------------------------------------------------------
