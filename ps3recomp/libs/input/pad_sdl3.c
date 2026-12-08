@@ -170,7 +170,7 @@ static void padx_sensors(PadDev* d, int on)
  * Xbox ids) for the games it starts, expecting its own virtual controller to stand in. When Steam does not
  * (it ignores PS pads while DSX / DS4Windows run; HidHide hides the real pad from Steam; Steam Input off),
  * the controller was invisible: DSX's DualShock 4 mode and a plain DualSense gave no input, only an Xbox
- * pad worked (#55). The list is lifted (PAD_STEAM_IGNORE=keep: as is) and a listed pad is skipped only
+ * pad worked (#55). The list is lifted (PAD_STEAM_IGNORE=0: as is) and a listed pad is skipped only
  * while a Steam virtual controller with its ids is there for it. */
 #define PADX_IGN_MAX 512
 static unsigned s_ign[PADX_IGN_MAX];
@@ -183,7 +183,7 @@ static void padx_steam_ignore_lift(void)
 {
     const char* m = getenv("PAD_STEAM_IGNORE");
     const char* v = getenv("SDL_GAMECONTROLLER_IGNORE_DEVICES");
-    if (!v || !*v || *v == '@' || (m && !_stricmp(m, "keep"))) return;
+    if (!v || !*v || *v == '@' || (m && (*m == '0' || !_stricmp(m, "keep")))) return;
     const char* p = v;
     while (*p && s_nign < PADX_IGN_MAX) {
         char* e;
@@ -200,7 +200,7 @@ static void padx_steam_ignore_lift(void)
     if (!s_nign) return;
     SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, "", SDL_HINT_OVERRIDE);
     printf("[pad-sdl3] Steam hides %d controller ids from games (SDL_GAMECONTROLLER_IGNORE_DEVICES): they are used "
-           "unless Steam Input's own virtual controller stands in for them (PAD_STEAM_IGNORE=keep = Steam's list as is)\n",
+           "unless Steam Input's own virtual controller stands in for them (PAD_STEAM_IGNORE=0 = Steam's list as is)\n",
            s_nign);
     fflush(stdout);
 }

@@ -1028,7 +1028,7 @@ static void register_testing_options()
                "virtual controller to stand in. When it does not (DSX / DS4Windows running, the controller hidden from "
                "Steam, Steam Input off), a DualSense or DSX's DualShock 4 mode gave no input and only an Xbox pad worked. "
                "On: such a controller is used unless Steam's virtual controller is there for it. Off: Steam's list as is.",
-               "PAD_STEAM_IGNORE", { {"On  (fix)", ""}, {"Off  (old)", "keep"} }, 0);
+               "PAD_STEAM_IGNORE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // Emu/RSX/port_strict.h: RSX_STRICT
     add_option(SEC_PC, "t_acc_strict", "Strict rendering  (RPCS3 accuracy)",
                "The accuracy parts of RPCS3's Strict Rendering Mode: exact texture reads of render targets, no "
