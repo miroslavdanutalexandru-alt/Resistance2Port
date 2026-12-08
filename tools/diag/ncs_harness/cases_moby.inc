@@ -1,4 +1,4 @@
-/* ncs_harness cases: mobys / guppies (native-re, NATIVE_RE §9.15+). Included by ncs_harness.cpp before main(); frames 13-29. */
+/* ncs_harness cases: mobys / guppies (native-re, NATIVE_RE §9.15+). Included by ncs_harness.cpp before main(); frames 100-199 (ties 20-59, guppy 200-299, shrubs 300-399, misc 400-499). */
 
 /* ------------------------------------------------------------------ mobys (0069C6C4 -> 0069B894, NATIVE_RE 9.15) */
 enum : uint32_t {
@@ -10,12 +10,12 @@ enum : uint32_t {
     SEGTOP = 0x03000000, SEGPRE = 0x03100000,
 };
 
-static void moby_common(uint32_t qa, uint32_t qg)
+static void moby_common(uint32_t qa, uint32_t qg, uint32_t emitter = 0x0069C6C4u)
 {
-    common(0x0069C6C4u, false);
+    common(emitter, false);
     W32(R2 - 0x6E18, MT);
     W32(MT - 0x7FFC, GCTXP);
-    W32(MT - 0x7F24, MFPH); W32(MFPH + 0x128, fpobj(2, 12));
+    W32(MT - 0x7F24, MFPH); W32(MFPH + 0x128, fpobj(2, 12)); W32(MFPH + 0x34, fpobj(3, 12));
     W32(MT - 0x7F20, MMATP); W32(MMATP, MAT);
     W32(MT - 0x7F1C, MVA);
     for (uint32_t t = 0; t < 2; t++) {   /* (n, tab) at +0x60/+0x64 (md 0) and +0x68/+0x6C */
@@ -25,7 +25,7 @@ static void moby_common(uint32_t qa, uint32_t qg)
     }
     static const uint32_t ids[3] = {9, 33, 60};
     W32(MT - 0x7F18, MVPT);
-    for (uint32_t i = 0; i < 4; i++) W32(MVPT + (0x80 + i) * 4, vpobj(4 + i, 5 + i, 1 + i % 3, ids));
+    for (uint32_t i = 0; i < 8; i++) W32(MVPT + (0x7C + i) * 4, vpobj(i < 4 ? 8 + i : i, 5 + i, 1 + i % 3, ids));
     W32(MT - 0x7F34, fbits(0.5f));
     /* views: [[T-0x7F50]] + 0x10 (restore) / + 0x14 (first-person swap) */
     W32(MT - 0x7F50, MP50); W32(MP50, MQ); W32(MQ + 0x10, MV0); W32(MQ + 0x14, MV1);
@@ -99,7 +99,7 @@ static void moby_spu_fill()
 static bool moby_cases()
 {
     bool ok = true;
-    int k = 13;
+    int k = 100;
     /* moby 0x30, SPU bone path (queue has room; the harness fills the blocks after the callback as igMobyConst):
        rigid, material / 183C / md / VP / location changes, the first-person viewport swap and restore, a skinned mesh
        with an odd bone count (pad words), an instance drawn twice (the second CALLs the slot built by the first), a
@@ -151,6 +151,30 @@ static bool moby_cases()
         const uint32_t W2 = minst(2, false, true, true, 0xFFFFFFFFu);
         mrecs(0xE, {{M0 | 1, W0}, {M1 | 0, W1}, {M2 | 2, W2}, {M0 | 0, W2}, {M1 | 3, W0}});
         ok &= run(k++, 0x0069C6C4u, 0x30, 5);
+    }
+    /* moby 0x48 depth prepass: phase 1 (no tex 0, masks 1 / 7, VP + 0x7C; material / 183C / md / location changes, vpswap),
+       the switch at a mesh with +0x25 != 0 whose md equals the previous one (tracker reset: formats + VP again), then
+       phase 2 (tex 0, masks 3 / 0xF, VP + 0x80) including a +0x25 == 0 mesh and a cached slot reuse */
+    {
+        vm_reset(); moby_common(7, 0, 0x0069C200u);
+        g_mqa0 = 7; g_after = moby_spu_fill;
+        const uint32_t M0 = mmesh(0, 1, 0, 0, 0, 0x24), M1 = mmesh(1, 2, 0, 1, 1, 0x30), M2 = mmesh(2, 2, 3, 0, 2, 0x60);
+        const uint32_t M3 = mmesh(3, 3, 0, 1, 0, 0x2A), M4 = mmesh(4, 4, 5, 1, 3, 0x105);
+        W8(M2 + 0x25, 1); W8(M4 + 0x25, 2);
+        const uint32_t W0 = minst(0, false, true, false, 0xFFFFFFFFu), W1 = minst(1, true, false, true, 0xFFFFFFFFu);
+        const uint32_t W2 = minst(2, true, true, false, 0xFFFFFFFFu), W3 = minst(3, false, true, true, 0xFFFFFFFFu);
+        mrecs(0x0, {{M0 | 0, W0}, {M1 | 1, W1}, {M0 | 2, W2}, {M2 | 0, W0}, {M3 | 3, W3}, {M2 | 1, W0}, {M4 | 0, W2},
+                    {M3 | 0, W1}});
+        ok &= run(k++, 0x0069C200u, 0x48, 8);
+    }
+    /* 0x48 with the switch at record 0, skinned meshes on full queues (CPU bone path) */
+    {
+        vm_reset(); moby_common(0x1000, 0x1000, 0x0069C200u);
+        const uint32_t M0 = mmesh(0, 5, 4, 1, 0, 0x33), M1 = mmesh(1, 6, 2, 0, 1, 0x21);
+        W8(M0 + 0x25, 1);
+        const uint32_t W0 = minst(0, false, true, false, 0xFFFFFFFFu), W1 = minst(1, true, true, true, 0xFFFFFFFFu);
+        mrecs(0x0, {{M0 | 0, W0}, {M1 | 1, W1}, {M0 | 2, W1}, {M1 | 0, W0}});
+        ok &= run(k++, 0x0069C200u, 0x48, 4);
     }
     return ok;
 }

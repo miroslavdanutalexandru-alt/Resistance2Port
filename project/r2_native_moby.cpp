@@ -141,7 +141,52 @@ void m30_leaf(S2& s, M30& m, uint32_t mesh, uint32_t inst, uint32_t lod, bool vp
     if (vpswap) m30_viewport(s, m, true);
 }
 
-void m30_run(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, uint32_t frame, uint32_t seq_rec)
+/* the per-record trackers every moby callback shares (initial -1) */
+struct MobTrk { uint32_t mi = 0xFFFFFFFFu, b183c = 0xFFFFFFFFu, md = 0xFFFFFFFFu, loc = 0xFFFFFFFFu; };
+
+/* material change (u16 mesh+8 -> mat = idx*0x80 + [[T-0x7F20]]): tex 0 = [mat] when tex0, 183C = ((mat[0x13]^2)>>1)&1
+   when that value changes; mi is tracked even when unchanged-material work is skipped */
+void mob_mat(S2& s, MobTrk& k, uint32_t mats, uint32_t mesh, bool tex0)
+{
+    const uint32_t mi = ld16(mesh + 8);
+    if (mi != k.mi) {
+        const uint32_t mat = mi * 0x80 + mats;
+        if (tex0) s2_tex(s, 0, ld32(mat));
+        const uint32_t v = ((ld8(mat + 0x13) ^ 2u) >> 1) & 1;
+        if (v != k.b183c) { s.st.reg[0x183C] = v; k.b183c = v; }
+    }
+    k.mi = mi;
+}
+
+/* 00ADEEC0: VERTEX_DATA_ARRAY_OFFSET 0-5 on a change of [inst+0x14] bit 31 */
+void mob_loc(S2& s, MobTrk& k, uint32_t inst)
+{
+    const uint32_t l = ld32(inst + 0x14) >> 31;
+    if (l == k.loc) return;
+    static const uint32_t o[6] = {0, 8, 0xC, 0x10, 0x14, 0x18};
+    for (uint32_t j = 0; j < 6; j++) s.st.reg[0x1680 + 4 * j] = l << 31 | o[j];
+    k.loc = l;
+}
+
+/* md = mesh[0xD] change (0x30 / 0x48): formats (0x64, 0x60, m0) or (0x6C, 0x68, m1), then VP [[T-0x7F18] + (md + vbase)*4] */
+void mob_md(S2& s, MobTrk& k, uint32_t vp_tab, uint32_t mesh, uint32_t m0, uint32_t m1, uint32_t vbase)
+{
+    const uint32_t d = ld8(mesh + 0xD);
+    if (d == k.md) return;
+    if (d == 0) s2_formats(s, 0x64, 0x60, m0); else s2_formats(s, 0x6C, 0x68, m1);
+    s2_vp(s, ld32(vp_tab + (d + vbase) * 4));
+    k.md = d;
+}
+
+inline void mob_leaf_rec(S2& s, M30& m, uint32_t rec)
+{
+    const uint32_t mw = ld32(rec + 4), lod = mw & 0xF, W = ld32(rec + 8);
+    m30_leaf(s, m, mw ^ lod, ld32(W), lod, (ld16(W + 4) >> 15) != 0, ld32(W + 0x18));
+}
+
+/* the callback frame every moby bucket shares: TOC, ctx caches, file / record output; body(s, m, recs, n) */
+template <class Body>
+void mob_run(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, uint32_t frame, uint32_t seq_rec, Body body)
 {
     const uint32_t emitter = ld32(opd), r2 = ld32(opd + 4);
     const uint32_t recs = (uint32_t)ctx->gpr[3], n = (uint32_t)ctx->gpr[4];
@@ -162,45 +207,65 @@ void m30_run(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, uint
         m.qn = ld32(ld32(T - 0x7FF8) + 0x104);
         m.gqn = ld32(ld32(T - 0x7F3C) + 0x58);
         s.va_cfg = ld32(T - 0x7F1C);
-        const uint32_t vp_tab = ld32(T - 0x7F18), mats = ld32(ld32(T - 0x7F20));
         for (uint32_t u = 0; u < 15; u++) s.tex[u] = ld32(s.gctx + 0x1C + 4 * u);
         s.vp_cur = ld32(s.gctx + 0x60); s.fp_cur = ld32(s.gctx + 0x5C); s.va_mask = ld16(s.gctx + 0x18);
-
-        /* prologue: 00A931B4(FP [[T-0x7F24]+0x128]), 0324 / 0370 = 0, ALPHA_TEST_ENABLE 1, ALPHA_FUNC GEQUAL, ALPHA_REF 0x80 */
-        s2_fp(s, ld32(ld32(T - 0x7F24) + 0x128));
-        s.st.reg[0x0324] = 0; s.st.reg[0x0370] = 0; s.st.reg[0x0304] = 1; s.st.reg[0x0308] = 0x206; s.st.reg[0x030C] = 0x80;
-
-        const uint32_t rec0 = ld16(recs);
-        uint32_t mcur = 0xFFFFFFFFu, b183c = 0xFFFFFFFFu, md = 0xFFFFFFFFu, loc = 0xFFFFFFFFu;
-        for (uint32_t i = 0; i < n; i++) {
-            const uint32_t rec = recs + i * 0x10, mw = ld32(rec + 4), lod = mw & 0xF, mesh = mw ^ lod;
-            const uint32_t W = ld32(rec + 8), inst = ld32(W);
-            const uint32_t mi = ld16(mesh + 8);
-            if (mi != mcur) {
-                const uint32_t mat = mi * 0x80 + mats;
-                s2_tex(s, 0, ld32(mat));
-                const uint32_t v = ((ld8(mat + 0x13) ^ 2u) >> 1) & 1;
-                if (v != b183c) { s.st.reg[0x183C] = v; b183c = v; }
-            }
-            mcur = mi;
-            const uint32_t d = ld8(mesh + 0xD);
-            if (d != md) {
-                if (d == 0) s2_formats(s, 0x64, 0x60, 3); else s2_formats(s, 0x6C, 0x68, 0xF);
-                s2_vp(s, ld32(vp_tab + (d + (rec0 == 0xE ? 2u : 0u) + 0x80) * 4));
-                md = d;
-            }
-            const uint32_t l = ld32(inst + 0x14) >> 31;
-            if (l != loc) {   /* 00ADEEC0: VERTEX_DATA_ARRAY_OFFSET 0-5 */
-                static const uint32_t o[6] = {0, 8, 0xC, 0x10, 0x14, 0x18};
-                for (uint32_t j = 0; j < 6; j++) s.st.reg[0x1680 + 4 * j] = l << 31 | o[j];
-                loc = l;
-            }
-            m30_leaf(s, m, mesh, inst, lod, (ld16(W + 4) >> 15) != 0, ld32(W + 0x18));
-        }
+        body(s, m, recs, n);
     }
     if (g_r2nv_emit) r2nv_push_run(seq_rec, nd.data(), (uint32_t)nd.size());
     if (!seq || !g_ncs.f) return;
     fprintf(g_ncs.f, "run seq %u bucket 0x%02X emitter 0x%08X draws %u%s\n%s", seq, bucket & 0xFF, emitter, s.draws,
             ok ? "" : " unsupported", s.body.c_str());
     fflush(g_ncs.f);
+}
+
+/* 0x30 / 0x31 shadow, 0069C6C4 (dec21.c:806-957): FP +0x128, 0324 / 0370 = 0, alpha GEQUAL 0x80; tex 0 + 183C;
+   md: formats masks 3 / 0xF, VP + 0x80 (+2 when rec0 == 0xE) */
+void m30_body(S2& s, M30& m, uint32_t recs, uint32_t n)
+{
+    const uint32_t T = m.T, vp_tab = ld32(T - 0x7F18), mats = ld32(ld32(T - 0x7F20));
+    s2_fp(s, ld32(ld32(T - 0x7F24) + 0x128));
+    s.st.reg[0x0324] = 0; s.st.reg[0x0370] = 0; s.st.reg[0x0304] = 1; s.st.reg[0x0308] = 0x206; s.st.reg[0x030C] = 0x80;
+    const uint32_t vb = 0x80 + (ld16(recs) == 0xE ? 2u : 0u);
+    MobTrk k;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t rec = recs + i * 0x10, mesh = ld32(rec + 4) & ~0xFu;
+        mob_mat(s, k, mats, mesh, true);
+        mob_md(s, k, vp_tab, mesh, 3, 0xF, vb);
+        mob_loc(s, k, ld32(ld32(rec + 8)));
+        mob_leaf_rec(s, m, rec);
+    }
+}
+
+/* 0x48 / 0x4A depth prepass, 0069C200 (dec21.c:1181-1344): 0324 / 0370 = 0, 0A70 = 1, FP +0x34; phase 1 (no tex 0,
+   format masks 1 / 7, VP + 0x7C) until the first mesh with [mesh+0x25] != 0 switches once: md tracker reset, FP +0x128,
+   alpha 0304 = 1 / 0308 = GEQUAL / 030C = 0x80, then tex 0, masks 3 / 0xF, VP + 0x80 */
+void m48_body(S2& s, M30& m, uint32_t recs, uint32_t n)
+{
+    const uint32_t T = m.T, vp_tab = ld32(T - 0x7F18), mats = ld32(ld32(T - 0x7F20));
+    s.st.reg[0x0324] = 0; s.st.reg[0x0370] = 0; s.st.reg[0x0A70] = 1;
+    s2_fp(s, ld32(ld32(T - 0x7F24) + 0x34));
+    bool p1 = true;
+    MobTrk k;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t rec = recs + i * 0x10, mesh = ld32(rec + 4) & ~0xFu;
+        if (p1 && ld8(mesh + 0x25) != 0) {
+            k.md = 0xFFFFFFFFu; p1 = false;
+            s2_fp(s, ld32(ld32(T - 0x7F24) + 0x128));
+            s.st.reg[0x0304] = 1; s.st.reg[0x0308] = 0x206; s.st.reg[0x030C] = 0x80;
+        }
+        mob_mat(s, k, mats, mesh, !p1);
+        mob_md(s, k, vp_tab, mesh, p1 ? 1 : 3, p1 ? 7 : 0xF, p1 ? 0x7C : 0x80);
+        mob_loc(s, k, ld32(ld32(rec + 8)));
+        mob_leaf_rec(s, m, rec);
+    }
+}
+
+/* the registration hook (r2_native.cpp r2nv_run). Guppy twins share the callbacks (NCS_MAP_MOBY §A); except 0x31 they are
+   r2_native_guppy.cpp's (NATIVE_RE §15), which can reuse the *_body functions here */
+bool mob_dispatch(ppu_context* ctx, uint32_t emitter, uint32_t b, uint32_t bucket, uint32_t opd, uint32_t seq, uint32_t frame, uint32_t seq_rec)
+{
+    if (emitter == 0x0069C6C4u && (b == 0x30 || b == 0x31)) mob_run(ctx, bucket, opd, seq, frame, seq_rec, m30_body);
+    else if (emitter == 0x0069C200u && b == 0x48) mob_run(ctx, bucket, opd, seq, frame, seq_rec, m48_body);
+    else return false;
+    return true;
 }

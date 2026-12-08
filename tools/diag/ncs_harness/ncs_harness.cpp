@@ -281,6 +281,7 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     else if (emitter == 0x00671B88u) func_00671B88(&g);
     else if (emitter == 0x0066D830u) func_0066D830(&g);
     else if (emitter == 0x0069C6C4u) func_0069C6C4(&g);
+    else if (emitter == 0x0069C200u) func_0069C200(&g);
     else func_0066E324(&g);
     while (g_trampoline_fn) { auto f = g_trampoline_fn; g_trampoline_fn = nullptr; f(&g); }
     if (g_after) { g_after(); g_after = nullptr; }
