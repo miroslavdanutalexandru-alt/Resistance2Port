@@ -102,11 +102,11 @@ extern "C" int r2_cheat_toggle(int which) { return r2_cheat_set(which, -1); }
 
 /* ---- Unlock all extras (PORT_CHEAT_UNLOCK) ----
  * The RPCS3 patch.yml "Unlock All Extras" (digant73) for BCES00226 / BCUS98120
- * 1.00 (PPU-08da3b60..., our EBOOT): 0x00271CF4 beq -> b. func_00271CB0 is the main
- * menu's Lua init; on that path it sets c_completedPlaythrough, superHumanUnlocked,
+ * 1.00 (PPU-08da3b60..., our EBOOT): 0x00271CF4 beq -> b. func_00271CB0 is the
+ * CampaignDifficulty screen's Lua init (vtable 0x00D07018 slot 9, run by 0x002890E8 when the page opens); on that path it sets c_completedPlaythrough, superHumanUnlocked,
  * arcadeModeUnlocked and pimpHybridWeaponsUnlocked to 1 instead of reading the
  * profile. The hook (tools/hooks/r2.json) takes that branch while this is on, so
- * it shows the next time the main menu is built. The save is not written by it.
+ * it shows the next time Campaign > New Campaign (difficulty select) opens; Continue skips it. The save is not written by it.
  * Trophies are off until restart once it has been on; never online / benchmark. */
 extern "C" volatile int g_r2_unlock = 0;
 static int s_unlock_init = 0;
@@ -134,12 +134,12 @@ extern "C" int r2_unlock_set(int on)
     g_r2_unlock = on;
     return on;
 }
-/* main menu init hook: 1 = take the "campaign completed" branch */
+/* CampaignDifficulty init hook: 1 = take the "campaign completed" branch */
 extern "C" int r2_unlock_extras(void)
 {
     unlock_init();
     if (!g_r2_unlock) return 0;
-    fprintf(stderr, "[unlock] main menu: Superhuman, arcade mode and hybrid weapons unlocked\n");
+    fprintf(stderr, "[unlock] campaign difficulty screen: Superhuman, arcade mode and hybrid weapons unlocked\n");
     return 1;
 }
 

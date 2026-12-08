@@ -1260,7 +1260,7 @@ static void register_pc_options()
                "the F9 menu change them.",
                "PORT_CHEAT_KEYS", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "cheat_unlock", "Unlock all extras",
-               "The main menu treats the campaign as completed, so Superhuman difficulty, arcade mode and the hybrid "
+               "The Campaign difficulty screen (Campaign > New Campaign; Continue skips it) treats the campaign as completed, so Superhuman, arcade mode and the hybrid "
                "weapons are open (the RPCS3 \"Unlock All Extras\" patch). The cheat itself does not write your save, but "
                "anything the game saves while it is on (for example progress on Superhuman) stays in that save. Not "
                "online or in a benchmark run. Trophies are off until the game is restarted.",

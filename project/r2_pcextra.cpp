@@ -825,8 +825,8 @@ static void opts_init(void)
             "cheat_grenades", "PORT_CHEAT_GRENADES", 0, offon, "", live_cheat_gren);
     opt_add(L"Cheat hotkeys", L"Ctrl+F1 toggles God mode, Ctrl+F2 Infinite ammo and grenades (not while F1 / F2 is bound in controls.txt).",
             "cheat_keys", "PORT_CHEAT_KEYS", 0, offon, "", live_cheat_keys);
-    opt_add(L"Unlock all extras", L"The main menu treats the campaign as completed: Superhuman difficulty, arcade mode and the hybrid weapons. "
-            L"Shows the next time the main menu loads. Trophies are off until the game is restarted.",
+    opt_add(L"Unlock all extras", L"The Campaign difficulty screen (Campaign > New Campaign) treats the campaign as completed: Superhuman, arcade mode and the hybrid weapons. "
+            L"Shows the next time that screen opens (not on Continue). Trophies are off until the game is restarted.",
             "cheat_unlock", "PORT_CHEAT_UNLOCK", 0, offon, "", live_cheat_unlock);
 }
 enum { PG_MAIN, PG_KEYS, PG_PAD };
