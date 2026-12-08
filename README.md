@@ -115,6 +115,7 @@ With the XInput backend (`PAD_BACKEND=xinput`), a Sony DualShock 3/4 or DualSens
 | Gyro vertical | **Normal**, Inverted | `PAD_GYRO_INVERT_Y=1` (on top of the game's own invert setting) |
 | Gyro turning axis | **Controller**, Player | `PAD_GYRO_SPACE=local\|player` (player = yaw around gravity, works flat or upright) |
 | Gyro calibration | **On connect**, Off | `PAD_GYRO_CALIBRATE=0` turns off the 1 s still-calibration |
+| Sixaxis motion (remaster) | **Off**, On | `PAD_SIXAXIS=1` sends the pad's real accelerometer / gyro to the game's Sixaxis words (tilt / shake prompts); SDL3 controllers only |
 | Light bar | **Player colour**, Off | `PAD_LIGHTBAR=0` |
 | Nintendo button layout | **By position**, Nintendo style | `PAD_NINTENDO_SWAP=1` |
 | Stick outer deadzone | **Off**, 5 %, 10 %, 15 % | `PAD_OUTER_DEADZONE=<0..50>`: that much of the stick's edge already counts as full deflection (worn sticks) |
