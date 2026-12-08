@@ -258,6 +258,14 @@ static void register_options()
                "PCF filtering). Works well together with Shadow resolution. Low: 9 samples. High: 16 samples, softer. "
                "Costs a little GPU time on shadowed surfaces. New and experimental.",
                "R2_SHADOW_PCF", { {"Off  (PS3 original)", ""}, {"Low", "low"}, {"High", "high"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp (patch) r2aa_run: PORT_MBLUR, remaster motion blur from the upscaler's motion vectors
+    add_option(SEC_RENDER_QUALITY, "mblur", "Motion blur (remaster)",
+               "PC remaster option, Off = the PS3 look. Blurs moving parts of the picture along their motion, before "
+               "the HUD is drawn (the HUD and your weapon stay sharp). Needs Anti-aliasing / upscaling set to DLSS, "
+               "DLAA, FSR 3.1 or XeSS (it uses their motion data); with anything else it does nothing. Strength is how "
+               "much of one frame's motion is blurred. Costs GPU time only when on.",
+               "PORT_MBLUR", { {"Off  (PS3 original)", ""}, {"Low  (25%)", "25"}, {"Medium  (50%)", "50"},
+                               {"High  (75%)", "75"}, {"Full  (100%)", "100"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "hudfix", "Ultrawide HUD",
                "With an ultrawide aspect ratio, keeps the HUD and menus in a centred 16:9 area instead of stretching "
                "them. Experimental.",
@@ -413,6 +421,14 @@ static void register_testing_options()
                "the target (30 fps at 60), every frame two refreshes and two physics steps as on the PS3, and goes back "
                "to the full rate after 2 seconds with room to spare. Off: the old behaviour.",
                "R2_PACE_LOCK", on_off0, 0);
+    // stubs.cpp r2_pace_lock_div: R2_PACE_LOCK_FG (the lock stands aside while frame generation paces the base rate)
+    add_option(SEC_PC, "t_pace_lock_fg", "Frame Generation: no 25 ms hitch from steady frame pacing",
+               "With frame generation on, its own frame cap sets the game rate (about 0.95 x refresh / 2: 35 ms at 60 Hz). "
+               "Steady frame pacing (R2_PACE_LOCK) then rounded every frame that cap delayed up to its 16.7 ms grid, so "
+               "every ~10th game frame took 50 ms instead of 33 ms: a periodic hitch in the generated frames. On: the "
+               "steady pacing stands aside while frame generation runs (it still works with frame generation off). "
+               "Off: old behaviour.",
+               "R2_PACE_LOCK_FG", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // ppu_loader.cpp ps3_indirect_call: one-flag fast dispatch (PPU_ICALL_FAST) and 2-way hit cache (PPU_ICALL_2WAY)
     add_option(SEC_PC, "t_icall_fast", "Faster game function calls  (performance)",
                "The game code calls about 9,000 of its functions a frame through tables. Each such call used to "
@@ -710,6 +726,21 @@ static void register_testing_options()
                "shader last found for the same code address and the pipeline last used with the same shaders and "
                "settings (R3 has done this for a long time). Same shaders, same picture. Off: full search every time (old).",
                "R2_PROG_MRU", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // texture_cache.h upload_texture RSX_TEX_SLOT_MEMO: repeat texture units answered from the texture search memo entry
+    add_option(SEC_PC, "t_tex_slot_memo", "Faster repeated texture lookups  (performance)",
+               "Busy scenes look up about 1,500 textures a frame, mostly the same ones again. Each lookup worked out the "
+               "texture's size and layout from its settings before checking the texture cache. On: when a texture unit "
+               "has exactly the same settings as an earlier lookup, and that texture has not been changed, moved or "
+               "re-protected since, the earlier answer is reused. Same textures, same picture. Off: the full lookup "
+               "every time (old).",
+               "RSX_TEX_SLOT_MEMO", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKGSRender.cpp memo2 2048x2 + ProgramStateCache.h ucode MRUs 1024/256 (RSX_PIPE_MEMO_BIG)
+    add_option(SEC_PC, "t_pipe_memo_big", "Larger pipeline lookup memory  (performance)",
+               "Busy frames use about 500 different shader and render-state combinations. The memory that skips the "
+               "full pipeline search after a shader switch had 512 single slots, so combinations kept pushing each other "
+               "out (about 300 full searches a frame). On: 4,096 slots in pairs, and larger shader lookup tables. Same "
+               "pipelines, same picture; about 5 MB more memory. Off: the old sizes.",
+               "RSX_PIPE_MEMO_BIG", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // RSXOffload.cpp: Offloader idle poll only after real jobs; 30 us below 8 logical CPUs (R2_OFFLOAD_SPINFIX, from R3 #33)
     add_option(SEC_PC, "t_offload_spin", "Less idle spinning on 4-core CPUs  (performance)",
                "A renderer helper thread kept a CPU core busy while it waited for work: 200 microseconds after each "
@@ -842,6 +873,20 @@ static void register_testing_options()
                "still ordinary numbers there. The PC version clamped them to the largest PC float. Now those rare values are "
                "computed exactly as on a PS3 (RPCS3's Accurate xfloat); ordinary maths is unchanged. On: like a PS3. Off: clamp, as before.",
                "PS3_SPU_ACCURATE_XFLOAT", on_off0, 0);
+    // lv2_register.c lv2_spu_run_fb_sync (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_fpmode", "CPU maths: SPU float mode for SPU code on game threads (as on a PS3)",
+               "Accuracy fix. SPU co-processor maths rounds toward zero and turns extremely small numbers into zero. "
+               "Every SPU thread is set up that way, but SPU code that the port re-runs on a game (PowerPC) thread, "
+               "e.g. after the game sends a message to an SPU worker that had already finished, used the PC's "
+               "rounding instead. On: SPU rounding there too. Off: PC rounding, as before.",
+               "PS3_SPU_FP_MODE_SYNC", on_off0, 0);
+    // spu_helpers.h spu__dp_enter (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_dpnear", "CPU maths: SPU double precision rounds to nearest (as on a PS3)",
+               "Accuracy fix. The SPU co-processors round their rare double-precision maths to nearest, like a PC. "
+               "The port runs SPU code with round-toward-zero (correct for their single-precision maths), which also "
+               "truncated the double-precision results by one last bit. On: round to nearest, as on a PS3 (RPCS3 truncates here). "
+               "Off: truncate, as before.",
+               "PS3_SPU_DP_NEAREST", on_off0, 0);
     // ppu_loader.cpp ppu_guest_text_protect, main.cpp vm_commit_veh
     add_option(SEC_PC, "t_guest_text_ro", "Game code memory read-only (PS3 accurate)",
                "On a PS3 the memory holding the game's program code and constant data (including the code "
@@ -889,6 +934,12 @@ static void register_testing_options()
                "is steady (or 3 seconds without big hitches), and never blends across a long hitch "
                "(it starts fresh instead), as NVIDIA's guide asks. Off: the old behaviour.",
                "R2_DLSS_FG_BASE_GATE", on_off0, 0);
+    // VKR2FrameGen.cpp fg_create_swapchain / fg_destroy_swapchain: R2_DLSS_FG_RECREATE_OFF
+    add_option(SEC_PC, "t_fg_recreate_off", "Frame Generation: off while the window or display mode changes",
+               "NVIDIA's DLSS Frame Generation guide asks games to switch it off before the swapchain is rebuilt "
+               "(window resize, fullscreen or HDR switch); it was left on. On: DLSS Frame Generation is switched off "
+               "for the rebuild and back on with the next frame. Off: the old behaviour.",
+               "R2_DLSS_FG_RECREATE_OFF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKVertexProgram.cpp (patch): R2_WATER_SPIKE_GUARD / R2_WATER_SPIKE_HMAX
     add_option(SEC_PC, "t_water_spike", "Water streak fix  (SRPA Station Igloo)",
                "The water near the big machine at the start of the game showed tall see-through streaks running up "
@@ -1157,6 +1208,14 @@ static void register_testing_options()
                "graphics thread stopped at; a crash report in logs\\crash gets the game's own registers and recent "
                "calls. Can cost a few frames per second. Off: nothing recorded.",
                "R2_DIAG_TRACE", { {"Off", ""}, {"On  (one run, writes logs)", "1"} }, 0);
+    // r2_fifodiff.cpp: FIFO-diff trace for the native-renderer research (tmp NATIVE_RE.md §7.1)
+    add_option(SEC_PC, "fifodiff", "FIFO-diff capture  (renderer research)",
+               "For one research run only, then turn it Off again. Press the Pause key in the game (for example in a "
+               "big fight) and the next 3 frames are recorded to logs\\fifodiff: the graphics commands each part of "
+               "the scene drawing wrote, next to the game data they came from (20-100 MB per frame). The game "
+               "stutters for a moment while a frame is written. Send the whole logs\\fifodiff folder (zipped) and "
+               "logs\\run.log. Changes nothing on screen. Off: nothing recorded.",
+               "R2_FIFO_DIFF", { {"Off", ""}, {"On  (Pause key records 3 frames)", "1"} }, 0);
     // cpu_profile.inc port_pgo_start; build_cpu.bat pgo-gen
     add_option(SEC_PC, "t_pgo_train", "PGO training run  (record a speed profile)",
                "Plays the special measuring build build_pgo_gen\\Resistance2.exe instead of the normal game, which "
