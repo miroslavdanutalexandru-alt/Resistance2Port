@@ -166,10 +166,85 @@ static void padx_sensors(PadDev* d, int on)
     d->last_gyro_ns = 0;
 }
 
+/* Steam sets SDL_GAMECONTROLLER_IGNORE_DEVICES (every PlayStation / Nintendo / generic id it supports, no
+ * Xbox ids) for the games it starts, expecting its own virtual controller to stand in. When Steam does not
+ * (it ignores PS pads while DSX / DS4Windows run; HidHide hides the real pad from Steam; Steam Input off),
+ * the controller was invisible: DSX's DualShock 4 mode and a plain DualSense gave no input, only an Xbox
+ * pad worked (#55). The list is lifted (PAD_STEAM_IGNORE=keep: as is) and a listed pad is skipped only
+ * while a Steam virtual controller with its ids is there for it. */
+#define PADX_IGN_MAX 512
+static unsigned s_ign[PADX_IGN_MAX];
+static int s_nign = 0;
+static SDL_JoystickID s_skip[PADX_MAX_DEV];
+static unsigned s_skip_vp[PADX_MAX_DEV];
+static int s_nskip = 0;
+
+static void padx_steam_ignore_lift(void)
+{
+    const char* m = getenv("PAD_STEAM_IGNORE");
+    const char* v = getenv("SDL_GAMECONTROLLER_IGNORE_DEVICES");
+    if (!v || !*v || *v == '@' || (m && !_stricmp(m, "keep"))) return;
+    const char* p = v;
+    while (*p && s_nign < PADX_IGN_MAX) {
+        char* e;
+        const unsigned long vid = strtoul(p, &e, 0);
+        if (e != p && *e == '/') {
+            const char* q = e + 1;
+            const unsigned long pid = strtoul(q, &e, 0);
+            if (e != q) s_ign[s_nign++] = (unsigned)((vid & 0xFFFFu) << 16 | (pid & 0xFFFFu));
+        }
+        p = strchr(e > p ? e : p, ',');
+        if (!p) break;
+        p++;
+    }
+    if (!s_nign) return;
+    SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, "", SDL_HINT_OVERRIDE);
+    printf("[pad-sdl3] Steam hides %d controller ids from games (SDL_GAMECONTROLLER_IGNORE_DEVICES): they are used "
+           "unless Steam Input's own virtual controller stands in for them (PAD_STEAM_IGNORE=keep = Steam's list as is)\n",
+           s_nign);
+    fflush(stdout);
+}
+static int padx_is_steam_id(SDL_JoystickID id)
+{
+    Uint16 v = 0, p = 0, ver = 0, crc = 0;
+    SDL_GetJoystickGUIDInfo(SDL_GetJoystickGUIDForID(id), &v, &p, &ver, &crc);
+    return v == 0x28DE && p == 0x11FF;
+}
+static unsigned padx_vp_of(SDL_JoystickID id)
+{
+    return (unsigned)SDL_GetGamepadVendorForID(id) << 16 | SDL_GetGamepadProductForID(id);
+}
+/* A Steam virtual controller (reporting the real pad's ids) not yet matched to a skipped pad. */
+static int padx_steam_covers(unsigned vp)
+{
+    int n = 0, steam = 0, used = 0;
+    SDL_JoystickID* ids = SDL_GetGamepads(&n);
+    for (int k = 0; ids && k < n; k++) if (padx_is_steam_id(ids[k]) && padx_vp_of(ids[k]) == vp) steam++;
+    SDL_free(ids);
+    for (int i = 0; i < s_nskip; i++) if (s_skip_vp[i] == vp) used++;
+    return steam > used;
+}
+static int padx_steam_skip(SDL_JoystickID id)
+{
+    for (int i = 0; i < s_nskip; i++) if (s_skip[i] == id) return 1;
+    if (!s_nign || padx_is_steam_id(id)) return 0;
+    const unsigned vp = padx_vp_of(id);
+    int listed = 0;
+    for (int i = 0; i < s_nign && !listed; i++) if (s_ign[i] == vp) listed = 1;
+    if (!listed || !padx_steam_covers(vp) || s_nskip >= PADX_MAX_DEV) return 0;
+    s_skip[s_nskip] = id; s_skip_vp[s_nskip++] = vp;
+    const char* nm = SDL_GetGamepadNameForID(id);
+    printf("[pad-sdl3] %s (%04x:%04x) is played through Steam Input's virtual controller\n", nm ? nm : "Controller",
+           vp >> 16, vp & 0xFFFFu);
+    fflush(stdout);
+    return 1;
+}
+
 static void padx_open(SDL_JoystickID id)
 {
     for (int i = 0; i < s_ndev; i++) if (s_dev[i].id == id) return;
     if (s_ndev >= PADX_MAX_DEV) return;
+    if (padx_steam_skip(id)) return;
     SDL_Gamepad* gp = SDL_OpenGamepad(id);
     if (!gp) { printf("[pad-sdl3] could not open pad %u: %s\n", (unsigned)id, SDL_GetError()); return; }
     PadDev* d = &s_dev[s_ndev++];
@@ -411,6 +486,7 @@ static void padx_log_hiders(void)
         "SDL_JOYSTICK_HIDAPI", "SDL_JOYSTICK_HIDAPI_PS4", "SDL_JOYSTICK_HIDAPI_PS5", "SDL_JOYSTICK_HIDAPI_SWITCH" };
     for (unsigned k = 0; k < sizeof env / sizeof env[0]; k++) {
         const char* v = getenv(env[k]);
+        if (k == 0 && s_nign) continue;   /* lifted (padx_steam_ignore_lift) */
         if (v && *v) printf("[pad-sdl3] note: %s=%s is set (Steam / another tool): it can hide controllers\n", env[k], v);
     }
     HKEY k;
@@ -430,6 +506,7 @@ static DWORD WINAPI padx_thread(LPVOID arg)
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5_PLAYER_LED, "1");
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     SDL_SetHint(SDL_HINT_APP_NAME, "ps3recomp");
+    padx_steam_ignore_lift();
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         printf("[pad-sdl3] SDL_Init failed: %s\n", SDL_GetError());
         fflush(stdout);
@@ -473,6 +550,13 @@ static DWORD WINAPI padx_thread(LPVOID arg)
             else if (ev.type == SDL_EVENT_JOYSTICK_ADDED) padx_log_joystick(ev.jdevice.which);
             else if (ev.type == SDL_EVENT_GAMEPAD_REMOVED) {
                 for (int i = 0; i < s_ndev; i++) if (s_dev[i].id == ev.gdevice.which) { padx_close_at(i); break; }
+                if (s_nskip) {   /* a Steam virtual controller may be gone: decide the skipped pads again */
+                    s_nskip = 0;
+                    int n = 0; SDL_JoystickID* ids = SDL_GetGamepads(&n);
+                    for (int k = 0; ids && k < n; k++) if (padx_is_steam_id(ids[k])) padx_open(ids[k]);
+                    for (int k = 0; ids && k < n; k++) padx_open(ids[k]);
+                    SDL_free(ids);
+                }
             } else if (ev.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE) padx_on_sensor(&ev.gsensor);
         }
         const int gy = s_cfg_gyro;
