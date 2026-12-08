@@ -1201,6 +1201,14 @@ static void register_testing_options()
                "graphics thread stopped at; a crash report in logs\\crash gets the game's own registers and recent "
                "calls. Can cost a few frames per second. Off: nothing recorded.",
                "R2_DIAG_TRACE", { {"Off", ""}, {"On  (one run, writes logs)", "1"} }, 0);
+    // r2_fifodiff.cpp: FIFO-diff trace for the native-renderer research (tmp NATIVE_RE.md §7.1)
+    add_option(SEC_PC, "fifodiff", "FIFO-diff capture  (renderer research)",
+               "For one research run only, then turn it Off again. Press the Pause key in the game (for example in a "
+               "big fight) and the next 3 frames are recorded to logs\\fifodiff: the graphics commands each part of "
+               "the scene drawing wrote, next to the game data they came from (20-100 MB per frame). The game "
+               "stutters for a moment while a frame is written. Send the whole logs\\fifodiff folder (zipped) and "
+               "logs\\run.log. Changes nothing on screen. Off: nothing recorded.",
+               "R2_FIFO_DIFF", { {"Off", ""}, {"On  (Pause key records 3 frames)", "1"} }, 0);
     // cpu_profile.inc port_pgo_start; build_cpu.bat pgo-gen
     add_option(SEC_PC, "t_pgo_train", "PGO training run  (record a speed profile)",
                "Plays the special measuring build build_pgo_gen\\Resistance2.exe instead of the normal game, which "

@@ -1199,6 +1199,244 @@
      "        r2x_malikov_tex((uint32_t)ctx->gpr[3]);   /* R2: before the IGHW pointer fixup of a material block */"
     ]
    }
+  ],
+  "func_005A6458": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_005A6458(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_cb_end(ppu_context*, uint32_t, uint32_t); extern \"C\" void r2fd_emit(ppu_context*, uint32_t); extern \"C\" void r2fd_job_param(ppu_context*, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_job_cmd(ppu_context*, uint32_t, uint32_t);   /* R2: FIFO-diff trace, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */",
+     "void func_005A6458(ppu_context* ctx) {"
+    ]
+   },
+   {
+    "at": 194,
+    "ctx": "        ctx->gpr[4] = R_4 = ppc_rldicl(R_12, 0, 32);",
+    "rm": [
+     "        ctx->lr = R_lr = 0x005A66B0; ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;",
+     "        ctx->gpr[2] = R_2 = 0x00DED008ULL; /*TOCFIX ld r2,N(r1)*/"
+    ],
+    "add": [
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_cb(ctx, 0, (uint32_t)R_28 - 1, (uint32_t)R_11, (uint32_t)R_3, (uint32_t)R_4, (uint32_t)R_30);   /* R2: FIFO-diff, bucket prepass */",
+     "        ctx->lr = R_lr = 0x005A66B0; ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;",
+     "        ctx->gpr[2] = R_2 = 0x00DED008ULL; /*TOCFIX ld r2,N(r1)*/",
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_cb_end(ctx, 0, (uint32_t)R_28 - 1);"
+    ]
+   },
+   {
+    "at": 246,
+    "ctx": "        ctx->gpr[2] = R_2 = vm_read32(R_29 + 0x4);",
+    "rm": [
+     "        ctx->ctr = R_ctr = (uint32_t)R_lr; ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;",
+     "        ctx->gpr[2] = R_2 = 0x00DED008ULL; /*TOCFIX ld r2,N(r1)*/"
+    ],
+    "add": [
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_cb(ctx, 1, (uint32_t)R_24, (uint32_t)R_29, (uint32_t)R_3, (uint32_t)R_4, (uint32_t)R_30);   /* R2: FIFO-diff, bucket override */",
+     "        ctx->ctr = R_ctr = (uint32_t)R_lr; ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;",
+     "        ctx->gpr[2] = R_2 = 0x00DED008ULL; /*TOCFIX ld r2,N(r1)*/",
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_cb_end(ctx, 1, (uint32_t)R_24);"
+    ]
+   },
+   {
+    "at": 280,
+    "ctx": "        ctx->gpr[2] = R_2 = vm_read32(R_7 + 0x4);",
+    "rm": [
+     "        ctx->lr = R_lr = 0x005A67EC; ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;",
+     "        ctx->gpr[2] = R_2 = 0x00DED008ULL; /*TOCFIX ld r2,N(r1)*/"
+    ],
+    "add": [
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_cb(ctx, 2, (uint32_t)R_24, (uint32_t)R_7, (uint32_t)R_3, (uint32_t)R_4, (uint32_t)R_30);   /* R2: FIFO-diff, record run */",
+     "        ctx->lr = R_lr = 0x005A67EC; ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;",
+     "        ctx->gpr[2] = R_2 = 0x00DED008ULL; /*TOCFIX ld r2,N(r1)*/",
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_cb_end(ctx, 2, (uint32_t)R_24);"
+    ]
+   }
+  ],
+  "func_00664B54": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_00664B54(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_cb_end(ppu_context*, uint32_t, uint32_t); extern \"C\" void r2fd_emit(ppu_context*, uint32_t); extern \"C\" void r2fd_job_param(ppu_context*, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_job_cmd(ppu_context*, uint32_t, uint32_t);   /* R2: FIFO-diff trace, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */",
+     "void func_00664B54(ppu_context* ctx) {",
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_emit(ctx, 0x00664B54U);   /* R2: FIFO-diff emitter entry */"
+    ]
+   }
+  ],
+  "func_00ADEC40": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_00ADEC40(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_cb_end(ppu_context*, uint32_t, uint32_t); extern \"C\" void r2fd_emit(ppu_context*, uint32_t); extern \"C\" void r2fd_job_param(ppu_context*, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_job_cmd(ppu_context*, uint32_t, uint32_t);   /* R2: FIFO-diff trace, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */",
+     "void func_00ADEC40(ppu_context* ctx) {",
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_emit(ctx, 0x00ADEC40U);   /* R2: FIFO-diff emitter entry */"
+    ]
+   }
+  ],
+  "func_0069B894": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_0069B894(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_cb_end(ppu_context*, uint32_t, uint32_t); extern \"C\" void r2fd_emit(ppu_context*, uint32_t); extern \"C\" void r2fd_job_param(ppu_context*, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_job_cmd(ppu_context*, uint32_t, uint32_t);   /* R2: FIFO-diff trace, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */",
+     "void func_0069B894(ppu_context* ctx) {",
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_emit(ctx, 0x0069B894U);   /* R2: FIFO-diff emitter entry */"
+    ]
+   }
+  ],
+  "func_006DC358": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006DC358(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_cb_end(ppu_context*, uint32_t, uint32_t); extern \"C\" void r2fd_emit(ppu_context*, uint32_t); extern \"C\" void r2fd_job_param(ppu_context*, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_job_cmd(ppu_context*, uint32_t, uint32_t);   /* R2: FIFO-diff trace, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */",
+     "void func_006DC358(ppu_context* ctx) {",
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_emit(ctx, 0x006DC358U);   /* R2: FIFO-diff emitter entry */"
+    ]
+   }
+  ],
+  "func_006DF158": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006DF158(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_cb_end(ppu_context*, uint32_t, uint32_t); extern \"C\" void r2fd_emit(ppu_context*, uint32_t); extern \"C\" void r2fd_job_param(ppu_context*, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_job_cmd(ppu_context*, uint32_t, uint32_t);   /* R2: FIFO-diff trace, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */",
+     "void func_006DF158(ppu_context* ctx) {",
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_emit(ctx, 0x006DF158U);   /* R2: FIFO-diff emitter entry */"
+    ]
+   }
+  ],
+  "func_0064118C": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_0064118C(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_cb_end(ppu_context*, uint32_t, uint32_t); extern \"C\" void r2fd_emit(ppu_context*, uint32_t); extern \"C\" void r2fd_job_param(ppu_context*, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_job_cmd(ppu_context*, uint32_t, uint32_t);   /* R2: FIFO-diff trace, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */",
+     "void func_0064118C(ppu_context* ctx) {",
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_emit(ctx, 0x0064118CU);   /* R2: FIFO-diff emitter entry */"
+    ]
+   }
+  ],
+  "func_0071E54C": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_0071E54C(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_cb_end(ppu_context*, uint32_t, uint32_t); extern \"C\" void r2fd_emit(ppu_context*, uint32_t); extern \"C\" void r2fd_job_param(ppu_context*, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_job_cmd(ppu_context*, uint32_t, uint32_t);   /* R2: FIFO-diff trace, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */",
+     "void func_0071E54C(ppu_context* ctx) {",
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_emit(ctx, 0x0071E54CU);   /* R2: FIFO-diff emitter entry */"
+    ]
+   }
+  ],
+  "func_00A92B90": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_00A92B90(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_cb_end(ppu_context*, uint32_t, uint32_t); extern \"C\" void r2fd_emit(ppu_context*, uint32_t); extern \"C\" void r2fd_job_param(ppu_context*, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_job_cmd(ppu_context*, uint32_t, uint32_t);   /* R2: FIFO-diff trace, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */",
+     "void func_00A92B90(ppu_context* ctx) {",
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_emit(ctx, 0x00A92B90U);   /* R2: FIFO-diff emitter entry */"
+    ]
+   }
+  ],
+  "func_006B8A58": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006B8A58(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_cb_end(ppu_context*, uint32_t, uint32_t); extern \"C\" void r2fd_emit(ppu_context*, uint32_t); extern \"C\" void r2fd_job_param(ppu_context*, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_job_cmd(ppu_context*, uint32_t, uint32_t);   /* R2: FIFO-diff trace, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */",
+     "void func_006B8A58(ppu_context* ctx) {",
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_emit(ctx, 0x006B8A58U);   /* R2: FIFO-diff emitter entry */"
+    ]
+   }
+  ],
+  "func_005EE9D8": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_005EE9D8(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_cb_end(ppu_context*, uint32_t, uint32_t); extern \"C\" void r2fd_emit(ppu_context*, uint32_t); extern \"C\" void r2fd_job_param(ppu_context*, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_job_cmd(ppu_context*, uint32_t, uint32_t);   /* R2: FIFO-diff trace, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */",
+     "void func_005EE9D8(ppu_context* ctx) {"
+    ]
+   },
+   {
+    "at": 144,
+    "ctx": "        vm_write32_stk(R_1 + 0x74, R_29);",
+    "rm": [
+     "        ctx->lr = R_lr = 0x005EEB74; func_0079C0D4(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;",
+     "        /* nop */;"
+    ],
+    "add": [
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_job_param(ctx, (uint32_t)R_0, (uint32_t)R_29, (uint32_t)R_27);   /* R2: FIFO-diff, job 029d {table, index} */",
+     "        ctx->lr = R_lr = 0x005EEB74; func_0079C0D4(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;",
+     "        /* nop */;"
+    ]
+   },
+   {
+    "at": 156,
+    "ctx": "        ctx->gpr[4] = R_4 = vm_read32(R_22 + 0x2A0);",
+    "rm": [
+     "        ctx->lr = R_lr = 0x005EEBA4; func_006B8A58(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;",
+     "        /* nop */;"
+    ],
+    "add": [
+     "        ctx->lr = R_lr = 0x005EEBA4; func_006B8A58(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;",
+     "        /* nop */;",
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_job_cmd(ctx, (uint32_t)(R_1 + 0x80), (uint32_t)vm_read32(R_22 + 0x2A0));   /* R2: FIFO-diff, job command */"
+    ]
+   }
+  ],
+  "func_002C3054": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_002C3054(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_view(ppu_context*, uint32_t);   /* R2: FIFO-diff per-view grouping, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */",
+     "static void func_002C3054_body(ppu_context* ctx);",
+     "void func_002C3054(ppu_context* ctx) {",
+     "        if (__builtin_expect(g_r2fd_on, 0)) { r2fd_view(ctx, 1); func_002C3054_body(ctx); r2fd_view(ctx, 0); return; }",
+     "        func_002C3054_body(ctx);",
+     "}",
+     "static void func_002C3054_body(ppu_context* ctx) {"
+    ]
+   }
   ]
  },
  "preamble": [],
