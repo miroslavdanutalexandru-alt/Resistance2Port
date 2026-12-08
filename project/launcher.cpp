@@ -2187,15 +2187,22 @@ static void layout_recommend_panel(float x, float& y, float w)
     bd.title = "Preset: Steam Deck";
     bd.help = "Handheld / battery settings: PS3 resolution with FSR 1 to 1280 x 800, low quality tier, 40 fps (set the Deck's "
               "screen to 40 Hz), 30 fps in menus, UI scale 150% and Xbox button prompts. Picked automatically on a Steam Deck.";
-    Widget& bh = add(W_BUTTON, RectF(x + SF(462), y, SF(190), SF(36)), BT_HANDHELD);
+    deco(D_LABEL_DIM, RectF(x + SF(468), y, w - SF(468), SF(36)),
+         differs_from_recommended() ? "Your settings differ from the recommendation." : "Using the recommended settings.");
+    y = top + SF(150) + SF(22);
+}
+
+// Graphics > PC REMASTER (launcher_cats.inc): the handheld preset button under the remaster rows
+static void layout_remaster_graphics_buttons(float x, float& y, float w)
+{
+    (void)w;
+    Widget& bh = add(W_BUTTON, RectF(x, y, SF(250), SF(36)), BT_HANDHELD);
     bh.title = "Preset: Handheld 800p";
     bh.help = "Remaster preset for any handheld PC (Steam Deck, ROG Ally, Legion Go...): 1280 x 800 window, FSR 3.1 "
               "Quality (the scene at 67% of 720p, rebuilt by FSR), the low quality tier, 150% UI, Xbox prompts and "
               "a choice of 60 fps (60 Hz screen) or 40 fps (40 Hz mode, longer battery). It only changes settings "
               "that already exist; Auto-detect undoes it.";
-    deco(D_LABEL_DIM, RectF(x + SF(664), y, w - SF(664), SF(36)),
-         differs_from_recommended() ? "Your settings differ from the recommendation." : "Using the recommended settings.");
-    y = top + SF(150) + SF(22);
+    y += SF(44);
 }
 
 // ---- Trophies page (launcher_trophies.inc): the game's trophy list and icons (its TROPHY.TRP, from gamefiles) and

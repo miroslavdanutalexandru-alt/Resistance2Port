@@ -115,7 +115,7 @@ With the XInput backend (`PAD_BACKEND=xinput`), a Sony DualShock 3/4 or DualSens
 | Gyro vertical | **Normal**, Inverted | `PAD_GYRO_INVERT_Y=1` (on top of the game's own invert setting) |
 | Gyro turning axis | **Controller**, Player | `PAD_GYRO_SPACE=local\|player` (player = yaw around gravity, works flat or upright) |
 | Gyro calibration | **On connect**, Off | `PAD_GYRO_CALIBRATE=0` turns off the 1 s still-calibration |
-| Sixaxis motion (remaster) | **Off**, On | `PAD_SIXAXIS=1` sends the pad's real accelerometer / gyro to the game's Sixaxis words (tilt / shake prompts); SDL3 controllers only |
+| Sixaxis motion (remaster; launcher *Controls › PC remaster*) | **Off**, On | `PAD_SIXAXIS=1` sends the pad's real accelerometer / gyro to the game's Sixaxis words (tilt / shake prompts); SDL3 controllers only |
 | Light bar | **Player colour**, Off | `PAD_LIGHTBAR=0` |
 | Nintendo button layout | **By position**, Nintendo style | `PAD_NINTENDO_SWAP=1` |
 | Stick outer deadzone | **Off**, 5 %, 10 %, 15 % | `PAD_OUTER_DEADZONE=<0..50>`: that much of the stick's edge already counts as full deflection (worn sticks) |
@@ -267,14 +267,15 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Controls › Controller | Pause when the controller disconnects | On, Off | `R2_PAD_DISCONNECT_PAUSE` (`0` = off) |
 | Controls › Controller | Swap sticks (southpaw) | Off, On | `PAD_SOUTHPAW=1` |
 | Controls › Controller buttons | Button A … Menu: what each button does | Default, Acts as … | `PAD_MAP_A` … `PAD_MAP_START` (`A B X Y LB RB LT RT LS RS BACK START`) |
+| Controls › PC remaster | DualSense adaptive triggers (remaster) | **Off**, On | `PAD_ADAPTIVE_TRIGGERS` (`1`): PS5 controller only, R2 resistance wall and light L2 during play; cleared in menus, pause, on disconnect and at exit |
 | Audio › In the background | When the game is in the background | Pause and mute, Mute only, Keep running | `R2_BACKGROUND` |
 | Audio › In the background | Controller in the background | **Auto**, On, Off | `PAD_BACKGROUND_INPUT` (`1` / `0`) |
 | Audio › Sound | Master volume, Mono audio | **100 %** … Muted / **Off**, On | `PORT_VOLUME`, `PORT_AUDIO_MONO` (`1`) |
 | Audio › Sound | Speaker layout | **Auto** (7.1 on a 7.1 output, else 5.1), 7.1 surround, Stereo, 5.1 surround | `PORT_SPEAKERS` (`8` / `2` / `6`) |
 | Audio › Sound | Audio output | **Auto** (the Windows device's speaker setup), Stereo, 5.1, 7.1 | `PORT_AUDIO_CHANNELS` (`2` / `6` / `8`) |
 | Audio › Sound | Audio buffer | **Auto** (100 ms; 150 ms under 12 CPU threads), 80, 100, 150, 200 ms | `PORT_AUDIO_BUFFER_MS` |
-| Audio › Sound | Headphone 3D audio (remaster) | **Off**, On | `PORT_SPATIAL_AUDIO` (`1`): the 7.1 mix through Windows Spatial Sound (choose Windows Sonic / Dolby Atmos / DTS Headphone:X in Windows); falls back to the normal output |
-| Audio › Sound | Full dynamic range (remaster) | **Off**, On | `PORT_AUDIO_FULL_RANGE` (`1`): fixed -6 dB headroom before the port's peak limiter (the game has no compressor), so loud scenes stop pumping; quieter overall |
+| Audio › PC remaster | Headphone 3D audio (remaster) | **Off**, On | `PORT_SPATIAL_AUDIO` (`1`): the 7.1 mix through Windows Spatial Sound (choose Windows Sonic / Dolby Atmos / DTS Headphone:X in Windows); falls back to the normal output |
+| Audio › PC remaster | Full dynamic range (remaster) | **Off**, On | `PORT_AUDIO_FULL_RANGE` (`1`): fixed -6 dB headroom before the port's peak limiter (the game has no compressor), so loud scenes stop pumping; quieter overall |
 | Interface & Notifications › Overlays | Performance overlay | Off (F3 shows it), On at start, Disabled | `R2_OVERLAY` |
 | Interface & Notifications › Overlays | Frame-time graph, UI scale | **On**, Off / **Auto**, 75 % … 200 % | `PORT_OVERLAY_GRAPH` (`0`), `PORT_UI_SCALE` |
 | Interface & Notifications › Notifications | Trophy notifications | On, Off | `R2_TROPHY_TOAST` |
@@ -286,7 +287,6 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Advanced › Start-up | Skip intro logo | On, Off | `R2_SKIP_INTRO` |
 | Advanced › Start-up | Game language | Auto (Windows language), English, English (UK), French, Spanish, German, Italian, Portuguese (Brazil), Portuguese, Dutch, Russian, Polish | `PS3_LANG` (a code or a `CELL_SYSUTIL_LANG_*` number) |
 | Advanced › Mods and textures | Mods folder | Off, On | `R2_MODS` |
-| Advanced › Mods and textures | DualSense adaptive triggers (remaster) | **Off**, On | `PAD_ADAPTIVE_TRIGGERS` (`1`): PS5 controller only, R2 resistance wall and light L2 during play; cleared in menus, pause, on disconnect and at exit |
 | Advanced › Saves | Save location | **Game folder**, Saved Games\Resistance 2, a picked folder | `PS3_GAMEDATA_ROOT` |
 | Advanced › Gameplay | Gore, Adaptive difficulty | **Full**, As the console region, Reduced / **On**, Off | `PORT_GORE` (`0` / `-1`), `PORT_DYNDIFF` (`0`) |
 | Advanced › Saves | Back up saves before playing | On (keep 10), keep 5, keep 30, Off | `R2_SAVE_BACKUP` (`5`/`30`/`0`; read by the launcher) |
@@ -800,7 +800,7 @@ What the port does under Proton:
 
 - The launcher detects Proton and the Deck (its hardware line says `Steam Deck` or `Wine / Proton`). On the Deck, **Auto-detect** picks a Deck preset: PS3 resolution, FSR 1 scaling to a 1280x800 window, 30 fps.
 - **Preset: Steam Deck** (launcher, the *Recommended for your PC* panel): battery-friendly handheld settings on any PC — the Deck recommendation (PS3 resolution, FSR), **40 fps** (set the Deck's screen to 40 Hz), 30 fps menus, a 1280 x 800 window, 150 % UI scale and Xbox button prompts. The Deck is detected by `SteamDeck=1` (set by Steam), the APU name, or (Windows on a Deck) the SMBIOS board name `Jupiter` / `Galileo`; there the 40 fps / 1280 x 800 choices appear and 1280 x 800, 150 % UI and Xbox prompts become the defaults.
-- **Preset: Handheld 800p** (remaster preset; launcher, the *Recommended for your PC* panel, next to the Deck preset): for any handheld PC — the Deck preset's 1280 x 800 window, low quality tier, 150% UI and Xbox prompts, plus **FSR 3.1 Quality** at the 720p render resolution and a choice of **60 fps** (60 Hz screen) or **40 fps** (40 Hz mode). It only sets existing options; *Auto-detect* undoes it.
+- **Preset: Handheld 800p** (remaster preset; launcher *Graphics › PC remaster*): for any handheld PC — the Deck preset's 1280 x 800 window, low quality tier, 150% UI and Xbox prompts, plus **FSR 3.1 Quality** at the 720p render resolution and a choice of **60 fps** (60 Hz screen) or **40 fps** (40 Hz mode). It only sets existing options; *Auto-detect* undoes it.
 - The frame rate list gets a **40** option. Set the Deck's screen to 40 Hz (Quick Access → Performance) to match it. The window list gets **1280 x 800** (the Deck's screen).
 - DLSS is not used under Proton; choose FSR instead. The Vulkan renderer runs on the Deck's own Vulkan driver.
 - In the launcher, the controller's **A** or **Start** button starts the game. In game, Steam Input presents the Deck's controls as an Xbox controller.

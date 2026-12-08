@@ -82,12 +82,13 @@ static volatile int s_nswap = 0, s_dedup = 1;
 static volatile int s_state = 0;   /* 0 not started, 1 running, -1 failed */
 static volatile int s_quit = 0;
 /* PC remaster: DualSense adaptive triggers (PAD_ADAPTIVE_TRIGGERS=1, default off). While the game runs its
- * hero update (g_port_play_ms, stamped by stubs.cpp every gameplay frame) and polls the pad, a PS5 controller
+ * hero update (g_padx_trig_play_ms, stamped by stubs.cpp only while this option is on) and polls the pad, a PS5 controller
  * gets a resistance "wall" on R2 (fire) and a light one on L2 (zoom / alt-fire). Menus, the pause menu, photo
  * mode, background pause, loading and cutscenes without a hero update stop the stamp, so the effect is cleared
  * within a quarter second; also on disconnect and at exit (padx_trig_atexit). Other pads: nothing is sent. */
-extern volatile unsigned long long g_port_play_ms;
+volatile unsigned long long g_padx_trig_play_ms = 0;   /* own stamp: g_port_play_ms drives menu mode and pacing, so it must stay untouched */
 static volatile int s_cfg_trig = 0, s_trig_exit = 0;
+int padx_trig_enabled(void) { return s_cfg_trig; }
 static HANDLE s_trig_done = NULL;
 static void padx_trig_send(PadDev* d, int on)
 {
@@ -436,7 +437,7 @@ static void padx_apply_outputs(void)
         }
         if (d->ps5 && (s_cfg_trig || d->trig)) {
             const int want = s_cfg_trig && !s_trig_exit && polling &&
-                             (unsigned long long)GetTickCount64() - g_port_play_ms < 250ull;
+                             (unsigned long long)GetTickCount64() - g_padx_trig_play_ms < 250ull;
             if (want != d->trig) padx_trig_send(d, want);
         }
         if (!d->led_set || pl != d->led_player || bar != d->led_bar) {
