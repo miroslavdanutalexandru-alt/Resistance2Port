@@ -332,6 +332,7 @@ def state_deltas(cb, acc):
                 continue
             if m == 0x1808 and vals and vals[-1]:
                 cur_r, cur_c = dict(regs), dict(consts)
+                acc['bucket_depth'][cb['bucket']][(regs.get(0x0A6C), regs.get(0x0A70), regs.get(0x0A74))] += 1
                 if last is not None:
                     em = owner(attr_ea if attr_ea is not None else ea)
                     pr, pc = last
@@ -365,7 +366,7 @@ def new_acc():
         'restart': dd(collections.Counter), 'wrapped': 0, 'jobs': 0, 'notes': [],
         'deltas': dd(lambda: {'draws': 0, 'const_only': 0, 'max_slots': 0, 'const_sig': collections.Counter(),
                               'slots': collections.Counter(), 'regs': collections.Counter()}),
-        'mesh_buckets': dd(set),
+        'mesh_buckets': dd(set), 'bucket_depth': dd(collections.Counter),
     }
 
 
@@ -463,6 +464,13 @@ def report(acc, frames, out, min_count, min_ratio):
     for (em, bs), c in multi.most_common(30):
         L.append('| %08X %s | %s | %d |' % (em, EMITTERS.get(em, ''), ', '.join('0x%02X' % b for b in bs), c))
     if not multi: L.append('| - | no mesh appeared in two buckets of one view | 0 |')
+    L.append('\nDepth state seen at draws, per bucket (`?` = set before the callback, outside the captured range: read it from RSX_ENGINE_PASS_DUMP):\n')
+    L.append('| bucket | DEPTH_FUNC 0x0A6C | DEPTH_MASK 0x0A70 | DEPTH_TEST 0x0A74 | draws |')
+    L.append('|---|---|---|---|---:|')
+    fx = lambda v: '?' if v is None else '0x%X' % v
+    for b in sorted(acc['bucket_depth']):
+        for (fn, mk, te), c in acc['bucket_depth'][b].most_common(3):
+            L.append('| 0x%02X | %s | %s | %s | %d |' % (b, fx(fn), fx(mk), fx(te), c))
 
     L.append('\n## 6. Emitter entries seen\n')
     for em, c in acc['args_count'].most_common():
@@ -541,6 +549,7 @@ def selftest():
                          hdr(0x1A00, 2), tex & 0x0FFFFFFF, fmt,
                          hdr(0x1EFC, 1), 0x20 + i % 3,
                          hdr(0x1F00, 16)] + mtx + [
+                         hdr(0x0A6C, 1), 0x0201 if bucket == 2 else 0x0202,
                          hdr(0x1818, 2), ib & 0x0FFFFFFF, 0x10 if bucket == 0x10 else 0,
                          hdr(0x1808, 1), 5, hdr(0x1824, 1, True), 0x02000000 + rnd.randrange(256), hdr(0x1808, 1), 0]
                 fifo += struct.pack('>%dI' % len(words), *words)
@@ -579,6 +588,7 @@ def selftest():
     assert len(acc['kicks_outside']) == 3
     rep = open(os.path.join(d, 'fifodiff_report.md'), encoding='utf-8').read()
     assert 'VERTEX_DATA_ARRAY_OFFSET[0]' in rep and '| 0x02 |' in rep and 'r3->[0x20]+0x08' in rep
+    assert '| 0x13 | 0x202 | ? | ? | 90 |' in rep, rep[rep.find('Depth state'):]
     assert '## 7. State deltas' in rep and '| 00664B54 ties | 0x02, 0x13 | 90 |' in rep, rep[rep.find('## 7'):rep.find('## 6. Emitter')]
     shutil.rmtree(d)
     print('selftest OK')
