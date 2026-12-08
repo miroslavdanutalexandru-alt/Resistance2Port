@@ -72,7 +72,16 @@ static WNDPROC s_orig_proc = NULL;
 static volatile int s_shot_req = 0;
 /* the scripted benchmark (r2_pcextra.cpp): the next screenshot to this PNG, without the toast */
 static wchar_t s_shot_bench[MAX_PATH]; static volatile int s_shot_bench_on = 0;
-extern "C" void port_bench_shot(const wchar_t* path) { wcsncpy_s(s_shot_bench, path, _TRUNCATE); s_shot_bench_on = 1; s_shot_req = 1; }
+/* benchmark PNGs requested and not yet on disk: the benchmark waits for 0 before it closes the game */
+static volatile LONG s_bench_shot_pending = 0;
+extern "C" void port_bench_shot(const wchar_t* path)
+{
+    wcsncpy_s(s_shot_bench, path, _TRUNCATE);
+    InterlockedIncrement(&s_bench_shot_pending);
+    s_shot_bench_on = 1; s_shot_req = 1;
+}
+extern "C" int port_bench_shot_pending(void) { return (int)InterlockedCompareExchange(&s_bench_shot_pending, 0, 0); }
+static void bench_shot_done(void) { if (InterlockedDecrement(&s_bench_shot_pending) < 0) InterlockedExchange(&s_bench_shot_pending, 0); }
 
 /* ---- the prompt / toast / PC menu window ------------------------------- */
 enum { OV_NONE, OV_ASK, OV_SAVING, OV_RELEASE, OV_MENU };
@@ -559,7 +568,7 @@ static void menu_activate(int dir)
 }
 
 /* ---- screenshots -------------------------------------------------------- */
-struct Shot { int w, h; std::vector<uint8_t> bgr; wchar_t path[MAX_PATH]; };
+struct Shot { int w, h; std::vector<uint8_t> bgr; wchar_t path[MAX_PATH]; int bench = 0; };
 /* Direct3D 12 renderer: the presented frame itself (no port UI, the SDR image under HDR). Asked
  * from shot_thread: the UI tick runs on the presenting thread, so waiting there never sees a frame. */
 extern "C" int  rsx_d3d12_engine_capture_available(void);
@@ -585,6 +594,7 @@ static DWORD WINAPI shot_thread(LPVOID p)
     Shot* s = (Shot*)p;
     if (s->bgr.empty() && !shot_from_renderer(s)) {
         fprintf(stderr, "[pcport] screenshot FAILED: no frame from the renderer: %ls%c", s->path, 10);
+        if (s->bench) bench_shot_done();
         delete s;
         return 0;
     }
@@ -610,11 +620,14 @@ static DWORD WINAPI shot_thread(LPVOID p)
     if (!ok) DeleteFileW(s->path);
     fprintf(stderr, "[pcport] screenshot %s: %ls%c", ok ? "saved" : "FAILED", s->path, 10);
     if (co) CoUninitialize();
+    if (s->bench) bench_shot_done();
     delete s;
     return 0;
 }
 static void take_screenshot(void)
 {
+    /* a benchmark shot that ends here without reaching shot_thread still counts as done */
+    struct BenchGuard { bool armed; ~BenchGuard() { if (armed && s_shot_bench_on) { s_shot_bench_on = 0; bench_shot_done(); } } } bench_guard{ s_shot_bench_on != 0 };
     RECT rc; if (!GetClientRect(s_game, &rc)) return;
     const int w = rc.right - rc.left, h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0 || IsIconic(s_game)) return;
@@ -655,8 +668,9 @@ static void take_screenshot(void)
     if (s_shot_bench_on) {
         s_shot_bench_on = 0;
         wcscpy_s(s->path, s_shot_bench);
+        s->bench = 1;
         HANDLE bt = CreateThread(NULL, 0, shot_thread, s, 0, NULL);
-        if (bt) CloseHandle(bt); else delete s;
+        if (bt) CloseHandle(bt); else { delete s; bench_shot_done(); }
         return;
     }
     wchar_t dir[MAX_PATH]; GetCurrentDirectoryW(MAX_PATH, dir);
