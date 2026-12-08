@@ -269,7 +269,14 @@ static void register_options()
     add_option(SEC_RENDER_QUALITY, "texdump", "Dump textures",
                "Writes every texture the game uploads to texdump\\ (DDS / PNG) for making a texture pack. Slow; "
                "leave off for play.",
-               "RSX_TEXDUMP", { {"Off", ""}, {"On", "1"}, {"Menus / HUD only  (for HD UI pack)", "ui"} }, 0, {}, "rpcs3");
+               "RSX_TEXDUMP", { {"Off", ""}, {"On", "1"}, {"Menus / HUD only  (for HD UI pack)", "ui"},
+                               {"Hashes only  (fast, for textures_hd)", "hashes"} }, 0, {}, "rpcs3");
+    add_option(SEC_RENDER_QUALITY, "texhd", "HD texture pack (textures_hd)",
+               "Loads modder HD textures from textures_hd\\<hash>.dds (BC7 or the game's DXT format, 1x to 8x the "
+               "original size, all mip levels). Files load in the background: a texture shows its original look for "
+               "a moment, then switches. Textures with no file are untouched. Dump textures > Hashes only lists the "
+               "hashes (texdump\\hashes.tsv). Off = the PS3 textures. New and experimental.",
+               "RSX_TEXTURES_HD", { {"Off  (PS3 original)", ""}, {"On  (textures_hd)", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "hdui", "HD UI pack",
                "Loads the AI-upscaled menu / HUD textures from mods\\hd_ui, made on this PC from your game files by "
                "Saves & tools > Create HD UI pack. Missing or damaged files fall back to the game's own textures. "
