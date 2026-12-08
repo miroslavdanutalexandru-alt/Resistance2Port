@@ -350,6 +350,20 @@ static void shadow_mesh(uint32_t m, uint32_t alpha, uint32_t d)
 {
     for (uint32_t j = 0; j < 4; j++) { W16(m + 0x40 * j + 0x20, d); W8(m + 0x40 * j + 0x2D, alpha); }
 }
+/* the CALL blocks' tail with depth state: POLY_OFFSET_FILL_ENABLE (0A68) = 1, DEPTH_MASK (0A70) = 1 (over the
+   0x46/0x47 prologue's 0), DEPTH_TEST_ENABLE (0A74) = 1, POLYGON_OFFSET_SCALE_FACTOR (0A78) / BIAS (0A7C) non-zero */
+static void bias_blocks()
+{
+    for (uint32_t p = 0; p < 3; p++) {
+        uint32_t a = BLK + p * 0x1000 + 0x400;
+        auto put = [&](uint32_t v) { W32(a, v); a += 4; };
+        put(hdr(0x0A68, 1)); put(1);
+        put(hdr(0x0A70, 4)); put(1); put(1); put(fbits(1.5f + p)); put(fbits(-4.0f * (p + 1)));
+        put(hdr(0x1EFC, 5)); put(5 + p); for (int i = 0; i < 4; i++) put(fbits(0.25f * i + p));
+        put(hdr(0x1D78, 1)); put(p);
+        put(0x00020000u);   /* RETURN */
+    }
+}
 static void k14_tables()
 {
     W32(TOC - 0x7F14, K14); for (uint32_t w = 0; w < 8; w++) W32(K14 + 4 * w, fbits(7.0f + w));
@@ -462,6 +476,29 @@ int main(int argc, char** argv)
         shadow_common();
         recs({{0xC, A, 0, 0, 0, 1, 1}, {0xE, B, 1, 1, 1, 0, 0}, {0xE, B, 0, 0, 2, 0, 0}, {0xC, A, 0, 1, 0, 0, 1}});
         ok &= run(k++, 0x0066F764u, 0x46, 4);
+    }
+    /* Q37: depth bias on the shadow casters. The CALL blocks enable POLY_OFFSET_FILL (0A68) and set non-zero
+       0A70..0A7C (depth mask / test / offset scale / bias) after the 0x47 / 0x46 prologue's 0A70 = 0 */
+    {
+        vm_reset(); common(0x0066CD88u, false);
+        bias_blocks(); k14_tables();
+        const uint32_t A = mesh(0, 1, 0xFFFF, 2, 0x24), B = mesh(1, 2, 3, 0xFFFF, 0x80);
+        shadow_mesh(A, 0, 300); shadow_mesh(B, 1, 333);
+        inst(0, false, 0xFFFF); inst(1, true, 3); inst(2, false, 4);
+        shadow_common();
+        recs({{0, A, 0, 0, 0, 0x11, 0}, {0, B, 1, 2, 1, 0x05, 1}, {0, A, 1, 1, 2, 0x13, 0}, {0, B, 0, 0, 3, 0x0A, 1}});
+        ok &= run(k++, 0x0066CD88u, 0x47, 4);
+    }
+    {
+        vm_reset(); common(0x0066F764u, false);
+        bias_blocks();
+        const uint32_t A = mesh(0, 1, 0xFFFF, 2, 0x24), B = mesh(1, 2, 0xFFFF, 0xFFFF, 0x40), C = mesh(2, 3, 4, 0xFFFF, 0x60);
+        shadow_mesh(A, 0, 300); shadow_mesh(B, 1, 0); shadow_mesh(C, 2, 333);
+        inst(0, false, 0xFFFF); inst(1, true, 3); inst(2, false, 4);
+        shadow_common();
+        recs({{0, A, 0, 0, 0, 1, 0}, {2, B, 1, 1, 2, 0x11, 0}, {2, C, 0, 2, 1, 0x13, 1}, {0x9, C, 1, 0, 1, 2, 0},
+              {0xC, A, 0, 1, 3, 0, 1}});
+        ok &= run(k++, 0x0066F764u, 0x46, 5);
     }
     k = 10;   /* frames 3-9: the shadow buckets (wip/r2-native-s3-shadow) */
     /* 0x34: alpha-test 0x13 (FP +0x80, 006692E8 with mat2 -1), then the 00671000 handoff: phase 1 with flags&1
