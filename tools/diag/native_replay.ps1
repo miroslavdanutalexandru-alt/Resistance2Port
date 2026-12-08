@@ -29,7 +29,10 @@ $rb = [System.IO.File]::ReadAllBytes((Resolve-Path $recs))
 if ($rb.Length -lt 16 -or [BitConverter]::ToUInt32($rb, 0) -ne 0x524E3252) { throw "$recs is not an r2nv_records.bin (bad header)" }
 if ($rb.Length -le 16) { throw "$recs has no runs: the capture frame had no recorded tie run (nothing to compare)" }
 if (-not $Out) { $Out = Join-Path $Capture 'replay_dump' }
-if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
+if (Test-Path $Out) {
+    # never delete recursively (worktrees hold a gamefiles junction): move the old dump aside
+    Rename-Item -LiteralPath $Out -NewName ((Split-Path $Out -Leaf) + '.old_' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
+}
 New-Item -ItemType Directory -Force $Out | Out-Null
 
 $envs = @{
