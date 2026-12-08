@@ -282,6 +282,10 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     else if (emitter == 0x0066D830u) func_0066D830(&g);
     else if (emitter == 0x0069C6C4u) func_0069C6C4(&g);
     else if (emitter == 0x0069C200u) func_0069C200(&g);
+    else if (emitter == 0x00668E18u) func_00668E18(&g);
+    else if (emitter == 0x0066F764u) func_0066F764(&g);
+    else if (emitter == 0x0066CD88u) func_0066CD88(&g);
+    else if (emitter == 0x0066B024u) func_0066B024(&g);
     else func_0066E324(&g);
     while (g_trampoline_fn) { auto f = g_trampoline_fn; g_trampoline_fn = nullptr; f(&g); }
     if (g_after) { g_after(); g_after = nullptr; }
@@ -339,6 +343,40 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
 }
 
 #include "cases_moby.inc"
+/* ------------------------------------------------------------------ slice 3 (tie shadow buckets 0x45 / 0x46 / 0x47) */
+/* the c20.w fade constants (K, lo, hi), the epilogue's c5 source, and per mesh the fade distance u16 +0x20 and the
+   alpha-test byte +0x2D; per instance the fade offset +0xFC (interior, clamped high / low, and 0/0 through d = 0) */
+static void shadow_common()
+{
+    W32(TOC - 0x7EF8, fbits(0.25f)); W32(TOC - 0x7F6C, fbits(0.0f)); W32(TOC - 0x7F74, fbits(1.0f));
+    W32(TOC - 0x7EFC, A70 + 0x200);
+    static const float fo[4] = {250.0f, 100.0f, 400.0f, 290.0f};
+    for (uint32_t k = 0; k < 4; k++) W32(POOL + k * 0x100 + 0xFC, fbits(fo[k]));
+}
+static void shadow_mesh(uint32_t m, uint32_t alpha, uint32_t d)
+{
+    for (uint32_t j = 0; j < 4; j++) { W16(m + 0x40 * j + 0x20, d); W8(m + 0x40 * j + 0x2D, alpha); }
+}
+/* the CALL blocks' tail with depth state: POLY_OFFSET_FILL_ENABLE (0A68) = 1, DEPTH_MASK (0A70) = 1 (over the
+   0x46/0x47 prologue's 0), DEPTH_TEST_ENABLE (0A74) = 1, POLYGON_OFFSET_SCALE_FACTOR (0A78) / BIAS (0A7C) non-zero */
+static void bias_blocks()
+{
+    for (uint32_t p = 0; p < 3; p++) {
+        uint32_t a = BLK + p * 0x1000 + 0x400;
+        auto put = [&](uint32_t v) { W32(a, v); a += 4; };
+        put(hdr(0x0A68, 1)); put(1);
+        put(hdr(0x0A70, 4)); put(1); put(1); put(fbits(1.5f + p)); put(fbits(-4.0f * (p + 1)));
+        put(hdr(0x1EFC, 5)); put(5 + p); for (int i = 0; i < 4; i++) put(fbits(0.25f * i + p));
+        put(hdr(0x1D78, 1)); put(p);
+        put(0x00020000u);   /* RETURN */
+    }
+}
+static void k14_tables()
+{
+    W32(TOC - 0x7F14, K14); for (uint32_t w = 0; w < 8; w++) W32(K14 + 4 * w, fbits(7.0f + w));
+    W32(TOC - 0x7F18, FPS14); for (uint32_t e = 0; e < 128; e++) W32(FPS14 + 4 * e, e < 6 ? fpobj(e % 5, 12) : 0);
+    W32(TOC - 0x7F1C, SRC14); for (uint32_t w = 0; w < 20; w++) W32(SRC14 + 4 * w, 0x11110000u + w);
+}
 
 int main(int argc, char** argv)
 {
@@ -384,6 +422,91 @@ int main(int argc, char** argv)
               {0, C, 0, 2, 7, 0x1F, 0}, {0, C, 2, 1, 0, 0x02, 0}});
         ok &= run(k++, 0x0066E324u, 0x14, 6);
     }
+    /* 0x45: depth-only records (183C / 1834 changes, deferral), the one-way alpha switch mid-run (tex 0 per material,
+       again after a non-alpha record), masks walking 2-3 meshes */
+    {
+        vm_reset(); common(0x00668E18u, true);
+        const uint32_t A = mesh(0, 1, 0xFFFF, 2, 0x24), B = mesh(1, 2, 0xFFFF, 0xFFFF, 0x40), C = mesh(2, 3, 0xFFFF, 3, 0x18);
+        const uint32_t D = mesh(3, 0, 0xFFFF, 0xFFFF, 600);
+        shadow_mesh(A, 0, 300); shadow_mesh(B, 0, 300); shadow_mesh(C, 1, 300); shadow_mesh(D, 2, 300);
+        inst(0, false, 0xFFFF); inst(1, true, 3); inst(2, false, 4); inst(3, false, 0xFFFF);
+        shadow_common();
+        recs({{0, A, 0, 0, 0, 1, 0}, {0, B, 1, 1, 1, 2, 1}, {0, A, 2, 3, 2, 3, 0}, {0, C, 0, 2, 3, 4, 2},
+              {0, C, 1, 0, 0, 5, 0}, {0, D, 0, 1, 1, 6, 1}, {0, A, 0, 3, 2, 7, 3}, {0, D, 1, 1, 0, 0, 0}});
+        ok &= run(k++, 0x00668E18u, 0x45, 8);
+    }
+    /* 0x45 switching on its first record */
+    {
+        vm_reset(); common(0x00668E18u, false);
+        const uint32_t A = mesh(0, 2, 0xFFFF, 2, 0x24), B = mesh(1, 5, 0xFFFF, 0xFFFF, 0x140);
+        shadow_mesh(A, 1, 300); shadow_mesh(B, 0, 300);
+        inst(0, false, 0xFFFF); inst(1, false, 2);
+        shadow_common();
+        recs({{0, A, 0, 0, 0, 1, 1}, {0, B, 1, 1, 1, 0, 0}, {0, B, 0, 0, 2, 0, 0}});
+        ok &= run(k++, 0x00668E18u, 0x45, 3);
+    }
+    /* 0x47: mat2 -1 / set, FP fallback (sel & ~0x10), fade interior / clamped / 0/0, alpha on / off, deferral */
+    {
+        vm_reset(); common(0x0066CD88u, true);
+        k14_tables();
+        for (uint32_t i = 0x6DC / 4; i < 0x6DC / 4 + 0x80; i++) if ((i - 0x6DC / 4) & 0x10) W32(FPTAB + 4 * i, (i & 1) ? 0 : fpobj(4, 13));
+        const uint32_t A = mesh(0, 1, 0xFFFF, 2, 0x24), B = mesh(1, 2, 3, 0xFFFF, 0x80), C = mesh(2, 4, 5, 6, 0x110);
+        shadow_mesh(A, 0, 300); shadow_mesh(B, 1, 0); shadow_mesh(C, 3, 333);
+        inst(0, false, 0xFFFF); inst(1, true, 3); inst(2, false, 4); inst(3, false, 1);
+        shadow_common();
+        recs({{0, A, 0, 0, 0, 0x11, 0}, {0, A, 1, 2, 1, 0x05, 1}, {0, B, 0, 1, 2, 0x13, 0}, {0, B, 1, 0, 3, 0x0A, 1},
+              {0, C, 0, 2, 7, 0x1F, 0}, {0, C, 2, 3, 0, 0x02, 0}, {0, A, 0, 3, 1, 0x16, 2}, {0, A, 1, 1, 2, 0x07, 0}});
+        ok &= run(k++, 0x0066CD88u, 0x47, 8);
+    }
+    /* 0x46: !(flags&2) (0066F3A4 param_4 1) and flags&2 (006692E8 param_5 1, mat2 -1 / set), flag changes, then the
+       flags&8 handoff 0066E7E4: phase 1 (flags 8 / 9 / 0xB / 0xA, mat2 changes) and phase 2 (flags 0xC / 0xE) */
+    {
+        vm_reset(); common(0x0066F764u, true);
+        const uint32_t A = mesh(0, 1, 0xFFFF, 2, 0x24), B = mesh(1, 2, 0xFFFF, 0xFFFF, 0x40), C = mesh(2, 3, 0xFFFF, 3, 0x18);
+        const uint32_t D = mesh(3, 4, 5, 0xFFFF, 600), E = mesh(4, 5, 6, 7, 0x60);
+        shadow_mesh(A, 0, 300); shadow_mesh(B, 1, 0); shadow_mesh(C, 2, 333); shadow_mesh(D, 0, 1000); shadow_mesh(E, 1, 300);
+        inst(0, false, 0xFFFF); inst(1, true, 3); inst(2, false, 4); inst(3, false, 0xFFFF);
+        shadow_common();
+        recs({{0, A, 0, 0, 0, 1, 0}, {0, A, 1, 3, 1, 2, 0}, {0, B, 1, 1, 2, 6, 1}, {2, C, 0, 2, 5, 4, 0},
+              {2, D, 2, 0, 3, 0x11, 0}, {2, E, 0, 3, 1, 0x13, 2}, {3, E, 1, 2, 0, 0x0A, 0}, {0, C, 0, 1, 0, 0x1E, 0},
+              {0x8, D, 0, 0, 0, 1, 0}, {0x9, E, 1, 2, 1, 2, 1}, {0x9, D, 0, 3, 1, 2, 0}, {0xB, D, 0, 1, 2, 3, 0},
+              {0xA, A, 0, 3, 2, 3, 0}, {0xC, B, 0, 1, 3, 0, 0}, {0xC, C, 1, 2, 3, 0, 1}, {0xE, E, 2, 0, 0, 1, 1},
+              {0xF, D, 0, 2, 9, 2, 0}});
+        ok &= run(k++, 0x0066F764u, 0x46, 17);
+    }
+    /* 0x46 starting directly in the handoff phase 2 */
+    {
+        vm_reset(); common(0x0066F764u, false);
+        const uint32_t A = mesh(0, 1, 2, 4, 0x24), B = mesh(1, 2, 3, 0xFFFF, 0x140);
+        shadow_mesh(A, 1, 300); shadow_mesh(B, 0, 300);
+        inst(0, false, 0xFFFF); inst(1, false, 2);
+        shadow_common();
+        recs({{0xC, A, 0, 0, 0, 1, 1}, {0xE, B, 1, 1, 1, 0, 0}, {0xE, B, 0, 0, 2, 0, 0}, {0xC, A, 0, 1, 0, 0, 1}});
+        ok &= run(k++, 0x0066F764u, 0x46, 4);
+    }
+    /* Q37: depth bias on the shadow casters. The CALL blocks enable POLY_OFFSET_FILL (0A68) and set non-zero
+       0A70..0A7C (depth mask / test / offset scale / bias) after the 0x47 / 0x46 prologue's 0A70 = 0 */
+    {
+        vm_reset(); common(0x0066CD88u, false);
+        bias_blocks(); k14_tables();
+        const uint32_t A = mesh(0, 1, 0xFFFF, 2, 0x24), B = mesh(1, 2, 3, 0xFFFF, 0x80);
+        shadow_mesh(A, 0, 300); shadow_mesh(B, 1, 333);
+        inst(0, false, 0xFFFF); inst(1, true, 3); inst(2, false, 4);
+        shadow_common();
+        recs({{0, A, 0, 0, 0, 0x11, 0}, {0, B, 1, 2, 1, 0x05, 1}, {0, A, 1, 1, 2, 0x13, 0}, {0, B, 0, 0, 3, 0x0A, 1}});
+        ok &= run(k++, 0x0066CD88u, 0x47, 4);
+    }
+    {
+        vm_reset(); common(0x0066F764u, false);
+        bias_blocks();
+        const uint32_t A = mesh(0, 1, 0xFFFF, 2, 0x24), B = mesh(1, 2, 0xFFFF, 0xFFFF, 0x40), C = mesh(2, 3, 4, 0xFFFF, 0x60);
+        shadow_mesh(A, 0, 300); shadow_mesh(B, 1, 0); shadow_mesh(C, 2, 333);
+        inst(0, false, 0xFFFF); inst(1, true, 3); inst(2, false, 4);
+        shadow_common();
+        recs({{0, A, 0, 0, 0, 1, 0}, {2, B, 1, 1, 2, 0x11, 0}, {2, C, 0, 2, 1, 0x13, 1}, {0x9, C, 1, 0, 1, 2, 0},
+              {0xC, A, 0, 1, 3, 0, 1}});
+        ok &= run(k++, 0x0066F764u, 0x46, 5);
+    }
     k = 10;   /* frames 3-9: the shadow buckets (wip/r2-native-s3-shadow) */
     /* 0x34: alpha-test 0x13 (FP +0x80, 006692E8 with mat2 -1), then the 00671000 handoff: phase 1 with flags&1
        (tex 8/10 from mat2), phase 2 with a flags&1-only change (no re-setup: tracker is flags&0xE) */
@@ -420,6 +543,7 @@ int main(int argc, char** argv)
         ok &= run(k++, 0x0066D830u, 0x35, 6);
     }
     ok &= moby_cases();
+#include "ncs_harness_ties.inc"   /* native-re2: tie buckets 2/4 (+ 0x22/0x23/0x27), frames 20+ */
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
 }
