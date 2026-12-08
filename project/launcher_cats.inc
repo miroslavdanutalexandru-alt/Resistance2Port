@@ -28,7 +28,7 @@ static const CatGroup g_cat[] = {
     { P_AUDIO,    "IN THE BACKGROUND",             "background padbg" },
     { P_UI,       "NOTIFICATIONS",                 "trophytoast trophystyle" },
     { P_UI,       "MOVIES",                        "cutscene_skip cutscene_skip_all skiphint" },
-    { P_UI,       "OVERLAYS",                      "overlay ovgraph uiscale benchkey" },
+    { P_UI,       "OVERLAYS",                      "overlay ovgraph uiscale benchkey benchclock benchwarm" },
     { P_UI,       "PHOTO MODE AND DISCORD",        "photo discord" },
     { P_ADVANCED, "START-UP",                      "skipintro language" },
     { P_ADVANCED, "GAMEPLAY",                      "gore dyndiff" },
