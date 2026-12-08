@@ -37,20 +37,25 @@ uint32_t g_open_run = 0;
 inline uint32_t ld32(uint32_t ea) { const uint8_t* p = vm_base + ea; return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 inline void st32(uint32_t ea, uint32_t v) { uint8_t* p = vm_base + ea; p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
 
-/* the game's gcm context {begin, end, current, callback} at [[R30-0x7FEC]] (005A6458 keeps R30 as its TOC base) */
+/* the game's gcm context {begin, end, current, callback}: R30-0x7FEC is the TOC slot holding the address of the
+   current-context pointer, so the context is [[R30-0x7FEC]] and current is [[[R30-0x7FEC]]+8]
+   (005A6458 at 005A67FC..005A6830 and 005A6838..: lwz r7,-0x7FEC(r30); lwz r8,0(r7); lwz r29,8(r8)) */
+inline bool ea_ok(uint32_t a) { return a >= 0x10000 && a < 0xF0000000u && !(a & 3); }
 uint32_t ctx_ea(uint32_t r30)
 {
     if (r30 < 0x10000 + 0x7FEC) return 0;
-    const uint32_t c = ld32(r30 - 0x7FEC);
-    return (c >= 0x10000 && !(c & 3)) ? c : 0;
+    const uint32_t pp = ld32(r30 - 0x7FEC);
+    if (!ea_ok(pp)) return 0;
+    const uint32_t c = ld32(pp);
+    return ea_ok(c) ? c : 0;
 }
 
 bool emit(uint32_t r30, const uint32_t* w, uint32_t n)
 {
     const uint32_t c = ctx_ea(r30);
     if (!c) return false;
-    const uint32_t cur = ld32(c + 8), end = ld32(c + 4);
-    if (!cur || (cur & 3) || cur + 4 * n > end || cur + 4 * n < cur) return false;
+    const uint32_t beg = ld32(c + 0), end = ld32(c + 4), cur = ld32(c + 8);
+    if (!ea_ok(cur) || cur < beg || cur + 4 * n > end || cur + 4 * n < cur) return false;
     for (uint32_t i = 0; i < n; i++) st32(cur + 4 * i, w[i]);
     st32(c + 8, cur + 4 * n);
     return true;
