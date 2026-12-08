@@ -793,9 +793,37 @@ static void lx_gf_default()
     lx_gf_apply(def);
 }
 
+// Saves & tools > Export discovered shader pipelines (remaster, item 22): writes the pipelines this PC's game has
+// built to shadercache\\my_pipeline_seed.bin in the format of the shipped list (tools\\pipeline_seed.bin): shader identifiers and render state only, no shader
+// code or game data. Testers on later chapters send the file in; nothing is uploaded.
+static void lx_seed_export()
+{
+    const std::string out = path_of("shadercache\\my_pipeline_seed.bin"), log = path_of("logs\\export_pipelines.log");
+    CreateDirectoryA(path_of("logs").c_str(), NULL);
+    std::string cl = "cmd.exe /c \"powershell -NoProfile -ExecutionPolicy Bypass -File \"" + path_of("scripts\\export_pipeline_seed.ps1") + "\" -Out \"" + out + "\" > \"" +
+                     log + "\" 2>&1\"";
+    STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi = {};
+    HCURSOR was = SetCursor(LoadCursor(NULL, IDC_WAIT));
+    DWORD code = 2;
+    if (CreateProcessA(NULL, &cl[0], NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        if (WaitForSingleObject(pi.hProcess, 180000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+    }
+    SetCursor(was);
+    std::string msg;
+    if (FILE* f = fopen(log.c_str(), "r")) { char b[512]; while (fgets(b, sizeof b, f)) msg += b; fclose(f); }
+    if (msg.size() > 1500) msg = "..." + msg.substr(msg.size() - 1500);
+    const bool ok = code == 0 && GetFileAttributesA(out.c_str()) != INVALID_FILE_ATTRIBUTES;
+    MessageBoxA(g_hw, ((ok ? "Exported to\n" + out + "\n\nSend this file to the port's testers (for example with a bug report). "
+                             "It holds shader identifiers and render state only. Nothing was uploaded.\n\n"
+                           : std::string("Nothing was exported.\n\n")) + msg).c_str(),
+                "Export discovered shader pipelines", MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONWARNING));
+    if (ok) ShellExecuteA(g_hw, "open", "explorer.exe", ("/select,\"" + out + "\"").c_str(), NULL, SW_SHOWNORMAL);
+}
+
 enum { BT_X_BACKUP = 100, BT_X_OPEN_BACKUPS, BT_X_BENCH, BT_X_BENCH_LOGS, BT_X_RESTORE, BT_X_DELETE, BT_X_IMPORT,
        BT_X_SAVEDIR, BT_X_MOD_UP, BT_X_MOD_DOWN, BT_X_MOD_TOGGLE, BT_X_OPEN_MODS, BT_X_HDUI_MAKE, BT_X_HDUI_REMOVE,
-       BT_X_GF_PICK, BT_X_GF_DEFAULT, BT_X_GF_OPEN };
+       BT_X_GF_PICK, BT_X_GF_DEFAULT, BT_X_GF_OPEN, BT_X_SEED_EXPORT };
 
 static void extra_layout_tools(float x, float& y, float w)
 {
@@ -895,6 +923,17 @@ static void extra_layout_tools(float x, float& y, float w)
         go.title = "Open folder"; go.help = "Opens the game files folder in Explorer.";
         y += SF(56);
     }
+    deco(D_H2, RectF(x, y, w, SF(22)), "SHADER PIPELINES"); y += SF(30);
+    deco(D_NOTE, RectF(x, y, w, SF(40)), "For testers: saves the shader pipelines your game has built so far to shadercache\\my_pipeline_seed.bin, "
+                                         "to send in so the shared shader list covers later chapters. Nothing is uploaded.");
+    y += SF(44);
+    {
+        Widget& px = add(W_BUTTON, RectF(x, y, SF(330), SF(38)), BT_X_SEED_EXPORT);
+        px.title = "Export discovered shader pipelines";
+        px.help = "Writes shadercache\\my_pipeline_seed.bin in the format of the shipped list (tools\\pipeline_seed.bin): shader identifiers and render state only, no "
+                  "shader code or game data. Then shows the file in Explorer. Log: logs\\export_pipelines.log.";
+        y += SF(56);
+    }
     deco(D_H2, RectF(x, y, w, SF(22)), "BENCHMARK"); y += SF(30);
     deco(D_NOTE, RectF(x, y, w, SF(60)), "Starts the game with your settings, goes from the title screen into the first level by "
                                          "itself, measures for 60 seconds, writes logs\\bench\\ and closes the game. Don't touch "
@@ -974,6 +1013,8 @@ static bool extra_click(int id, int sub)
         SetEnvironmentVariableA(LX_BG_ENV, "run");   // keeps going if the window loses focus
         SetEnvironmentVariableA(LX_ENV("PAD_DISCONNECT_PAUSE"), "0");
         play();
+    } else if (id == BT_X_SEED_EXPORT) {
+        lx_seed_export();
     } else if (id == BT_X_BENCH_LOGS) {
         CreateDirectoryA(path_of("logs").c_str(), NULL); CreateDirectoryA(path_of("logs\\bench").c_str(), NULL);
         ShellExecuteA(g_hw, "open", path_of("logs\\bench").c_str(), NULL, NULL, SW_SHOWNORMAL);
