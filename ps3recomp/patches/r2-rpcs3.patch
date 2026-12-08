@@ -33740,10 +33740,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..eb3d801
+index 0000000..6e16310
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13707 @@
+@@ -0,0 +1,13709 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -36122,9 +36122,11 @@ index 0000000..eb3d801
 +				"	for (int i = 0; i < n; ++i)\n"
 +				"	{\n"
 +				"		vec2 sp = vec2(p) + 0.5 + v * ((float(i) + 0.5) / float(n) - 0.5);\n"
++				// ResultIn can be a larger reused context (RSX_AA_DYNRES / peak): the picture is its top-left ow x oh
++				"		sp = clamp(sp, vec2(0.5), opts.xy - 0.5);\n"
 +				"		ivec2 tq = clamp(ivec2(sp * opts2.xy), ivec2(0), rmx);\n"
 +				"		if (raw_depth(tq) < opts3.y) continue;\n"
-+				"		vec3 t = textureLod(ResultIn, sp / opts.xy, 0.0).rgb;\n"
++				"		vec3 t = textureLod(ResultIn, sp / vec2(textureSize(ResultIn, 0)), 0.0).rgb;\n"
 +				"		if (any(isnan(t)) || any(isinf(t))) continue;\n"
 +				"		acc += t; wsum += 1.0;\n"
 +				"	}\n"
