@@ -256,6 +256,8 @@ static void recs(const std::vector<Rec>& v)
     }
 }
 
+static void (*g_after)() = nullptr;
+
 /* ------------------------------------------------------------------ output for word_oracle.py */
 static std::string g_bin;
 static void put32(std::string& s, uint32_t v) { s.append((const char*)&v, 4); }
@@ -278,8 +280,10 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     if (emitter == 0x00670A78u) func_00670A78(&g);
     else if (emitter == 0x00671B88u) func_00671B88(&g);
     else if (emitter == 0x0066D830u) func_0066D830(&g);
+    else if (emitter == 0x0069C6C4u) func_0069C6C4(&g);
     else func_0066E324(&g);
     while (g_trampoline_fn) { auto f = g_trampoline_fn; g_trampoline_fn = nullptr; f(&g); }
+    if (g_after) { g_after(); g_after = nullptr; }
     const uint32_t put1 = R32(GCTX + 8);
     if (put1 < put0 || put1 > FIFO_END) { fprintf(stderr, "harness: frame %u: bad put %08X\n", k, put1); return false; }
     std::string data((const char*)vm_base + put0, put1 - put0), late = data;
@@ -332,6 +336,8 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
            (put1 - put0) / 4, nfollow);
     return true;
 }
+
+#include "cases_moby.inc"
 
 int main(int argc, char** argv)
 {
@@ -412,6 +418,7 @@ int main(int argc, char** argv)
               {0, C, 0, 2, 7, 0x1F, 0}, {0, C, 2, 1, 0, 0x02, 0}});
         ok &= run(k++, 0x0066D830u, 0x35, 6);
     }
+    ok &= moby_cases();
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
 }
