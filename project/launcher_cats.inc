@@ -15,6 +15,7 @@ static const CatGroup g_cat[] = {
     { P_GRAPHICS, "VIEW",                          "fov" },
     { P_GRAPHICS, "EFFECTS AND ACCESSIBILITY",     "fx_* colorblind" },
     { P_GRAPHICS, "RENDERER",                      "renderer" },
+    { P_GRAPHICS, "PC REMASTER (OFF = PS3 LOOK)",  "mblur" },
     { P_UPSCALE,  "ANTI-ALIASING AND UPSCALING",   "fsr upscale dlsspreset sharpen objmv" },
     { P_UPSCALE,  "FRAME GENERATION AND LATENCY",  "dlss_fg fg_backend reflex latency" },
     { P_PERF,     "PROCESSOR",                     "cpu governor helperthreads" },
