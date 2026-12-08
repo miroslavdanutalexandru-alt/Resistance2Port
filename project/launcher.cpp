@@ -736,6 +736,13 @@ static void register_testing_options()
                "with last frame's copy at its own position when that is unambiguous. Off: old behaviour. "
                "The picture itself is the same.",
                "RSX_DLSS_OBJMV_NEAREST_PAIR", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp history copy (held) / flip om_mage: RSX_AA_OBJMV_DEFER_HOLD_HIST also without RSX_AA_OBJMV_DEFER
+    add_option(SEC_PC, "t_fgholdhist", "Frame Generation: own motion for objects moving every other frame",
+               "Objects the game animates at 30 Hz (doors, machinery, props) kept no motion history on their still frames, "
+               "so each move got the camera's motion and ghosted. This was fixed only with deferred classification on; "
+               "now also with RSX_AA_OBJMV_DEFER=0. Needs Object motion vectors on. Off: old behaviour (also turns the "
+               "deferred-classification hold copy off).",
+               "RSX_AA_OBJMV_DEFER_HOLD_HIST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // port_guest_kick.h: RSX label / REF / flip writes wake parked guest polls (R2_LABEL_KICK)
     add_option(SEC_PC, "t_label_kick", "Wake the game when the renderer signals  (performance, test)",
                "The game often waits for the renderer to reach a marker (for example the end of the previous frame) "
