@@ -841,7 +841,7 @@ If you hit a problem, let me know how to reproduce it, and if you can, send the 
 - With DLSS, blob shadows under moving pickups can still trail a little, and some foliage and wire fences can still shimmer.
 - Heavy fights are CPU-bound (high 30s in the biggest ones on a mid-range CPU). Frame Generation (launcher → Upscaling & Frame Gen) can help here.
 - **Frame Generation is experimental** (DLSS on RTX 40/50, FSR 3 elsewhere; off by default). Known artifacts: jitter on grass / vegetation and around doors and entrances, some ghosting, HUD or menu artifacts; fixes are planned for an upcoming hot patch. Reports are welcome.
-- **Changing Frame Generation in-game** can double the sound and then leave constant static. Change it in the launcher, or restart the game after changing it.
+- **Changing Frame Generation in-game** takes effect the next time the game starts (the menu row is marked so); nothing changes mid-game. The doubled sound and constant static reported after changing it in 0.2.0 came from the PC menu pausing the game, not from Frame Generation, and are fixed since 0.3.0 (`PORT_AUDIO_PAUSE_FREEZE`, `PORT_AUDIO_FOCUS_REPRIME`). If you still hear it, please report it with `logs\run.log`.
 - Exclusive fullscreen can give black F12 screenshots. Use borderless.
 - Some streaming sound/dialogue files that the EU disc doesn't have show "open FAIL" lines in the log. That's harmless.
 
