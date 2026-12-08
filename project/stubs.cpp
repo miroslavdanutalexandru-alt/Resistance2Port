@@ -1420,10 +1420,11 @@ static void r2_gov_hostwait(int floors, uint64_t ticks)
  * Fixed-refresh pacing (R2_DISPLAY_SYNC) is left alone: its limiter runs just above the refresh so the
  * vsync block, not this hook, holds the frame, and PORT_PACING_ADAPT already steps it down. With a
  * blocking (FIFO) vsync on a display measured as fixed refresh ("[display] VRR effective: no") a frame
- * on time can still wait up to the next refresh inside the game (present back-pressure), so there a miss
+ * on time can still wait up to the next refresh inside the game (present back-pressure; a window at the
+ * refresh rate reads "saturated" and counts as fixed too), so there a miss
  * needs the work to pass the slot by half a refresh; a frame that really missed waits a whole refresh
  * more. With VRR effective, or not measured, FIFO does not hold frames under the refresh: no margin. */
-extern "C" int port_pds_verdict(void);   /* VKPresent.cpp: 2 = fixed refresh measured */
+extern "C" int port_pds_verdict(void);   /* VKPresent.cpp: last window, 2 fixed / 3 saturated (port_display_sync.h) */
 extern "C" int port_pds_verdict_default(void) { return 0; }
 #pragma comment(linker, "/alternatename:port_pds_verdict=port_pds_verdict_default")
 static uint64_t s_pace_exit = 0;
@@ -1445,7 +1446,9 @@ static int r2_pace_lock_div(double eff, double pace_fps, uint64_t frame_end, int
         const char* v = getenv("RSX_VSYNC");
         fifo = v && _stricmp(v, "adaptive") && atoi(v) > 0;
     }
-    const double vs_margin = fifo && port_pds_verdict() == 2 ? 0.5 * 79800000.0 / r2_display_refresh_hz() : 0.0;
+    /* 2 FIXED, 3 SATURATED (presents at >= 90% of the refresh: a fixed display held at its rate reads so) */
+    const int pv = port_pds_verdict();
+    const double vs_margin = fifo && (pv == 2 || pv == 3) ? 0.5 * 79800000.0 / r2_display_refresh_hz() : 0.0;
     int kmax = (int)(eff / 29.5);
     if (kmax < 1) kmax = 1;
     if (eff != last_eff) { last_eff = eff; k = 1; miss = 0; fit = 0; }
