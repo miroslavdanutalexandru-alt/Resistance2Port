@@ -33821,10 +33821,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..32f60fe
+index 0000000..94d8f8c
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13583 @@
+@@ -0,0 +1,13712 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -33901,6 +33901,13 @@ index 0000000..32f60fe
 +extern bool g_r2_trace_now;
 +
 +namespace vk { bool r2_vprun_fast_active(); } // VKDraw.cpp (RSX_VPRUN_FAST)
++
++// PORT_MBLUR: motion blur strength (percent; 0 = off). r2_mblur_set: the in-game remaster menu
++static std::atomic<int> g_r2_mblur{ [] { const char* e = std::getenv("PORT_MBLUR"); return e && *e ? std::clamp(std::atoi(e), 0, 100) : 0; }() };
++int vk::r2_mblur_get() { return g_r2_mblur.load(std::memory_order_relaxed); }
++void vk::r2_mblur_set(int pct) { g_r2_mblur.store(std::clamp(pct, 0, 100), std::memory_order_relaxed); }
++extern "C" void port_mblur_set(int pct) { vk::r2_mblur_set(pct); }
++extern "C" int port_mblur_get() { return vk::r2_mblur_get(); }
 +
 +// R2PORT (issue #10/#23): the object motion pipelines built on their worker threads go through r2preload::driver_call:
 +// serialised with the game's pipelines on AMD (PORT_PIPE_SERIAL), SEH-guarded, named in the crash breadcrumb
@@ -36157,6 +36164,99 @@ index 0000000..32f60fe
 +		}
 +	};
 +
++	// PORT_MBLUR (remaster option, off by default): camera / object motion blur from the upscaler's motion vectors, applied
++	// to the upscaled scene before the merge into the scene colour target (so before post-processing and the HUD). Taps
++	// along the motion toward the previous position; first-person weapon pixels (raw depth below the threshold: the
++	// game draws it with depth range 0..0.2) are neither blurred nor smeared into their neighbours.
++	struct r2aa_mblur_pass : compute_task
++	{
++		const vk::image_view* in_result = nullptr;
++		const vk::image_view* out_blur = nullptr;
++		const vk::image_view* in_mv = nullptr;
++		const vk::image_view* in_depth = nullptr;
++		std::unique_ptr<vk::sampler> m_linear, m_nearest;
++
++		r2aa_mblur_pass()
++		{
++			m_src =
++				"#version 450\n"
++				"layout(local_size_x = 8, local_size_y = 8) in;\n"
++				"layout(set=0, binding=0) uniform sampler2D ResultIn;\n"
++				"layout(set=0, binding=1, rgba16f) uniform writeonly image2D BlurOut;\n"
++				"layout(set=0, binding=2) uniform sampler2D MvIn;\n"
++				"layout(set=0, binding=3) uniform sampler2D DepthIn;\n"
++				// opts: output size, strength (fraction of the frame's motion), longest blur (output px);
++				// opts2: render / output, motion vector scale (UV -> render px); opts3: depth inverted, weapon depth, taps
++				"layout(push_constant) uniform PC { vec4 opts; vec4 opts2; vec4 opts3; };\n"
++				"float raw_depth(ivec2 q) { float d = texelFetch(DepthIn, q, 0).r; return opts3.x > 0.5 ? 1.0 - d : d; }\n"
++				"void main()\n"
++				"{\n"
++				"	ivec2 p = ivec2(gl_GlobalInvocationID.xy);\n"
++				"	if (p.x >= int(opts.x) || p.y >= int(opts.y)) return;\n"
++				"	ivec2 rmx = ivec2(opts2.xy * opts.xy + 0.5) - 1;\n"
++				"	ivec2 q = min(ivec2((vec2(p) + 0.5) * opts2.xy), rmx);\n"
++				"	vec4 c = texelFetch(ResultIn, p, 0);\n"
++				"	vec2 v = texelFetch(MvIn, q, 0).rg * opts2.zw / opts2.xy * opts.z;\n"
++				"	float len = length(v);\n"
++				"	if (!(len > 0.5) || raw_depth(q) < opts3.y) { imageStore(BlurOut, p, c); return; }\n"
++				"	if (len > opts.w) v *= opts.w / len;\n"
++				"	int n = int(opts3.z);\n"
++				"	vec3 acc = c.rgb; float wsum = 1.0;\n"
++				"	for (int i = 0; i < n; ++i)\n"
++				"	{\n"
++				"		vec2 sp = vec2(p) + 0.5 + v * ((float(i) + 0.5) / float(n) - 0.5);\n"
++				// ResultIn can be a larger reused context (RSX_AA_DYNRES / peak): the picture is its top-left ow x oh
++				"		sp = clamp(sp, vec2(0.5), opts.xy - 0.5);\n"
++				"		ivec2 tq = clamp(ivec2(sp * opts2.xy), ivec2(0), rmx);\n"
++				"		if (raw_depth(tq) < opts3.y) continue;\n"
++				"		vec3 t = textureLod(ResultIn, sp / vec2(textureSize(ResultIn, 0)), 0.0).rgb;\n"
++				"		if (any(isnan(t)) || any(isinf(t))) continue;\n"
++				"		acc += t; wsum += 1.0;\n"
++				"	}\n"
++				"	imageStore(BlurOut, p, vec4(acc / wsum, c.a));\n"
++				"}\n";
++			ssbo_count = 0;
++			use_push_constants = true;
++			push_constants_size = 48;
++			create();
++		}
++
++		std::vector<glsl::program_input> get_inputs() override
++		{
++			auto result = compute_task::get_inputs();
++			const char* names[] = { "ResultIn", "BlurOut", "MvIn", "DepthIn" };
++			for (u32 i = 0; i < 4; ++i)
++				result.push_back(glsl::program_input::make(::glsl::program_domain::glsl_compute_program, names[i],
++					i == 1 ? vk::glsl::input_type_storage_texture : vk::glsl::input_type_texture, 0, i));
++			return result;
++		}
++
++		void bind_resources(const vk::command_buffer&) override
++		{
++			if (!m_linear)
++			{
++				const auto dev = vk::get_current_renderer();
++				m_linear = std::make_unique<vk::sampler>(*dev,
++					VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
++					VK_FALSE, 0.f, 1.f, 0.f, 0.f, VK_FILTER_LINEAR, VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK);
++				m_nearest = std::make_unique<vk::sampler>(*dev,
++					VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
++					VK_FALSE, 0.f, 1.f, 0.f, 0.f, VK_FILTER_NEAREST, VK_FILTER_NEAREST, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK);
++			}
++			m_program->bind_uniform({ *in_result, *m_linear }, 0, 0);
++			m_program->bind_uniform({ *out_blur }, 0, 1);
++			m_program->bind_uniform({ *in_mv, *m_nearest }, 0, 2);
++			m_program->bind_uniform({ *in_depth, *m_nearest }, 0, 3);
++		}
++
++		void run(const vk::command_buffer& cmd, const float* constants, u32 w, u32 h)
++		{
++			if (!m_program) load_program(cmd);
++			vkCmdPushConstants(cmd, m_program->layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push_constants_size, constants);
++			compute_task::run(cmd, (w + 7) / 8, (h + 7) / 8, 1);
++		}
++	};
++
 +	// RSX_AA_MV_CONFIDENCE: a 64 x 36 grid of this frame's depth reprojected with the candidate camera transform T and
 +	// with no motion; counts (per ring slot: stamp, valid samples, deviating with T, deviating with no motion) against the
 +	// previous frame's depth 3x3 range, read back by the CPU a few frames later (r2aa_run)
@@ -37255,6 +37355,7 @@ index 0000000..32f60fe
 +		bool res_inverted = false;
 +		bool need_reset = true;
 +		std::unique_ptr<vk::viewable_image> color, depth, mv, out, final_img, depth_prev, mask;
++		std::unique_ptr<vk::viewable_image> mblur; // PORT_MBLUR: the blurred upscaler output (made on first use)
 +		std::unique_ptr<vk::viewable_image> ahist[2]; // RSX_AA_ALPHA_TEMPORAL: output-res glow mask history (ping-pong)
 +		u32 ahist_idx = 0, ahist_w = 0, ahist_h = 0, ahist_frame = 0;
 +		bool ahist_valid = false;
@@ -42666,7 +42767,7 @@ index 0000000..32f60fe
 +	}
 +	auto dispose = [](std::unique_ptr<vk::viewable_image>& img) { if (img) vk::get_resource_manager()->dispose(img); };
 +	dispose(st.color); dispose(st.depth); dispose(st.mv); dispose(st.out); dispose(st.final_img); dispose(st.depth_prev); dispose(st.mask);
-+	dispose(st.ahist[0]); dispose(st.ahist[1]);
++	dispose(st.ahist[0]); dispose(st.ahist[1]); dispose(st.mblur);
 +	if (r2cfg().phases_feat && rw && rh)
 +	{
 +		// RSX_AA_PHASES_FEATURE: NVIDIA's rule, 8 x (output pixels / input pixels), never below the configured count
@@ -45806,6 +45907,34 @@ index 0000000..32f60fe
 +
 +	// 3. Result (+ original alpha) -> scene colour target
 +	st.out->change_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
++	vk::viewable_image* result_img = st.out.get();
++	// PORT_MBLUR: motion blur on the upscaled scene, before post-processing and the HUD (off, cuts / resets: nothing runs)
++	if (const int mb = vk::r2_mblur_get(); mb > 0 && r2cfg().view == 0 && !fg_reset) [[unlikely]]
++	{
++		if (!st.mblur || st.mblur->width() != ow || st.mblur->height() != oh)
++		{
++			if (st.mblur) vk::get_resource_manager()->dispose(st.mblur);
++			st.mblur = make_image(VK_FORMAT_R16G16B16A16_SFLOAT, ow, oh, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
++		}
++		st.mblur->change_layout(cmd, VK_IMAGE_LAYOUT_GENERAL);
++		static const float mb_weapon = []
++		{
++			const char* e = std::getenv("PORT_MBLUR_WEAPON_DEPTH");
++			return e && *e ? std::clamp(static_cast<float>(std::atof(e)), 0.f, 1.f) : 0.2f;
++		}();
++		const float bpc[12] = { static_cast<float>(ow), static_cast<float>(oh), mb / 100.f, 0.05f * static_cast<float>(ow),
++			static_cast<float>(rw) / ow, static_cast<float>(rh) / oh, st.vw, st.vh,
++			st.inverted ? 1.f : 0.f, mb_weapon, mb >= 75 ? 12.f : 8.f, 0.f };
++		auto blur = vk::get_compute_task<vk::r2aa_mblur_pass>();
++		blur->in_result = plain_view(st.out.get());
++		blur->out_blur = plain_view(st.mblur.get());
++		blur->in_mv = plain_view(st.mv.get());
++		blur->in_depth = plain_view(st.depth_prev.get()); // this frame's depth (swapped above)
++		blur->run(cmd, bpc, ow, oh);
++		vk::insert_global_memory_barrier(cmd);
++		st.mblur->change_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
++		result_img = st.mblur.get();
++	}
 +	st.final_img->change_layout(cmd, VK_IMAGE_LAYOUT_GENERAL);
 +	// RSX_AA_ALPHA_TEMPORAL: read last frame's glow-mask history, write this frame's (no history after a reset)
 +	auto* ah_in = st.ahist[st.ahist_idx].get();
@@ -45819,7 +45948,7 @@ index 0000000..32f60fe
 +	if (half)
 +	{
 +		auto merge = vk::get_compute_task<vk::r2aa_merge_pass<true>>();
-+		merge->in_result = plain_view(st.out.get());
++		merge->in_result = plain_view(result_img);
 +		merge->in_orig = plain_view(st.color.get());
 +		merge->out_final = plain_view(st.final_img.get());
 +		merge->in_mv = plain_view(st.mv.get());
@@ -45833,7 +45962,7 @@ index 0000000..32f60fe
 +	else
 +	{
 +		auto merge = vk::get_compute_task<vk::r2aa_merge_pass<false>>();
-+		merge->in_result = plain_view(st.out.get());
++		merge->in_result = plain_view(result_img);
 +		merge->in_orig = plain_view(st.color.get());
 +		merge->out_final = plain_view(st.final_img.get());
 +		merge->in_mv = plain_view(st.mv.get());
@@ -47410,10 +47539,10 @@ index 0000000..32f60fe
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.h b/rpcs3/Emu/RSX/VK/VKR2Upscaler.h
 new file mode 100644
-index 0000000..caa3dc0
+index 0000000..7f599e6
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.h
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,86 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +// Temporal anti-aliasing of the 3D scene with AMD FSR 3.1 (FidelityFX API, amd_fidelityfx_vk.dll) or
 +// NVIDIA DLAA (r2_dlss.dll, NGX) or Intel XeSS (libxess.dll, VKR2XeSS.cpp). Enabled by RSX_FSR=1 (FSR 3.1) /
@@ -47433,6 +47562,11 @@ index 0000000..caa3dc0
 +
 +	// 0 off, 1 FSR 3.1, 2 DLAA, 4 Intel XeSS (from RSX_FSR)
 +	int r2aa_mode();
++
++	// PORT_MBLUR (remaster option): motion blur strength in percent of the frame's motion, 0 = off (the default). Read
++	// every upscaler run, so the in-game remaster menu can change it live. Needs the temporal upscaler (its motion vectors).
++	int r2_mblur_get();
++	void r2_mblur_set(int pct);
 +
 +	// VKFragmentProgram.cpp, for programs using RPCS3's alpha-to-coverage emulation: true = emit the stable 0.5
 +	// threshold instead of the screen-fixed noise (RSX_AA_A2C=stable with RSX_FSR on; false otherwise)
