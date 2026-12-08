@@ -13,7 +13,9 @@
 //
 // Lines: game fps and frame time (avg / worst over the last 0.5 s, from the game's frame
 // limiter), RSX (GPU-side) frames per second, draws per frame and the average CPU time per draw
-// (the RPCS3 renderer's r2prof counters, switched on only while the overlay is shown).
+// (the RPCS3 renderer's r2prof counters, switched on only while the overlay is shown), and with NVIDIA
+// Reflex on (latency markers, no frame generation) the PC latency / render submit / GPU render time from
+// the driver's last 64 frame reports (vkGetLatencyTimingsNV), as R1 shows it.
 //
 // Exports for the in-game PC Options menu: r2pf_overlay_get / r2pf_overlay_set,
 // r2pf_toast(title, text, badge) (queued, 5 s each, top-right),
@@ -48,6 +50,7 @@ extern "C" void* g_kbm_hwnd;                                                    
 extern "C" void r2rsx_prof_enable(int on);                                          // r2rsx_bridge.cpp
 extern "C" int r2rsx_prof_sample(double* frames, double* draws_per_frame, double* us_per_draw);
 extern "C" int r2rsx_enabled(void);
+extern "C" int r2pc_latency_stats(double* total_ms, double* render_ms, double* gpu_ms); // VKR2PcExtras.cpp
 
 namespace {
 
@@ -356,6 +359,13 @@ void update_overlay_text(bool fresh)
     if (r2rsx_enabled() && r2rsx_prof_sample(&fr, &dpf, &upd)) {
         swprintf(b, 160, L"\nRSX   %5.1f fps   %4.0f draws/frame   %5.1f us/draw", fr / std::max(dt, 0.05), dpf, upd);
         t += b;
+    }
+    {   // NVIDIA Reflex markers on (VK_NV_low_latency2): PC latency from the driver's frame reports, as R1
+        double lt = 0, lr = 0, lg = 0;
+        if (r2pc_latency_stats(&lt, &lr, &lg)) {
+            swprintf(b, 160, L"\nReflex  latency %5.1f ms   submit %5.2f ms   GPU %5.2f ms", lt, lr, lg);
+            t += b;
+        }
     }
     wcsncpy(s_ov_text, t.c_str(), 511);
     s_ov_text[511] = 0;

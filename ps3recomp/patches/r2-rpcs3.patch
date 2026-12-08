@@ -34223,10 +34223,10 @@ index 0000000..6151dfb
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp b/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp
 new file mode 100644
-index 0000000..11965d5
+index 0000000..aed0e2e
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp
-@@ -0,0 +1,633 @@
+@@ -0,0 +1,680 @@
 +// R2PORT PC extras (not upstream RPCS3): HDR output, colour-blind filter, NVIDIA Reflex.
 +//
 +//  * HDR (R2_HDR=0 / auto / 1 HDR10 / scrgb, R2_HDR_PAPER nits, R2_HDR_PEAK nits, R2_HDR_SAT 0..2;
@@ -34327,12 +34327,14 @@ index 0000000..11965d5
 +		VkSwapchainKHR swapchain = VK_NULL_HANDLE;
 +		bool hdr_metadata_ext = false;
 +		bool low_latency_ext = false;
++		u32 low_latency_spec = 0; // VK_NV_low_latency2 specVersion: 1 = old 4-argument vkGetLatencyTimingsNV
 +		bool anti_lag_ext = false;
 +		VkSemaphore timeline = VK_NULL_HANDLE;
 +		uint64_t value = 0;
 +		PFN_vkSetLatencySleepModeNV set_sleep_mode = nullptr;
 +		PFN_vkLatencySleepNV sleep = nullptr;
 +		PFN_vkSetLatencyMarkerNV set_marker = nullptr;
++		PFN_vkGetLatencyTimingsNV get_timings = nullptr; // F3 overlay latency line (r2pc_latency_stats)
 +		PFN_vkAntiLagUpdateAMD anti_lag = nullptr;
 +		PFN_vkWaitSemaphores wait = nullptr;
 +		PFN_vkSetHdrMetadataEXT set_hdr = nullptr;
@@ -34576,6 +34578,41 @@ index 0000000..11965d5
 +	if (kind == 1) lat_sim_start(next);
 +}
 +
++// F3 overlay (r2_pcfeat.cpp), as R1's rfom_reflex_stats: average latency (input sample / simulation start ->
++// GPU render end), render submit time and GPU render time over the driver's last 64 frame reports
++// (vkGetLatencyTimingsNV). Only while the Reflex markers run (s_lat_kind 1); 0 otherwise. Read every 0.5 s
++// by the overlay's UI thread, so nothing is queried while the overlay is hidden.
++extern "C" int r2pc_latency_stats(double* total_ms, double* render_ms, double* gpu_ms)
++{
++	if (s_lat_kind.load(std::memory_order_relaxed) != 1) return 0;
++	static VkLatencyTimingsFrameReportNV rep[64]; // overlay UI thread only
++	u32 got = 0;
++	{
++		std::lock_guard lk(g_pc.mu);
++		if (!g_pc.swapchain || !g_pc.get_timings) return 0;
++		for (auto& r : rep) r = { .sType = VK_STRUCTURE_TYPE_LATENCY_TIMINGS_FRAME_REPORT_NV };
++		VkGetLatencyMarkerInfoNV gi{ .sType = VK_STRUCTURE_TYPE_GET_LATENCY_MARKER_INFO_NV, .timingCount = 64, .pTimings = rep };
++		g_pc.get_timings(g_pc.dev, g_pc.swapchain, &gi);
++		got = std::min<u32>(gi.timingCount, 64);
++	}
++	double tot = 0, ren = 0, gpu = 0;
++	int n = 0;
++	for (u32 i = 0; i < got; i++)
++	{
++		const auto& f = rep[i];
++		if (!f.presentID || !f.simStartTimeUs || f.gpuRenderEndTimeUs <= f.simStartTimeUs) continue;
++		const u64 t0 = f.inputSampleTimeUs && f.inputSampleTimeUs < f.simStartTimeUs + 1000000 ? f.inputSampleTimeUs : f.simStartTimeUs;
++		if (f.gpuRenderEndTimeUs <= t0 || f.gpuRenderEndTimeUs - t0 > 1000000) continue;
++		tot += static_cast<double>(f.gpuRenderEndTimeUs - t0) / 1000.0;
++		if (f.renderSubmitEndTimeUs > f.renderSubmitStartTimeUs) ren += static_cast<double>(f.renderSubmitEndTimeUs - f.renderSubmitStartTimeUs) / 1000.0;
++		if (f.gpuRenderEndTimeUs > f.gpuRenderStartTimeUs && f.gpuRenderStartTimeUs) gpu += static_cast<double>(f.gpuRenderEndTimeUs - f.gpuRenderStartTimeUs) / 1000.0;
++		n++;
++	}
++	if (!n) return 0;
++	*total_ms = tot / n; *render_ms = ren / n; *gpu_ms = gpu / n;
++	return 1;
++}
++
 +// RSX thread: 0 = a draw (RENDERSUBMIT_START on the first one of the frame), 1 = just before present, 2 = after it
 +extern "C" void r2pc_latency_render(int ev)
 +{
@@ -34653,6 +34690,11 @@ index 0000000..11965d5
 +			for (const auto& p : props) if (std::strcmp(p.extensionName, name) == 0) return true;
 +			return false;
 +		};
++		auto spec_version = [&](const char* name) -> u32
++		{
++			for (const auto& p : props) if (std::strcmp(p.extensionName, name) == 0) return p.specVersion;
++			return 0;
++		};
 +		auto push = [&](const char* name)
 +		{
 +			for (const char* e : extensions) if (std::strcmp(e, name) == 0) return;
@@ -34674,6 +34716,7 @@ index 0000000..11965d5
 +				if (supported(VK_KHR_PRESENT_ID_EXTENSION_NAME)) push(VK_KHR_PRESENT_ID_EXTENSION_NAME); // listed dependency of low_latency2
 +				vulkan12.timelineSemaphore = VK_TRUE;
 +				g_pc.low_latency_ext = true;
++				g_pc.low_latency_spec = spec_version(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
 +				log("Reflex: VK_NV_low_latency2 enabled%s", reflex_request() == 2 ? " (boost)" : "");
 +			}
 +			else log("Reflex: %sVK_NV_low_latency2 not available (NVIDIA driver 535+ needed); off");
@@ -34760,6 +34803,10 @@ index 0000000..11965d5
 +				g_pc.sleep = reinterpret_cast<PFN_vkLatencySleepNV>(vkGetDeviceProcAddr(dev, "vkLatencySleepNV"));
 +				g_pc.wait = reinterpret_cast<PFN_vkWaitSemaphores>(vkGetDeviceProcAddr(dev, "vkWaitSemaphores"));
 +				g_pc.set_marker = reinterpret_cast<PFN_vkSetLatencyMarkerNV>(vkGetDeviceProcAddr(dev, "vkSetLatencyMarkerNV"));
++				// Revision 1 drivers export the old vkGetLatencyTimingsNV(dev, swapchain, uint32_t* count, info*):
++				// calling it with the revision-2 signature would crash, so no latency line there.
++				g_pc.get_timings = g_pc.low_latency_spec >= 2
++					? reinterpret_cast<PFN_vkGetLatencyTimingsNV>(vkGetDeviceProcAddr(dev, "vkGetLatencyTimingsNV")) : nullptr;
 +			}
 +			if (!g_pc.timeline)
 +			{
