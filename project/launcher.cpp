@@ -209,9 +209,9 @@ static void register_options()
                "The game lowers some detail on its own when a frame takes more than 36.6 ms of processor time "
                "(below about 27 fps) and restores it under 30 ms. Earlier (30 ms) steps in from about 33 fps: on "
                "4-core processors (Ryzen 5 3400G, Core i5 quad-cores) big fights stay smoother and the game's sound "
-               "keeps its speed, with the game's reduced detail in those moments. Never keeps full detail on fast "
-               "processors.",
-               "R2_GOVERNOR_MS", { {"Original  (36.6 ms)", ""}, {"Earlier  (30 ms, weak CPUs)", "30"}, {"Never", "off"} }, 0);
+               "keeps its speed, with the game's reduced detail in those moments. Never (default) keeps full detail "
+               "and stops lights such as the med bay caustics flickering on and off when a frame runs long.",
+               "R2_GOVERNOR_MS", { {"Never", ""}, {"Original  (36.6 ms)", "orig"}, {"Earlier  (30 ms, weak CPUs)", "30"} }, 0);
     add_option(SEC_GAME_QUALITY, "fov", "Field of view",
                "Widens the view (RPCS3's \"Extended FOV\" patch). Only the 3D camera is widened, so shadows stay "
                "aligned; the arms and weapon keep the original view. Wider views draw more objects (a little CPU time). "

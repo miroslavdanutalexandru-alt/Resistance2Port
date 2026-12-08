@@ -157,9 +157,14 @@ extern "C" void r2_patches_apply(void)
      * -0x7F18). Both constants are read only there (checked over every
      * function that loads this pool). R2_GOVERNOR_MS=<ms> (opt-in, 20..200)
      * moves the threshold; the clear level keeps the game's 0.03/0.0366 ratio.
-     * R2_GOVERNOR_MS=off never cuts. Unset = the game's 36.6 ms. */
+     * R2_GOVERNOR_MS=off never cuts; =orig keeps the game's 36.6 ms. Unset =
+     * off (Alex 2026-12-08): on PC the cut only fires on transient spikes and
+     * makes dynamic lights (med bay caustics) flicker on and off. */
     const char* g = getenv("R2_GOVERNOR_MS");
-    if (g && *g) {
+    if (!g || !*g) g = "off";
+    if (!_stricmp(g, "orig")) {
+        fprintf(stderr, "[patch] CPU-time detail governor: game (36.6 ms)\n");
+    } else {
         const bool off = !_stricmp(g, "off") || !strcmp(g, "0");
         const double ms = off ? 0.0 : atof(g);
         if (!off && (ms < 20.0 || ms > 200.0)) {
