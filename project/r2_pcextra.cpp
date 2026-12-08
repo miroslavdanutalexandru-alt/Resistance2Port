@@ -425,7 +425,7 @@ static DWORD WINAPI discord_thread(LPVOID)
  * Benchmark: inputs on a timeline, then frame times for N seconds */
 struct BenchStep { double at; uint32_t btn; };
 static std::vector<BenchStep> s_bench_steps;
-static int s_bench = 0, s_bench_step = 0, s_bench_state = 0;   /* 0 script, 1 measuring, 2 done, 3 screenshots after the measurement */
+static int s_bench = 0, s_bench_step = 0, s_bench_state = 0;   /* 0 script, 1 measuring, 2 done, 3 screenshots after the measurement, 4 waiting for the last PNG */
 static double s_bench_t0 = 0, s_bench_m0 = 0, s_bench_secs = 60;
 static double s_last_frame = 0;
 static uint32_t btn_named(const std::string& n)
@@ -480,6 +480,8 @@ static std::vector<double> s_bench_shots;
 static size_t s_bench_shot_i = 0;
 static double s_bench_m1 = 0;          /* end of the measurement: the screenshots are timed from here */
 extern "C" void port_bench_shot(const wchar_t* path);   /* the screenshot code: this frame to that PNG */
+extern "C" int port_bench_shot_pending(void);           /* PNGs requested and not yet written */
+static double s_bench_qt = 0;          /* when the benchmark started waiting for the last PNG */
 static void bench_run_begin(void)
 {
     SYSTEMTIME t; GetLocalTime(&t);
@@ -581,10 +583,13 @@ static void bench_tick(HWND game)
     if (!s_bench || s_bench_state == 2) return;
     if (s_bench_state == 3) {                /* screenshots after the measurement, then done */
         bench_shot_tick();
-        if (s_bench_shot_i >= s_bench_shots.size() || now_s() - s_bench_m1 > 125) {
-            s_bench_state = 2;
-            if (envi("BENCH_QUIT", 1) && game) PostMessageA(game, WM_CLOSE, 0, 0);
-        }
+        if (s_bench_shot_i >= s_bench_shots.size() || now_s() - s_bench_m1 > 125) { s_bench_state = 4; s_bench_qt = now_s(); }
+        return;
+    }
+    if (s_bench_state == 4) {                /* the PNGs are written on another thread: close only once they are on disk (3 s at most) */
+        if (port_bench_shot_pending() > 0 && now_s() - s_bench_qt < 3) return;
+        s_bench_state = 2;
+        if (envi("BENCH_QUIT", 1) && game) PostMessageA(game, WM_CLOSE, 0, 0);
         return;
     }
     const double t = now_s() - s_bench_t0;
