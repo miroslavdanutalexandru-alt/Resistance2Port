@@ -436,6 +436,14 @@ static void register_testing_options()
                "prison switched off and on. On: the pacing wait is not counted, as on the PS3. Off: the old "
                "behaviour.",
                "R2_GOV_HOSTWAIT", on_off0, 0);
+    // r2_patches.cpp r2_lod_fov R2_FOV_LOD_FIX (LOD scale uses the unwidened FOV)
+    add_option(SEC_PC, "t_fov_lod", "Ultrawide / wider FOV: objects keep their detail distance",
+               "With an ultrawide screen (21:9, 32:9) or a wider field of view the port widens the camera, and the "
+               "game's detail levels read that wider angle, so objects switched to their simpler versions and faded "
+               "out nearer than at 16:9 (about 25 % nearer at 21:9). On: the detail-level distances use the game's "
+               "own field of view, as at 16:9; what is drawn and culled is unchanged. No effect at 16:9 with the "
+               "original field of view. Off: the old behaviour.",
+               "R2_FOV_LOD_FIX", on_off0, 0);
     // stubs.cpp r2_pace_lock_div R2_PACE_LOCK (steady 30 fps cadence while a higher target is missed)
     add_option(SEC_PC, "t_pace_lock", "Steady frame pacing when the PC can't hold the frame rate",
                "With the frame rate set above 30 (for example 60) and a scene that needs more than the frame time, "
