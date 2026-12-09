@@ -11,6 +11,12 @@
  *           (only min(guest, records) are compared, as the VK side consumes records by guest draw index).
  * Not modelled (as on the VK side, which takes them from RPCS3): texture units (1A00-1BFF, 1840-187F), the VP ucode,
  * the primitive type. The FP is compared as on the VK side: the record's fp_hash against the ucode at SHADER_PROGRAM.
+ * Viewport / clip / scissor are applied (rev-r2-native-s4): window = ndc * VIEWPORT_SCALE (0A30..0A38) +
+ * VIEWPORT_OFFSET (0A20..0A28), rasterised only inside VIEWPORT_HORIZONTAL / VERTICAL (0A00 / 0A04) intersected with
+ * SCISSOR (08C0 / 08C4), fragments with window z outside CLIP_MIN / CLIP_MAX (0394 / 0398) are clipped. The buffer
+ * samples window space [0, 2048)^2 at 16 x 16 window pixels per sample; the inherited state is a 2048 viewport over it.
+ * Each of these registers is also a per-draw mutation (the record's word, or the inherited state if the record does
+ * not carry it). Not applied: surface clip / window offset (0200-0204 / 02B8), the window origin, w (no perspective).
  * The reference rasteriser is not the RSX: vertex positions and index contents are synthetic hashes of the exact
  * addresses / registers that select them, so a pixel match means every input the draw consumes is identical, not that
  * the RSX would shade these pixels. Real-RSX pixel parity stays with native_replay.ps1 on a capture. */
@@ -29,7 +35,9 @@ extern "C" uint16_t vm_read16(uint64_t a);
 
 namespace {
 
-constexpr int W = 96, H = 96, NREG = 0x10000 / 4, NC = 468;
+/* the buffer samples window space [0, 2048)^2 at one sample per S x S window pixels */
+constexpr int W = 128, H = 128, NREG = 0x10000 / 4, NC = 468;
+constexpr float S = 2048.0f / W;
 
 struct Draw {
     std::vector<uint32_t> reg;                 /* NREG */
@@ -43,6 +51,7 @@ struct Draw {
 struct Img { std::vector<uint32_t> col; std::vector<float> z; Img() : col(W * H, 0), z(W * H, 1.0f) {} };
 
 std::vector<r2nv_ndraw> g_recs;
+uint32_t g_ovr_m = 0, g_ovr_v = 0, g_kt[18] = {}, g_kc[18] = {};   /* a mutation of inherited (RPCS3-side) state for the native draw */
 uint32_t g_frames = 0, g_fail = 0, g_draws = 0, g_native = 0, g_fallback = 0, g_mut = 0, g_mut_caught = 0, g_empty = 0, g_neg = 0, g_neg_caught = 0;
 std::string g_lines;
 
@@ -101,6 +110,15 @@ void raster(const Draw& d, uint32_t fpkey, Img& im)
             }
             idx.push_back(v + bi);
         }
+    /* viewport transform: window = ndc * VIEWPORT_SCALE + VIEWPORT_OFFSET (0A30.. / 0A20..); the raster rectangle is
+       VIEWPORT_HORIZONTAL / VERTICAL (0A00 / 0A04: x | w << 16) intersected with SCISSOR (08C0 / 08C4); window z
+       outside CLIP_MIN / CLIP_MAX (0394 / 0398) is clipped */
+    const float ox = f32(R(0x0A20)), oy = f32(R(0x0A24)), oz = f32(R(0x0A28)), sx = f32(R(0x0A30)), sy = f32(R(0x0A34)), sz = f32(R(0x0A38));
+    const float cmin = f32(R(0x0394)), cmax = f32(R(0x0398));
+    const float rx0 = (float)std::max(R(0x0A00) & 0xFFFF, R(0x08C0) & 0xFFFF),
+                rx1 = (float)std::min((R(0x0A00) & 0xFFFF) + (R(0x0A00) >> 16), (R(0x08C0) & 0xFFFF) + (R(0x08C0) >> 16)),
+                ry0 = (float)std::max(R(0x0A04) & 0xFFFF, R(0x08C4) & 0xFFFF),
+                ry1 = (float)std::min((R(0x0A04) & 0xFFFF) + (R(0x0A04) >> 16), (R(0x08C4) & 0xFFFF) + (R(0x08C4) >> 16));
     auto vtx = [&](uint32_t v, float out[3]) {
         uint32_t s = mix(v * 0x9E3779B1u ^ a0);
         /* the c32..35 transform (the tie VPs' position rows) folded in by its result's bits: the synthetic constants are
@@ -111,9 +129,9 @@ void raster(const Draw& d, uint32_t fpkey, Img& im)
             uint32_t u; memcpy(&u, &q, 4);
             s = mix(s ^ u ^ (uint32_t)r << 28);
         }
-        out[0] = unit(mix(s + 3)) * W;
-        out[1] = unit(mix(s + 4)) * H;
-        out[2] = unit(mix(s + 5));
+        out[0] = ((unit(mix(s + 3)) * 2 - 1) * sx + ox) / S;   /* buffer units */
+        out[1] = ((unit(mix(s + 4)) * 2 - 1) * sy + oy) / S;
+        out[2] = unit(mix(s + 5)) * sz + oz;
     };
     const bool cull = R(0x183C) != 0, ccw = R(0x1834) == 0x901;
     const uint32_t cface = R(0x1830);
@@ -155,14 +173,16 @@ void raster(const Draw& d, uint32_t fpkey, Img& im)
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++) {
                 const float px = x + 0.5f, py = y + 0.5f;
+                if (px * S < rx0 || px * S >= rx1 || py * S < ry0 || py * S >= ry1) continue;
                 float w0 = (v[1][0] - px) * (v[2][1] - py) - (v[2][0] - px) * (v[1][1] - py);
                 float w1 = (v[2][0] - px) * (v[0][1] - py) - (v[0][0] - px) * (v[2][1] - py);
                 float w2 = (v[0][0] - px) * (v[1][1] - py) - (v[1][0] - px) * (v[0][1] - py);
                 if (area < 0) { w0 = -w0; w1 = -w1; w2 = -w2; }
                 if (w0 < 0 || w1 < 0 || w2 < 0) continue;
                 const float aa = std::fabs(area);
-                float z = (w0 * v[0][2] + w1 * v[1][2] + w2 * v[2][2]) / aa + zb;
-                z = std::fmin(1.0f, std::fmax(0.0f, z));
+                float z = (w0 * v[0][2] + w1 * v[1][2] + w2 * v[2][2]) / aa;
+                if (!(z >= cmin && z <= cmax)) continue;
+                z = std::fmin(1.0f, std::fmax(0.0f, z + zb));
                 const int o = y * W + x;
                 uint32_t c = mix(tri + (uint32_t)o * 0x27D4EB2Fu);
                 if (atest && !cmp(afunc, (float)(c >> 24), (float)aref)) continue;
@@ -193,6 +213,11 @@ std::vector<uint32_t> inherited()
 {
     std::vector<uint32_t> reg(NREG, 0);
     reg[0x0324 / 4] = 0x01010101; reg[0x0A74 / 4] = 1; reg[0x0A70 / 4] = 1; reg[0x0A6C / 4] = 0x203;
+    /* a 2048 x 2048 viewport over the whole buffer, scissor 4096 (the RSX reset value), depth range / clip [0, 1] */
+    reg[0x0A00 / 4] = reg[0x0A04 / 4] = 2048u << 16;
+    reg[0x08C0 / 4] = reg[0x08C4 / 4] = 4096u << 16;
+    reg[0x0A20 / 4] = reg[0x0A24 / 4] = reg[0x0A30 / 4] = reg[0x0A34 / 4] = 0x44800000u;   /* 1024.0 */
+    reg[0x0A38 / 4] = reg[0x0398 / 4] = 0x3F800000u;
     return reg;
 }
 
@@ -259,6 +284,7 @@ bool native_draw(const r2nv_ndraw& r, const Draw& g, Draw& d)
     for (uint32_t j = 0; j < r.nc && j < R2NV_MAX_C; j++)
         if (r.cid[j] < NC) for (int l = 0; l < 4; l++) d.c[r.cid[j] * 4 + l] = r.cv[j][l];
     d.fph = (r.flags & R2NV_D_FPH) != 0; d.fp_hash = r.fp_hash; d.fp_len = r.fp_len;
+    if (g_ovr_m) d.reg[g_ovr_m / 4] = g_ovr_v;
     return true;
 }
 
@@ -326,10 +352,24 @@ bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late,
         for (size_t d = 0; d < n; d++) {
             Draw probe;
             if (!native_draw(recs[d], gd[d], probe) || !recs[d].count) continue;
-            for (int kind = 0; kind < 6; kind++) {
+            for (int kind = 0; kind < 18; kind++) {
                 std::vector<r2nv_ndraw> m = recs;
                 r2nv_ndraw& r = m[d];
                 bool ok = true;
+                const auto P = [&](uint32_t mm) { return probe.reg[mm / 4]; };
+                const auto u32f = [](float f) { uint32_t u; memcpy(&u, &f, 4); return u; };
+                const auto half = [&](uint32_t mm) {   /* the rectangle moved by half its size: its first half drops */
+                    const uint32_t x = P(mm) & 0xFFFF, w = P(mm) >> 16;
+                    return w < 2 ? 0u : (x + w / 2) | (w << 16);
+                };
+                const auto rhalf = [&](uint32_t vm, uint32_t sm) {   /* the scissor starting mid-way through the raster rect */
+                    const uint32_t x0 = std::max(P(vm) & 0xFFFF, P(sm) & 0xFFFF),
+                                   x1 = std::min((P(vm) & 0xFFFF) + (P(vm) >> 16), (P(sm) & 0xFFFF) + (P(sm) >> 16));
+                    return x1 < x0 + 2 ? 0u : ((x0 + x1) / 2) | (4096u << 16);
+                };
+                const float sz = f32(P(0x0A38)), oz = f32(P(0x0A28)), zmid = oz + 0.5f * sz;
+                const bool zvis = P(0x0A74) && P(0x0A70);
+                uint32_t mm = 0, mv = 0;
                 switch (kind) {
                 case 0: r.first += 1; break;   /* + 3 would only drop one triangle and add one: often hidden */
                 case 1: r.count += 30; break;
@@ -342,12 +382,34 @@ bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late,
                     break;
                 }
                 case 5: r.r1738 ^= 0x10; break;
+                /* viewport / clip / scissor: the record's word when it carries the register, else the inherited state */
+                case 6: mm = 0x0A00; mv = half(mm); break;
+                case 7: mm = 0x0A04; mv = half(mm); break;
+                case 8: mm = 0x0A20; mv = u32f(f32(P(mm)) + 0.5f * std::fabs(f32(P(0x0A30)))); break;
+                case 9: mm = 0x0A24; mv = u32f(f32(P(mm)) + 0.5f * std::fabs(f32(P(0x0A34)))); break;
+                case 10: mm = 0x0A30; mv = u32f(f32(P(mm)) * 0.5f); break;
+                case 11: mm = 0x0A34; mv = u32f(f32(P(mm)) * 0.5f); break;
+                case 12: if (zvis) { mm = 0x0A38; mv = u32f(sz * 0.5f); } break;
+                case 13: if (zvis) { mm = 0x0A28; mv = u32f(oz + 0.25f * sz); } break;
+                case 14: if (zmid > f32(P(0x0394)) && zmid < f32(P(0x0398))) { mm = 0x0398; mv = u32f(zmid); } break;
+                case 15: if (zmid > f32(P(0x0394)) && zmid < f32(P(0x0398))) { mm = 0x0394; mv = u32f(zmid); } break;
+                case 16: mm = 0x08C0; mv = rhalf(0x0A00, mm); break;
+                case 17: mm = 0x08C4; mv = rhalf(0x0A04, mm); break;
+                }
+                if (kind >= 6) {
+                    if (!mm || !mv || mv == P(mm) || !std::isfinite(f32(mv)) && (mm >= 0x0A20 || mm < 0x0400)) ok = false;
+                    else {
+                        bool inrec = false;
+                        for (uint32_t j = 0; j < r.nw && j < R2NV_MAX_W; j++) if (r.wm[j] == mm) { r.wv[j] = mv; inrec = true; }
+                        if (!inrec || !r.nw) { g_ovr_m = mm; g_ovr_v = mv; }
+                    }
                 }
                 if (!ok) continue;
                 Img g2, n2;
                 render(gd, m, g2, n2, nullptr, nullptr, d, d + 1);
-                mt++;
-                if (diff(g2, n2)) mc++;
+                g_ovr_m = 0;
+                mt++; g_kt[kind]++;
+                if (diff(g2, n2)) { mc++; g_kc[kind]++; }
                 else {
                     Img g3, n3;
                     render(gd, recs, g3, n3, nullptr, nullptr, d, d + 1);
@@ -381,6 +443,11 @@ bool px_summary(const char* outdir, bool corrupt)
              "record mutations caught %u/%u, frames with no covered pixel %u\n",
              corrupt ? " (NEGATIVE CONTROL: first native record first + 1)" : "", g_frames, g_draws, g_native, g_fallback, g_fail, g_mut_caught, g_mut, g_empty);
     g_lines += t;
+    if (!corrupt) {
+        std::string ks = "record mutations by kind (first, count, 1834, constant, vertex array, 1738, 0A00, 0A04, 0A20, 0A24, 0A30, 0A34, 0A38, 0A28, 0398, 0394, 08C0, 08C4):";
+        for (int i = 0; i < 18; i++) ks += " " + std::to_string(g_kc[i]) + "/" + std::to_string(g_kt[i]);
+        ks += "\n"; g_lines += ks; fputs(ks.c_str(), stdout);
+    }
     if (corrupt) { snprintf(t, sizeof t, "negative control: corrupted frames showing a pixel diff %u/%u\n", g_neg_caught, g_neg); g_lines += t; fputs(t, stdout); }
     if (FILE* f = fopen((std::string(outdir) + "\\pixels.txt").c_str(), "w")) { fputs(g_lines.c_str(), f); fclose(f); }
     fputs(t, stdout);
