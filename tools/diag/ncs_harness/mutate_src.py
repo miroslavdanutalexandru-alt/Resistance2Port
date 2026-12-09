@@ -26,7 +26,10 @@ bat = os.path.join(gen, 'mut_build.bat')
 with open(bat, 'w') as f:
     f.write(f'@call "{root}\\tools\\toolchain_env.bat" >nul\ncd /d "{gen}"\n'
             f'clang-cl {flags} {inc} /c "{msrc}\\r2_native.cpp" /Fo"{gen}\\mut_r2n.obj" || exit /b 1\n'
-            f'clang-cl /nologo "{gen}\\ncs_harness.obj" "{gen}\\mut_r2n.obj" "{gen}\\lifted.obj" /Fe"{gen}\\mut.exe" || exit /b 1\n')
+            f'clang-cl /nologo "{gen}\\ncs_harness.obj" "{gen}\\mut_r2n.obj" "{gen}\\lifted.obj"'
+            + ''.join(f' "{gen}\\{o}"' for o in ('r2_native_verify.obj', 'pixel_replay.obj')
+                      if os.path.isfile(os.path.join(gen, o)))
+            + f' /Fe"{gen}\\mut.exe" || exit /b 1\n')
 
 
 def parse(path):
