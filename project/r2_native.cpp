@@ -951,6 +951,9 @@ void s2_run(ppu_context* ctx, uint32_t kind, uint32_t bucket, uint32_t opd, uint
     fflush(g_ncs.f);
 }
 
+#include "r2_native_shadow.inc"   /* slice 3: tie shadow buckets 0x45 / 0x46 / 0x47 (s3_run) */
+#include "r2_native_ties.inc"     /* remaining ties 0x22 / 0x23 / 0x27 (t_run) */
+
 } // namespace
 
 #include "r2_native_sky.cpp"     /* NATIVE_RE §13: sky 0x1A-0x1F (shadow token model) */
@@ -975,6 +978,12 @@ extern "C" void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint
             else if (emitter == 0x0066E324u) s2_run(ctx, 0x14, bucket, opd, fseq, fd_frame, seq);
             else if (emitter == 0x00671B88u) s2_run(ctx, 0x34, bucket, opd, fseq, fd_frame, seq);
             else if (emitter == 0x0066D830u) s2_run(ctx, 0x35, bucket, opd, fseq, fd_frame, seq);
+            else if (emitter == 0x00668E18u) s3_run(ctx, 0x45, bucket, opd, fseq, fd_frame, seq);
+            else if (emitter == 0x0066F764u) s3_run(ctx, 0x46, bucket, opd, fseq, fd_frame, seq);
+            else if (emitter == 0x0066CD88u) s3_run(ctx, 0x47, bucket, opd, fseq, fd_frame, seq);
+            else if (emitter == 0x006703D0u) t_run(ctx, 0x22, bucket, opd, fseq, fd_frame, seq);
+            else if (emitter == 0x0066DD88u) t_run(ctx, 0x23, bucket, opd, fseq, fd_frame, seq);
+            else if (emitter == 0x006688ACu) t_run(ctx, 0x27, bucket, opd, fseq, fd_frame, seq);
             else if (emitter == 0x0065A480u || emitter == 0x0065AD24u || emitter == 0x0065A858u || emitter == 0x0065B15Cu) sky_run(ctx, bucket, opd, fseq, fd_frame, seq);
             else if (emitter == 0x00658E08u) fixed_run(ctx, bucket, opd, fseq, fd_frame, seq);
         }

@@ -1,86 +1,79 @@
-"""Mutation runner for the misc token models (NATIVE_RE 13). Each mutation is one exact text replacement in a project
-source; the harness (r2_native.obj + link only; lifted.obj from the last run_harness.ps1) is rebuilt, run, and judged
-by word_oracle.py and strict_cover.py. Caught = any of them fails. The source is restored after every mutation.
-usage: mutate.py <mutations.txt> [oracle dir]
-mutations.txt: blocks of 'file|label' / old line(s) / '=>' / new line(s) / '----'"""
-import os
-import shutil
-import subprocess
-import sys
+"""Mutation check for the offline NCS harness (NATIVE_PUSH): break one emitted token field at a time in out\\ncs_f*.txt
+and require word_oracle.py to reject the frame. Per frame and per field key (register, constant, vpw, draw range), the
+mutated draw is the last one where that key's value changed (draw 0 if it never did), so per-record and on-change
+emission are both exercised.
+usage: mutate.py <word_oracle.py> <out dir> <scratch dir> [--frames 3,4,...]"""
+import os, re, shutil, subprocess, sys
 
-here = os.path.dirname(os.path.abspath(__file__))
-root = os.path.abspath(os.path.join(here, '..', '..', '..'))
-gen, out = os.path.join(here, 'gen'), os.path.join(here, 'mut_out')
-oracle = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, '..', 'r2-native-oracle', 'tools', 'diag')
-inc = f'-I"{root}\\recompiled" -I"{root}\\project" -I"{root}\\ps3recomp\\runtime\\ppu" -I"{root}\\ps3recomp\\include"'
-flags = ('/nologo /O1 /EHsc -std:c++20 -MD -fno-strict-aliasing -fwrapv /GS- -w -DNDEBUG -DPPU_NO_INLINE_LOADS '
-         '-DPPU_NO_INLINE_STORES')
-bat = os.path.join(gen, 'mut_build.bat')
-with open(bat, 'w') as f:
-    f.write(f'@call "{root}\\tools\\toolchain_env.bat" >nul\ncd /d "{gen}"\n'
-            f'clang-cl {flags} {inc} /c "{root}\\project\\r2_native.cpp" /Fo"{gen}\\mut_r2n.obj" || exit /b 1\n'
-            f'clang-cl /nologo "{gen}\\ncs_harness.obj" "{gen}\\mut_r2n.obj" "{gen}\\lifted.obj" /Fe"{gen}\\mut.exe" || exit /b 1\n')
+def flip(key, val):
+    if key == 'draw':        # draw=PP:I:first+count[,...]: shift the first range's count
+        m = re.match(r'(.*?\+)(\d+)(.*)', val)
+        return m.group(1) + str(int(m.group(2)) + 1) + m.group(3)
+    if key == 'vpw':
+        n, h = val.split(':')
+        return n + ':' + '%08X' % (int(h, 16) ^ 1)
+    parts = val.split(',')
+    parts[0] = '%08X' % (int(parts[0], 16) ^ 0x10)
+    return ','.join(parts)
 
+def main():
+    oracle, out, scratch = sys.argv[1:4]
+    if not os.path.isfile(oracle):
+        sys.exit('oracle not found: ' + oracle)
+    frames = None
+    if '--frames' in sys.argv:
+        frames = {int(x) for x in sys.argv[sys.argv.index('--frames') + 1].split(',')}
+    os.makedirs(scratch, exist_ok=True)
+    total = caught = 0
+    missed = []
 
-def parse(path):
-    muts, cur, side = [], None, None
-    for line in open(path, encoding='utf-8').read().split('\n'):
-        if cur is None:
-            if line.strip():
-                fn, label = line.split('|', 1)
-                cur, side = {'file': fn.strip(), 'label': label.strip(), 'old': [], 'new': []}, 'old'
+    def judge(k, name, text):
+        for f in os.listdir(scratch):
+            os.remove(os.path.join(scratch, f))
+        shutil.copy(os.path.join(out, 'fifodiff_f%s.bin' % k), scratch)
+        open(os.path.join(scratch, name), 'w').write(text)
+        return subprocess.run([sys.executable, oracle, scratch, '--out', os.path.join(scratch, 'r.txt')],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    for name in sorted(os.listdir(out)):
+        m = re.match(r'ncs_f(\d+)\.txt$', name)
+        if not m or (frames is not None and int(m.group(1)) not in frames):
             continue
-        if line == '=>':
-            side = 'new'
-        elif line == '----':
-            muts.append(cur)
-            cur = None
-        else:
-            cur[side].append(line)
-    return muts
+        k = m.group(1)
+        lines = open(os.path.join(out, name)).read().splitlines()
+        if judge(k, name, '\n'.join(lines) + '\n'):
+            sys.exit('baseline frame %s does not pass the oracle' % k)
+        dl = [i for i, l in enumerate(lines) if l.startswith('d ')]
+        # TRUNC (the callback stopped early): only the draws present in the FIFO are judged, mutate within those
+        t = re.search(r'\| (\d+)/(\d+) \|.*TRUNC', open(os.path.join(scratch, 'r.txt')).read())
+        if t:
+            dl = dl[:int(t.group(2))]
+        last = {}
+        prev = {}
+        for i in dl:
+            for t in lines[i].split()[2:]:
+                if '=' not in t:
+                    continue
+                key, val = t.split('=', 1)
+                if key == 'unp':
+                    continue
+                if prev.get(key) != val or key not in last:
+                    last[key] = i
+                prev[key] = val
+        for key, i in sorted(last.items()):
+            toks = lines[i].split(' ')
+            for j, t in enumerate(toks):
+                if t.startswith(key + '='):
+                    toks[j] = key + '=' + flip(key, t.split('=', 1)[1])
+            mut = list(lines); mut[i] = ' '.join(toks)
+            total += 1
+            if judge(k, name, '\n'.join(mut) + '\n'):
+                caught += 1
+            else:
+                missed.append('f%s %s (draw line %d)' % (k, key, dl.index(i)))
+    for x in missed:
+        print('MISSED', x)
+    print('mutations caught %d / %d' % (caught, total))
+    return 0 if caught == total else 1
 
-
-def run_once():
-    if subprocess.run(['cmd', '/c', bat], capture_output=True, text=True).returncode:
-        return 'build failed'
-    shutil.rmtree(out, ignore_errors=True)
-    os.makedirs(out)
-    env = dict(os.environ, R2_NATIVE='shadow')
-    env.pop('R2_NATIVE_EMIT', None)
-    h = subprocess.run([os.path.join(gen, 'mut.exe'), out], capture_output=True, text=True, env=env).returncode
-    emo = os.path.join(gen, 'mut_emit')
-    shutil.rmtree(emo, ignore_errors=True)
-    os.makedirs(emo)
-    e = subprocess.run([os.path.join(gen, 'mut.exe'), emo], capture_output=True, text=True,
-                       env=dict(env, R2_NATIVE_EMIT='1'))
-    h |= e.returncode
-    o = subprocess.run([sys.executable, os.path.join(oracle, 'word_oracle.py'), out], capture_output=True, text=True)
-    s = subprocess.run([sys.executable, os.path.join(here, 'strict_cover.py'), out, oracle, '400'],
-                       capture_output=True, text=True)
-    why = [w for w, c in (('harness', h), ('oracle', o.returncode), ('strict', s.returncode)) if c]
-    first = next((ln for ln in o.stdout.split('\n') if 'FAIL' in ln), '') or next(
-        (ln for ln in s.stdout.split('\n') if 'untokened' in ln), '') or next(
-        (ln for ln in e.stderr.split('\n') if ln.startswith('harness:')), '')
-    return ('CAUGHT by ' + '+'.join(why) + ': ' + first.strip()[:160]) if why else 'SURVIVED'
-
-
-muts = parse(sys.argv[1])
-print('baseline:', run_once())
-caught = 0
-for m in muts:
-    path = os.path.join(root, m['file'])
-    src = open(path, encoding='utf-8', newline='').read()
-    old, new = '\n'.join(m['old']), '\n'.join(m['new'])
-    if src.count(old) != 1 and '\r\n' in src:
-        old, new = old.replace('\n', '\r\n'), new.replace('\n', '\r\n')
-    if src.count(old) != 1:
-        print(f'{m["label"]}: SKIP (old text found {src.count(old)} times)')
-        continue
-    try:
-        open(path, 'w', encoding='utf-8', newline='').write(src.replace(old, new))
-        r = run_once()
-    finally:
-        open(path, 'w', encoding='utf-8', newline='').write(src)
-    caught += r.startswith('CAUGHT')
-    print(f'{m["label"]}: {r}', flush=True)
-print(f'mutations caught: {caught}/{len(muts)}')
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1153,6 +1153,12 @@ static void register_testing_options()
                "Every frame over 25 ms writes a [hitch] line to logs\\run.log with where the time went, plus 5-second "
                "summaries (also the occlusion and SPU-wait lines). Off: no hitch lines.",
                "PORT_HITCH_LOG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    add_option(SEC_PC, "t_perf_diag", "Performance diagnostic run (one switch)",
+               "Turns on all the logs needed for a performance report at once: hitch and spike lines with where the "
+               "game waited, SPU job timing, the renderer profiler, GPU time and the frame-time report. Play 3-5 "
+               "minutes in a busy spot, then send logs\\run.log and the frametimes file. Costs a little speed. "
+               "Off: no extra logs.",
+               "PORT_PERF_DIAG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
     add_option(SEC_PC, "t_log_keep_prev", "Keep the previous game log",
                "When the game starts, the last game's logs\\run.log is renamed to logs\\run_prev.log instead of being "
                "overwritten, so two test runs in a row both keep their log (a bug report packs both). Writes no "
@@ -1369,7 +1375,7 @@ static void register_pc_options()
                "that does (144 -> 120 Hz) while the game has focus. Not needed with G-Sync / FreeSync. Experimental: the screen goes black on every switch, which also happens when you alt-tab.",
                "PORT_REFRESH_SWITCH", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "overlay", "Performance overlay",
-               "Frame rate, frame time and GPU draw statistics in a corner of the game window. F3 shows or hides it "
+               "Frame rate, frame time and GPU draw statistics (with NVIDIA Reflex on: PC latency too) in a corner of the game window. F3 shows or hides it "
                "in game. Not visible in exclusive fullscreen.",
                "R2_OVERLAY", { {"Off  (F3 shows it)", ""}, {"On at start", "1"}, {"Disabled  (F3 does nothing)", "0"} }, 0);
     add_option(SEC_PC, "ovgraph", "Frame-time graph",
