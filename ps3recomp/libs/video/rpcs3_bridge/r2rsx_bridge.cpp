@@ -870,12 +870,13 @@ namespace
 				dx(r2prof::fbb_keep_depth) / fr, dx(r2prof::fbb_keep_color) / fr);
 			const double vpc = std::max(dx(r2prof::mm_vp_calls), 1.0);
 			bp("[r2rsx-prof]   texture cache: mutex wait %.2f ms/f, invalidations %.1f/f (%.2f ms/f), sections unprotected %.1f/f, relocks %.1f/f, fresh locks %.1f/f | "
-				"VirtualProtect: %.1f/f, %.2f ms/f (%.1f us each, %.1f pages each), in fb-bind %.1f/f (%.2f ms/f), skipped same-prot (R2_MM_SKIPSAME) %.1f/f | "
+				"VirtualProtect: %.1f/f, %.2f ms/f (%.1f us each, %.1f pages each), in fb-bind %.1f/f (%.2f ms/f), skipped same-prot (R2_MM_SKIPSAME) %.1f/f, "
+				"first page already in target %.1f/f | "
 				"mm queue lock wait %.2f ms/f, Offloader mm flushes %.1f/f\n",
 				dx(r2prof::tc_mutex_wait_ns) / ms, dx(r2prof::tc_inval_calls) / fr, dx(r2prof::tc_inval_ns) / ms, dx(r2prof::tc_unprotected) / fr,
 				dx(r2prof::tc_relock) / fr, dx(r2prof::tc_fresh_lock) / fr,
 				dx(r2prof::mm_vp_calls) / fr, dx(r2prof::mm_vp_ns) / ms, dx(r2prof::mm_vp_ns) / 1000.0 / vpc, dx(r2prof::mm_vp_pages) / vpc,
-				dx(r2prof::mm_vp_fbb_calls) / fr, dx(r2prof::mm_vp_fbb_ns) / ms, dx(r2prof::mm_vp_skipped) / fr,
+				dx(r2prof::mm_vp_fbb_calls) / fr, dx(r2prof::mm_vp_fbb_ns) / ms, dx(r2prof::mm_vp_skipped) / fr, dx(r2prof::mm_vp_oldsame) / fr,
 				dx(r2prof::mm_qlock_wait_ns) / ms, dx(r2prof::mm_offload_flushes) / fr);
 			const double xf_ns = dx(r2prof::prog_xform_ns), fc_ns = dx(r2prof::prog_fconst_ns), env_ns = dx(r2prof::prog_env_ns);
 			bp("[r2rsx-prof]   flip: frame limiter sleep %.2f ms/f (idle), present %.2f ms/f, ZCULL labels carried over flip %.1f/f (R2_ZCULL_FLIP_LAG) | "
@@ -914,11 +915,13 @@ namespace
 			// Round-6: flip cmd split (self ms/f; limiter and present are listed on the flip: line), ZCULL reads by wait
 			const double zrw = std::max(dx(r2prof::zc_read_wait), 1.0);
 			bp("[r2rsx-prof]   flip cmd ms/f: %.2f = label drain/ZCULL poll %.2f + reset (ZCULL state) %.2f + frame end %.2f + emu flip %.2f + rest %.2f | "
-				"ZCULL reads /f: no-wait %.1f, waited %.1f (%.2f ms/f, %.0f us each), by update %.1f, forced %.1f (R2_ZCULL_NOWAIT)\n",
+				"ZCULL reads /f: no-wait %.1f, waited %.1f (%.2f ms/f, %.0f us each), by update %.1f, forced %.1f (R2_ZCULL_NOWAIT) | "
+				"GET_REPORT /f: zpass %.1f, zcull stats %.1f, other %.1f\n",
 				flip_all / ms, dx(r2prof::od_fl_drain_ns) / ms, dx(r2prof::od_fl_reset_ns) / ms, dx(r2prof::od_fl_end_ns) / ms,
 				dx(r2prof::od_fl_emu_ns) / ms, dx(r2prof::od_flip_ns) / ms,
 				dx(r2prof::zc_read_ready) / fr, dx(r2prof::zc_read_wait) / fr, dx(r2prof::zc_read_wait_ns) / ms,
-				dx(r2prof::zc_read_wait_ns) / 1000.0 / zrw, dx(r2prof::zc_read_update) / fr, dx(r2prof::zc_read_forced) / fr);
+				dx(r2prof::zc_read_wait_ns) / 1000.0 / zrw, dx(r2prof::zc_read_update) / fr, dx(r2prof::zc_read_forced) / fr,
+				dx(r2prof::rep_zpass) / fr, dx(r2prof::rep_stats) / fr, dx(r2prof::rep_other) / fr);
 			// Round-7: draw window split and lock-phase internals
 			{
 				const double drw = std::max(dr, 1.0);

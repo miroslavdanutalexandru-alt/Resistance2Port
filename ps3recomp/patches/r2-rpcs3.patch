@@ -6762,10 +6762,10 @@ index 7cb1137..21954af 100644
  			RSX(ctx)->performance_counters.idle_time += (get_system_time() - start);
  		}
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv4097.cpp b/rpcs3/Emu/RSX/NV47/HW/nv4097.cpp
-index e6f0a4b..77054e0 100644
+index e6f0a4b..8ff162f 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv4097.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv4097.cpp
-@@ -1,15 +1,19 @@
+@@ -1,15 +1,20 @@
  #include "stdafx.h"
 +#include "Emu/RSX/port_strict.h" // PORT: RSX_STRICT
  #include "nv4097.h"
@@ -6775,6 +6775,7 @@ index e6f0a4b..77054e0 100644
  #include "Emu/RSX/Common/BufferUtils.h"
  #include "Emu/system_config.h"
 +#include "Emu/RSX/port_r2memo.h" // R2PORT: R2_XFORM_MEMO change tracking
++#include "Emu/RSX/port_prof.h" // R2PORT: R2_RSX_PROF GET_REPORT type split
  
  #include "context_accessors.define.h"
  
@@ -6785,7 +6786,7 @@ index e6f0a4b..77054e0 100644
  	namespace nv4097
  	{
  		///// Program management
-@@ -50,7 +54,9 @@ namespace rsx
+@@ -50,7 +55,9 @@ namespace rsx
  				return;
  			}
  
@@ -6795,7 +6796,7 @@ index e6f0a4b..77054e0 100644
  		}
  
  		void set_transform_constant::batch_decode(context* ctx, u32 reg, const std::span<const u32>& args, const std::function<bool(context*, u32, u32)>& notify)
-@@ -61,7 +67,9 @@ namespace rsx
+@@ -61,7 +68,9 @@ namespace rsx
  				return;
  			}
  
@@ -6805,7 +6806,7 @@ index e6f0a4b..77054e0 100644
  
  			// Notify using the range of vec4 constants touched by the write
  			const u32 first_constant = range.first_word / 4;
-@@ -77,16 +85,19 @@ namespace rsx
+@@ -77,16 +86,19 @@ namespace rsx
  		void set_transform_constant::write_constants(context* ctx, u32 first_word, const u32* src, u32 count)
  		{
  			const auto dst = get_constants_ptr(ctx, first_word);
@@ -6825,7 +6826,7 @@ index e6f0a4b..77054e0 100644
  				// Transform constants invalidation is expensive (~8k bytes per update)
  				ctx->graphics_state |= rsx::pipeline_state::transform_constants_dirty;
  			}
-@@ -325,6 +336,12 @@ namespace rsx
+@@ -325,6 +337,12 @@ namespace rsx
  				ctx->graphics_state |= rsx::pipeline_state::fragment_state_dirty;
  			}
  
@@ -6838,7 +6839,20 @@ index e6f0a4b..77054e0 100644
  			set_surface_dirty_bit(ctx, reg, arg);
  		}
  
-@@ -752,6 +769,21 @@ namespace rsx
+@@ -650,6 +668,12 @@ namespace rsx
+ 				return;
+ 			}
+ 
++			if (r2prof::enabled)
++			{
++				r2prof::addx_st(type == CELL_GCM_ZPASS_PIXEL_CNT ? r2prof::rep_zpass :
++					(type >= CELL_GCM_ZCULL_STATS && type <= CELL_GCM_ZCULL_STATS3) ? r2prof::rep_stats : r2prof::rep_other);
++			}
++
+ 			switch (type)
+ 			{
+ 			case CELL_GCM_ZPASS_PIXEL_CNT:
+@@ -752,6 +776,21 @@ namespace rsx
  		void set_zcull_pixel_count_enable(context* ctx, u32, u32)
  		{
  			RSX(ctx)->notify_zcull_info_changed();
@@ -6860,7 +6874,7 @@ index e6f0a4b..77054e0 100644
  		}
  
  		///// Misc (sync objects, etc)
-@@ -804,7 +836,7 @@ namespace rsx
+@@ -804,7 +843,7 @@ namespace rsx
  				rsx_log.error("NV4097 semaphore unexpected address. Please report to the developers. (offset=0x%x, addr=0x%x)", offset, addr);
  			}
  
@@ -64981,10 +64995,10 @@ index 0000000..62af424
 +}
 diff --git a/rpcs3/Emu/RSX/port_prof.h b/rpcs3/Emu/RSX/port_prof.h
 new file mode 100644
-index 0000000..589f2b3
+index 0000000..c2ae768
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_prof.h
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,328 @@
 +#pragma once
 +
 +// R2PORT: R2_RSX_PROF=1 counters for the Resistance 2 port. The bridge (r2rsx_bridge.cpp) sets
@@ -65025,7 +65039,7 @@ index 0000000..589f2b3
 +		// Texture cache: flush_all on a fault (RSX-thread readback)
 +		std::atomic<uint64_t> av_flushes{0};
 +		// Round-2 breakdown counters, indexed by r2prof::xc (printed by name in the bridge)
-+		std::atomic<uint64_t> x[208]{};
++		std::atomic<uint64_t> x[216]{};
 +	};
 +
 +	// Sub-phase counters. *_ns are nanoseconds, the rest are event counts.
@@ -65141,9 +65155,14 @@ index 0000000..589f2b3
 +		// R2PORT draw split (VKDraw "draw" phase): r2aa_objmv_pre_draw / after_draw ns; RSX_RECORD_DEFER lane joins that
 +		// found the job unfinished (any site): ns, waited for the helper, run on rsx::thread (RSX_LANE_STEAL)
 +		om_pre_ns, om_post_ns, lj_ns, lj_wait, lj_steal,
++		// R2PORT NV4097_GET_REPORT by type: ZPASS_PIXEL_CNT, ZCULL_STATS..STATS3, other (timestamp-only)
++		rep_zpass, rep_stats, rep_other,
++		// R2PORT VirtualProtect calls whose first page already had the target protection (upper bound on the calls
++		// a per-page protection shadow could skip)
++		mm_vp_oldsame,
 +		x_count
 +	};
-+	static_assert(x_count <= 208);
++	static_assert(x_count <= 216);
 +
 +	// RSX_ZCULL_HINT_COALESCE diag: caller of the ZCULL hint in flight (rsx::thread only)
 +	inline xc hint_why = zh_other;
@@ -68232,7 +68251,7 @@ index f893142..768d636 100644
  // Unsigned 128-bit integer implementation (TODO)
  struct alignas(16) u128
 diff --git a/rpcs3/util/vm_native.cpp b/rpcs3/util/vm_native.cpp
-index 2bd422b..47b59c4 100644
+index 2bd422b..ec5ed0c 100644
 --- a/rpcs3/util/vm_native.cpp
 +++ b/rpcs3/util/vm_native.cpp
 @@ -5,6 +5,7 @@
@@ -68243,7 +68262,7 @@ index 2bd422b..47b59c4 100644
  #include <Windows.h>
  #include <span>
  #else
-@@ -430,12 +431,57 @@ namespace utils
+@@ -430,8 +431,54 @@ namespace utils
  
  #ifdef _WIN32
  
@@ -68288,16 +68307,13 @@ index 2bd422b..47b59c4 100644
 +
  		DWORD old;
  		if (::VirtualProtect(pointer, size, +prot, &old))
- 		{
- 			return;
- 		}
- 
-+		// R2PORT: the port commits guest memory lazily (SEC_RESERVE section). Commit the range, then protect.
-+		if (::VirtualAlloc(pointer, size, MEM_COMMIT, PAGE_READWRITE) && ::VirtualProtect(pointer, size, +prot, &old))
 +		{
++			if (r2_t0 && old == static_cast<DWORD>(+prot)) r2prof::addx(r2prof::mm_vp_oldsame); // R2PORT diag
 +			return;
 +		}
 +
- 		for (u64 addr = reinterpret_cast<u64>(pointer), end = addr + size; addr < end;)
++		// R2PORT: the port commits guest memory lazily (SEC_RESERVE section). Commit the range, then protect.
++		if (::VirtualAlloc(pointer, size, MEM_COMMIT, PAGE_READWRITE) && ::VirtualProtect(pointer, size, +prot, &old))
  		{
- 			const u64 boundary = (addr + 0x10000) & -0x10000;
+ 			return;
+ 		}
