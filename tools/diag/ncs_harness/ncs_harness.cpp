@@ -399,6 +399,7 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
 #include "cases_moby.inc"
 #include "cases_shrub.inc"
 #include "cases_overlay.inc"   /* NATIVE_RE §18: overlay 0x57 / 0x58 (frames 440-459) */
+#include "cases_list8.inc"     /* NATIVE_RE §19: bucket 8 depth pre-pass 00628A68 (frames 460-479) */
 /* ------------------------------------------------------------------ slice 3 (tie shadow buckets 0x45 / 0x46 / 0x47) */
 /* the c20.w fade constants (K, lo, hi), the epilogue's c5 source, and per mesh the fade distance u16 +0x20 and the
    alpha-test byte +0x2D; per instance the fade offset +0xFC (interior, clamped high / low, and 0/0 through d = 0) */
@@ -604,6 +605,7 @@ int main(int argc, char** argv)
     ok &= misc_cases();
     ok &= shrub_cases();
     ok &= ovl_cases();
+    ok &= l8_cases();
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     if (g_px && !px_summary(g_dir, g_px == 2)) ok = false;
     return ok && !g_bad ? 0 : 1;

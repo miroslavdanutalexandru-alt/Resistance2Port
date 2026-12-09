@@ -16,6 +16,7 @@ static bool misc_call(uint32_t emitter, ppu_context* g)
     case 0x00658E08u: func_00658E08(g); return true;
     case 0x0061C7B8u: func_0061C7B8(g); return true;
     case 0x006A028Cu: func_006A028C(g); return true;   /* §18 overlay: cases_overlay.inc */
+    case 0x00628A68u: func_00628A68(g); return true;   /* §19 bucket 8: cases_list8.inc */
     default: return false;
     }
 }
