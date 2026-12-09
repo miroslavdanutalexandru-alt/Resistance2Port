@@ -78,6 +78,7 @@ int main(int argc, char** argv) {
         TI(ceqbi) TI(cgtbi) TI(clgtbi) TI(ceqhi) TI(cgthi) TI(clgthi) TI(ahi) TI(sfhi) TI(mpyi) TI(mpyui)
         TI(roti) TI(rotmai) TI(rotmahi)
         T1(xsbh) T1(xshw)
+        T2(fi)
         { int i8 = rnd() & 0xFF;
           u128 g = spu_cflts(a, i8), w = spu_cflts_ref(a, i8); if (!same(g, w)) report("cflts", a, b, c, g, w, i8);
           g = spu_cfltu(a, i8); w = spu_cfltu_ref(a, i8); if (!same(g, w)) report("cfltu", a, b, c, g, w, i8);
