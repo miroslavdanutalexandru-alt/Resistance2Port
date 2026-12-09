@@ -412,6 +412,14 @@ static void register_testing_options()
                "renderer. On: the renderer lets the helper thread finish its queue before handing over the label, "
                "as it already does for every other GPU submit. Off: the old behaviour (as RPCS3).",
                "RSX_HOSTLABEL_SYNC", on_off0, 0, {}, "rpcs3");
+    // vkutils/device.cpp + memory.cpp RSX_MEM_PRIORITY (VK_EXT_memory_priority: render targets in high-priority VRAM blocks)
+    add_option(SEC_PC, "t_mem_priority", "Fewer hitches when video memory is full",
+               "When the game needs more video memory than the graphics card has (8 GB cards at high render scales), "
+               "Windows moves some of it to system memory. It could pick the render targets the GPU draws into every "
+               "frame, and the frame then stalled while they were moved back. On: render targets and depth buffers are "
+               "marked high priority (VK_EXT_memory_priority), so Windows moves textures and other data first. Changes "
+               "nothing in the picture; no effect on GPUs or drivers without the extension. Off: the old behaviour (as RPCS3).",
+               "RSX_MEM_PRIORITY", on_off0, 0, {}, "rpcs3");
     // stubs.cpp r2_gov_hostwait R2_GOV_HOSTWAIT (governor's limiter-sleep pool entry -> host pacing wait)
     add_option(SEC_PC, "t_gov_hostwait", "Lights stay on at 30 fps  (prison lights popping)",
                "The game switches off its smaller dynamic lights while a frame takes more than 30 ms of processor "
