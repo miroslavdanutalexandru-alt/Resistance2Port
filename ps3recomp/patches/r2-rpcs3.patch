@@ -6012,10 +6012,10 @@ index 95e1f4d..aa092a4 100644
 +	void mm_flush_incremental(); // R2PORT
  }
 diff --git a/rpcs3/Emu/RSX/NV47/FW/draw_call.hpp b/rpcs3/Emu/RSX/NV47/FW/draw_call.hpp
-index 53ef60a..59d3d35 100644
+index 53ef60a..02cf91d 100644
 --- a/rpcs3/Emu/RSX/NV47/FW/draw_call.hpp
 +++ b/rpcs3/Emu/RSX/NV47/FW/draw_call.hpp
-@@ -198,6 +198,14 @@ namespace rsx
+@@ -198,6 +198,20 @@ namespace rsx
  			return true;
  		}
  
@@ -6025,6 +6025,12 @@ index 53ef60a..59d3d35 100644
 +			u32 n = 0;
 +			for (const auto& r : draw_command_ranges) n += r.count;
 +			return n;
++		}
++
++		// R2PORT: read-only view of the sub-draw ranges (VKR2Native deferred-index path)
++		const rsx::simple_array<draw_range_t>& r2_ranges() const
++		{
++			return draw_command_ranges;
 +		}
 +
  		bool empty() const
@@ -32103,7 +32109,7 @@ index 0000000..e50602a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Native.cpp b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 new file mode 100644
-index 0000000..091a24a
+index 0000000..2978dca
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 @@ -0,0 +1,1548 @@
@@ -33116,11 +33122,11 @@ index 0000000..091a24a
 +	{
 +		const auto& dc = REGS(m_ctx)->current_draw_clause;
 +		if (!defer_live) return fallback("deferred index range (00664B54)");
-+		if (cov != 1 || dc.draw_command_ranges.size() != 1) return fallback("deferred index range (00664B54), not one range");
++		if (cov != 1 || dc.r2_ranges().size() != 1) return fallback("deferred index range (00664B54), not one range");
 +		i181c = REGS(m_ctx)->registers[0x181C >> 2];
 +		i1820 = REGS(m_ctx)->registers[0x1820 >> 2];
-+		ifirst = dc.draw_command_ranges[0].first;
-+		icnt = dc.draw_command_ranges[0].count;
++		ifirst = dc.r2_ranges()[0].first;
++		icnt = dc.r2_ranges()[0].count;
 +	}
 +	else if (!(r.flags & R2NV_D_HAS181C)) return fallback("index array unknown");
 +	if (r.flags & R2NV_D_COVF) return fallback("more constants than R2NV_MAX_C");
