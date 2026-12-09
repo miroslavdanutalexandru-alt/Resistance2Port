@@ -714,8 +714,8 @@ static void register_testing_options()
     add_option(SEC_PC, "t_audio_limit_smooth", "Audio crackle fix: smooth loudness limiter",
                "In loud scenes (explosions, a movie's bass, surround sound folded into stereo) the volume limiter "
                "turned the sound down in a jump at the start of each 5 ms block, again and again while it was "
-               "working: a train of clicks that sounds like crackle. On: the volume glides down and up smoothly, "
-               "still without clipping. Off: the old jumps.",
+               "working: a train of clicks that sounds like crackle. On: the volume glides down and up smoothly "
+               "(one short step only where a loud sound starts suddenly) and nothing clips. Off: the old jumps.",
                "AUDIO_LIMIT_SMOOTH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // VKR2Upscaler.cpp r2_fxq_flush: effect-mask redraws recorded together in one side pass (R2_FX_MASK_BATCH)
     add_option(SEC_PC, "t_fx_mask_batch", "Fewer render passes for effect masks  (performance, test)",
