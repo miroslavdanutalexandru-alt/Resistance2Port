@@ -303,6 +303,27 @@ static void port_rsx_prio_raise(HANDLE h, DWORD tid)
     s_rsx_tid = tid;
 }
 
+/* PORT_MAIN_PRIO (default on; 0 = the old NORMAL): with PS3_PRIO_BOOST on (>= 8 logical CPUs, not the low
+ * profile) rsx::thread runs ABOVE_NORMAL and the guest threads / raw SPUs / synth lane ABOVE_NORMAL or HIGHEST, but
+ * the main guest thread, which every frame waits in, stayed NORMAL and shared time slices with the SPURS lanes and
+ * the job threads on 8-11 thread CPUs. It goes to ABOVE_NORMAL: the RSX thread's level, never above it
+ * (PORT_RSX_PRIO turns on with it, so the keeper raises rsx::thread back should it ever drop below), and below the
+ * raw SPUs / synth lane (HIGHEST). Its spin waits on SPU results (r2_spin_relax) offer the core to ready
+ * lower-priority threads every 64 laps, so a NORMAL lane sharing its core still runs. */
+extern "C" int ps3_host_prio_boost(void);              /* sys_ppu_thread.c */
+static unsigned long s_main_prio_tid = 0;
+extern "C" unsigned long port_main_prio_tid(void) { return s_main_prio_tid; }
+static void port_main_prio_init(void)
+{
+    if (!port_native_parse_bool(getenv("PORT_MAIN_PRIO"), 1) || !ps3_host_prio_boost()) return;
+    HANDLE h = GetCurrentThread();
+    const int cur = GetThreadPriority(h);
+    if (cur == THREAD_PRIORITY_ERROR_RETURN || cur >= THREAD_PRIORITY_ABOVE_NORMAL) return;
+    if (!SetThreadPriority(h, THREAD_PRIORITY_ABOVE_NORMAL)) return;
+    s_main_prio_tid = GetCurrentThreadId();
+    s_rsx_prio = 1;
+}
+
 /* every keeper pass: the remembered rsx::thread, if it is still that thread (tids are reused) */
 static void port_rsx_prio_keep(void)
 {
@@ -592,6 +613,7 @@ static void port_cpu_profile_init(void)
     }
     if (log[0]) fprintf(stderr, "[cpu] profile %s sets:%s\n", pn[prof], log);
     s_rsx_prio = port_native_parse_bool(getenv("PORT_RSX_PRIO"), 0);
+    port_main_prio_init();
 
     s_cpu_place = port_thread_placement_env();
     if (!s_cpu_place) { fprintf(stderr, "[cpu] thread placement off (PORT_THREAD_PLACEMENT=off)\n"); return; }
@@ -636,5 +658,6 @@ static void port_place_walker(void) {}
 extern "C" unsigned long long port_cpu_pmask(void) { return 0; }
 extern "C" int port_cpu_core_first(int core) { (void)core; return -1; }
 extern "C" int port_thread_placement_on(void) { return 0; }
+extern "C" unsigned long port_main_prio_tid(void) { return 0; }
 static const char* port_pcore_why(void) { return "not Windows"; }
 #endif

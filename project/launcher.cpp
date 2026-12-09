@@ -725,6 +725,14 @@ static void register_testing_options()
                "working: a train of clicks that sounds like crackle. On: the volume glides down and up smoothly "
                "(one short step only where a loud sound starts suddenly) and nothing clips. Off: the old jumps.",
                "AUDIO_LIMIT_SMOOTH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // cpu_profile.inc PORT_MAIN_PRIO: the main guest thread at the RSX thread's priority (>= 8 logical CPUs)
+    add_option(SEC_PC, "t_mainprio", "Main game thread priority  (performance)",
+               "On processors with 8 or more threads the graphics thread and the game's helper threads already run "
+               "at a raised Windows priority, but the main game thread, which every frame waits on, did not, so "
+               "on 8 to 12 thread processors it could lose its core to the helpers for a moment. On: the main "
+               "thread gets the same raised priority as the graphics thread (never above it), and while it waits "
+               "for a helper it still lets that helper run. Off: normal priority, as before.",
+               "PORT_MAIN_PRIO", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // VKR2Upscaler.cpp r2_fxq_flush: effect-mask redraws recorded together in one side pass (R2_FX_MASK_BATCH)
     add_option(SEC_PC, "t_fx_mask_batch", "Fewer render passes for effect masks  (performance, test)",
                "For the DLSS effect mask, every smoke, spark or muzzle-flash draw was drawn a second time into the mask "
