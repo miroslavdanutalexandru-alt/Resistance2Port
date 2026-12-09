@@ -675,12 +675,12 @@ static void register_testing_options()
                "and the reuse turns itself off on any difference. Validate: always does the full lookup and only "
                "reports differences (for testing). Off: the full lookup every time, as before.",
                "R2_TEX_RT_REUSE", { {"Off  (old behaviour)", ""}, {"On  (faster, self-checked)", "1"}, {"Validate (test)", "2"} }, 0);
-    // texture_cache.cpp buffered_section::fast_hash_internal: 4-lane hash (R2_TEX_HASH_FAST)
+    // texture_cache.cpp buffered_section::fast_hash_internal: 4-lane hash (R2_TEX_HASH_FAST, default on since perf-r2-pushdelta)
     add_option(SEC_PC, "t_texhashfast", "Faster small-texture change check  (performance, test)",
                "Small textures (under 4 KB) are checked for changes by reading them through a checksum on every use. "
                "The checksum now runs four streams side by side, about twice as fast. Same detection of changes. "
                "Off: the old one-stream checksum.",
-               "R2_TEX_HASH_FAST", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+               "R2_TEX_HASH_FAST", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // vkutils/data_heap.cpp: Resizable BAR placement of the per-draw heaps (RSX_REBAR_RINGS)
     add_option(SEC_PC, "t_rebar_rings", "Resizable BAR for per-draw data  (performance, test)",
                "With Resizable BAR on (the whole video memory visible to the processor), the vertex, index and constant "
@@ -689,12 +689,12 @@ static void register_testing_options()
                "Each buffer moves only while Windows reports room for it in video memory (with 768 MB or more to spare); "
                "otherwise, and without Resizable BAR, it stays where it was. Off: only the small constant buffers use it (old).",
                "RSX_REBAR_RINGS", { {"Off  (old)", ""}, {"On  (per-draw data)", "1"}, {"On  (also texture uploads)", "2"} }, 0);
-    // VKProgramPipeline.cpp descriptor_table_t::r2_push: push only the changed slots (R2_PUSH_DELTA, needs RSX_VK_PUSH_DESC on)
+    // VKProgramPipeline.cpp descriptor_table_t::r2_push: push only the changed slots (R2_PUSH_DELTA, needs RSX_VK_PUSH_DESC on; default on since perf-r2-pushdelta)
     add_option(SEC_PC, "t_pushdelta", "Send only changed textures per draw  (performance, test)",
                "With Cheaper texture binding per draw On, the renderer handed all of a draw's textures and buffers to "
                "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
                "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
-               "R2_PUSH_DELTA", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+               "R2_PUSH_DELTA", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // VKDraw.cpp r3_rtr_same / R2_TEX_RT_REUSE eligibility, VKProgramPipeline.cpp r2_push (R2_TEXFLICKER_FIX)
     add_option(SEC_PC, "t_texflicker", "Texture flicker fix for the reuse / changed-texture tests",
                "Fixes two of the test switches above. 'Reuse render-target textures between draws' compared leftover "
