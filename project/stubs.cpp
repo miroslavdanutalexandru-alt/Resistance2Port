@@ -3273,7 +3273,11 @@ extern "C" int ps3_host_prio_boost(void);
    to the kernel (spinbench, scratch\spinbench). Now SwitchToThread every
    R2_SPIN_YIELD_EVERY-th lap (default 8; 1 = every lap as before) and 4 PAUSEs on the
    other laps: same hand-off time when the SPU worker shares the core (52 us/round either
-   way), ~60 % less kernel time, and the SMT sibling sees PAUSE instead of syscalls. */
+   way), ~60 % less kernel time, and the SMT sibling sees PAUSE instead of syscalls.
+   PORT_MAIN_PRIO (cpu_profile.inc) puts the main thread above the SPURS lanes; there it also calls
+   SwitchToThread every 64th lap, which hands the core to a ready lower-priority thread (a lane it waits
+   on) and returns at once when there is none. */
+extern "C" unsigned long port_main_prio_tid(void);
 extern "C" void r2_spin_relax(void)
 {
     static const bool low = !ps3_host_prio_boost();
@@ -3281,13 +3285,17 @@ extern "C" void r2_spin_relax(void)
     static const unsigned every = [] { const char* e = getenv("R2_SPIN_YIELD_EVERY"); const int v = e && *e ? atoi(e) : 8;
                                        return (unsigned)(v < 1 ? 1 : v > 64 ? 64 : v); }();
     static thread_local unsigned lap;
+    static thread_local int raised = -1;
 #ifdef PORT_TRACY
     PT_SPIN_LAP(PT_SPIN);   /* laps merge into one "spin" zone */
 #endif
     if (low) {
         if (++lap >= every) { lap = 0; SwitchToThread(); }
         else { YieldProcessor(); YieldProcessor(); YieldProcessor(); YieldProcessor(); }
+        return;
     }
+    if (raised < 0) { const unsigned long t = port_main_prio_tid(); raised = t && t == GetCurrentThreadId(); }
+    if (raised && ++lap >= 64) { lap = 0; SwitchToThread(); }
     else if (pause) YieldProcessor();
 }
 
