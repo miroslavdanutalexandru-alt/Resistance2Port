@@ -12707,7 +12707,7 @@ index c33ad4c..ff8671b 100644
  		// Access to this method must be externally synchronized.
  		// Offloader is guaranteed to never call this for async flushes.
 diff --git a/rpcs3/Emu/RSX/VK/VKCompute.cpp b/rpcs3/Emu/RSX/VK/VKCompute.cpp
-index b7dd795..dcb98d9 100644
+index b7dd795..8cc0d7d 100644
 --- a/rpcs3/Emu/RSX/VK/VKCompute.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKCompute.cpp
 @@ -3,11 +3,85 @@
@@ -12768,12 +12768,12 @@ index b7dd795..dcb98d9 100644
 +			get_compute_task<cs_scatter_d24x8>(), get_compute_task<cs_scatter_d32x8<true>>(), get_compute_task<cs_scatter_d32x8<false>>(),
 +			get_compute_task<cs_tile_memcpy<RSX_detiler_op::decode>>(), get_compute_task<cs_tile_memcpy<RSX_detiler_op::encode>>(),
 +			get_compute_task<cs_aggregator>(),
-+			get_compute_task<cs_deswizzle_3d<u8, u8, true>>(), get_compute_task<cs_deswizzle_3d<u8, u8, false>>(),
-+			get_compute_task<cs_deswizzle_3d<u16, u8, true>>(), get_compute_task<cs_deswizzle_3d<u16, u8, false>>(),
-+			get_compute_task<cs_deswizzle_3d<u16, u16, true>>(), get_compute_task<cs_deswizzle_3d<u16, u16, false>>(),
-+			get_compute_task<cs_deswizzle_3d<u32, u8, true>>(), get_compute_task<cs_deswizzle_3d<u32, u8, false>>(),
-+			get_compute_task<cs_deswizzle_3d<u32, u16, true>>(), get_compute_task<cs_deswizzle_3d<u32, u16, false>>(),
-+			get_compute_task<cs_deswizzle_3d<u32, u32, true>>(), get_compute_task<cs_deswizzle_3d<u32, u32, false>>(),
++			// R2PORT: only the deswizzle variants gpu_deswizzle_sections_impl can request. VK sets supports_hw_deswizzle ==
++			// supports_byteswap (VKTexture.cpp), so a GPU deswizzle always has require_swap == (word_size > 1) (TextureUtils.cpp):
++			// 1-byte words never swap (<X, u8, true> throws "Unreachable" in the cs_deswizzle_3d ctor), 2/4-byte words always do.
++			get_compute_task<cs_deswizzle_3d<u8, u8, false>>(), get_compute_task<cs_deswizzle_3d<u16, u8, false>>(), get_compute_task<cs_deswizzle_3d<u32, u8, false>>(),
++			get_compute_task<cs_deswizzle_3d<u16, u16, true>>(), get_compute_task<cs_deswizzle_3d<u32, u16, true>>(),
++			get_compute_task<cs_deswizzle_3d<u32, u32, true>>(),
 +		};
 +
 +		g_r2_cs_prewarm = 1;
