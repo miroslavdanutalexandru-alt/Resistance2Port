@@ -8982,10 +8982,10 @@ index fa7671f..1063ce7 100644
  			break;
  		}
 diff --git a/rpcs3/Emu/RSX/RSXFIFO.cpp b/rpcs3/Emu/RSX/RSXFIFO.cpp
-index 107f5b2..0b2123c 100644
+index 107f5b2..94b539c 100644
 --- a/rpcs3/Emu/RSX/RSXFIFO.cpp
 +++ b/rpcs3/Emu/RSX/RSXFIFO.cpp
-@@ -8,16 +8,192 @@
+@@ -8,16 +8,193 @@
  #include "Emu/Memory/vm_reservation.h"
  #include "Emu/Cell/lv2/sys_rsx.h"
  #include "NV47/HW/context.h"
@@ -9058,8 +9058,9 @@ index 107f5b2..0b2123c 100644
 +// packet (~1.5 methods in R2, ~96k calls a frame in heavy scenes) and returns to the rsx::thread loop. When that loop
 +// would only call run_FIFO again (no cpu flag, no pause, no sync point request, no engine interrupt, not the
 +// housekeeping tick, FIFO still running) the next packet is read straight away, with the same cycle / profiler
-+// counts the loop keeps. Same methods, same order. R2_FIFO_DIRECT=1 always chains.
-+static const bool s_r2_fifo_chain = s_r2_fifo_direct || r2_env_flag("R2_FIFO_CHAIN", "RSX_FIFO_CHAIN", 1);
++// counts the loop keeps. Same methods, same order. R2_FIFO_CHAIN=0 also stops R2_FIFO_DIRECT's chaining (each direct
++// packet then returns to the loop).
++static const bool s_r2_fifo_chain = r2_env_flag("R2_FIFO_CHAIN", "RSX_FIFO_CHAIN", 1);
 +
 +// R2_METHOD_SAME_SKIP (default on, =0 off; RSX_METHOD_SAME_SKIP alias; R3's default-on rule): ~36% of R2's methods
 +// rewrite the value a register already holds. The handlers in r2_same_skip_table return at once in that case, so the
@@ -9178,7 +9179,7 @@ index 107f5b2..0b2123c 100644
  namespace rsx
  {
  	namespace FIFO
-@@ -27,6 +203,19 @@ namespace rsx
+@@ -27,6 +204,19 @@ namespace rsx
  			m_thread = pctrl;
  			m_ctrl = pctrl->ctrl;
  			m_iotable = &pctrl->iomap_table;
@@ -9198,7 +9199,7 @@ index 107f5b2..0b2123c 100644
  		}
  
  		u32 FIFO_control::translate_address(u32 address) const
-@@ -34,17 +223,116 @@ namespace rsx
+@@ -34,17 +224,116 @@ namespace rsx
  			return m_iotable->get_addr(address);
  		}
  
@@ -9318,7 +9319,7 @@ index 107f5b2..0b2123c 100644
  		}
  
  		void FIFO_control::restore_state(u32 cmd, u32 count, u32 position)
-@@ -61,6 +349,9 @@ namespace rsx
+@@ -61,6 +350,9 @@ namespace rsx
  		void FIFO_control::set_channel(RsxDmaControl* ctrl)
  		{
  			invalidate_cache();
@@ -9328,7 +9329,7 @@ index 107f5b2..0b2123c 100644
  
  			m_ctrl = ctrl;
  			m_memwatch_addr = 0;
-@@ -105,6 +396,29 @@ namespace rsx
+@@ -105,6 +397,29 @@ namespace rsx
  			}
  		}
  
@@ -9358,7 +9359,7 @@ index 107f5b2..0b2123c 100644
  		std::pair<bool, u32> FIFO_control::fetch_u32(u32 addr)
  		{
  			if (addr - m_cache_addr >= m_cache_size)
-@@ -113,9 +427,54 @@ namespace rsx
+@@ -113,9 +428,54 @@ namespace rsx
  
  				if (put == addr)
  				{
@@ -9413,7 +9414,7 @@ index 107f5b2..0b2123c 100644
  				m_cache_addr = addr & -128;
  
  				const u32 addr1 = m_iotable->get_addr(m_cache_addr);
-@@ -134,6 +493,7 @@ namespace rsx
+@@ -134,6 +494,7 @@ namespace rsx
  					 	// No GET update here
  					 	m_cache_addr = addr;
  					 	m_cache_size = 4;
@@ -9421,7 +9422,7 @@ index 107f5b2..0b2123c 100644
  					 	return {true, cmd};
  					 }
  				}
-@@ -163,14 +523,27 @@ namespace rsx
+@@ -163,14 +524,27 @@ namespace rsx
  				const bool force_cache_fill = g_cfg.core.rsx_fifo_accuracy == rsx_fifo_mode::atomic_ordered;
  				const bool strict_fetch_ordering = g_cfg.core.rsx_fifo_accuracy >= rsx_fifo_mode::atomic_ordered;
  
@@ -9450,7 +9451,7 @@ index 107f5b2..0b2123c 100644
  
  				// Find the next set bit after every iteration
  				for (int i = 0;; i = (std::countr_zero<u32>(std::rotl<u8>(to_fetch, 0 - i - 1)) + i + 1) % 8)
-@@ -216,6 +589,7 @@ namespace rsx
+@@ -216,6 +590,7 @@ namespace rsx
  								{
  									// Cache trimmed due to FIFO control command
  									m_cache_size = std::max<u32>(fifo_code_path, addr + 4) - m_cache_addr;
@@ -9458,7 +9459,7 @@ index 107f5b2..0b2123c 100644
  									break;
  								}
  							}
-@@ -252,10 +626,12 @@ namespace rsx
+@@ -252,10 +627,12 @@ namespace rsx
  						}
  
  						m_thread->cpu_wait({});
@@ -9471,7 +9472,7 @@ index 107f5b2..0b2123c 100644
  					}
  					else
  					{
-@@ -268,6 +644,11 @@ namespace rsx
+@@ -268,6 +645,11 @@ namespace rsx
  					}
  				}
  
@@ -9483,7 +9484,7 @@ index 107f5b2..0b2123c 100644
  				// Update FIFO GET
  				sync_get();
  				atomic_fence_seq_cst();
-@@ -278,23 +659,169 @@ namespace rsx
+@@ -278,23 +660,169 @@ namespace rsx
  			return {true, ret};
  		}
  
@@ -9653,7 +9654,7 @@ index 107f5b2..0b2123c 100644
  			m_remaining_commands = 0;
  		}
  
-@@ -355,7 +882,7 @@ namespace rsx
+@@ -355,7 +883,7 @@ namespace rsx
  
  				if (g_cfg.core.rsx_fifo_accuracy) [[ unlikely ]]
  				{
@@ -9662,7 +9663,7 @@ index 107f5b2..0b2123c 100644
  
  					if (!ok)
  					{
-@@ -391,6 +918,16 @@ namespace rsx
+@@ -391,6 +919,16 @@ namespace rsx
  				return true;
  			}
  
@@ -9679,7 +9680,7 @@ index 107f5b2..0b2123c 100644
  			m_fifo_pos += 4;
  			return false;
  		}
-@@ -416,10 +953,58 @@ namespace rsx
+@@ -416,10 +954,58 @@ namespace rsx
  		void FIFO_control::abort()
  		{
  			m_remaining_commands = 0;
@@ -9738,7 +9739,7 @@ index 107f5b2..0b2123c 100644
  			if (m_remaining_commands)
  			{
  				// Previous block aborted to wait for PUT pointer
-@@ -474,7 +1059,7 @@ namespace rsx
+@@ -474,7 +1060,7 @@ namespace rsx
  			}
  			else
  			{
@@ -9747,7 +9748,7 @@ index 107f5b2..0b2123c 100644
  				{
  					m_cmd = arg;
  				}
-@@ -485,6 +1070,8 @@ namespace rsx
+@@ -485,6 +1071,8 @@ namespace rsx
  				}
  			}
  
@@ -9756,7 +9757,7 @@ index 107f5b2..0b2123c 100644
  			if (m_cmd & RSX_METHOD_NON_METHOD_CMD_MASK) [[unlikely]]
  			{
  				m_next_cmd_entry = umax;
-@@ -529,7 +1116,7 @@ namespace rsx
+@@ -529,7 +1117,7 @@ namespace rsx
  			{
  				m_fifo_pos += 4;
  
@@ -9765,7 +9766,7 @@ index 107f5b2..0b2123c 100644
  
  				if (!ok)
  				{
-@@ -588,8 +1175,62 @@ namespace rsx
+@@ -588,8 +1176,62 @@ namespace rsx
  			}
  		}
  
@@ -9828,7 +9829,7 @@ index 107f5b2..0b2123c 100644
  			if (!enabled)
  			{
  				if (fifo_hint == optimization_hint::application_not_compatible)
-@@ -598,7 +1239,7 @@ namespace rsx
+@@ -598,7 +1240,7 @@ namespace rsx
  					return;
  				}
  
@@ -9837,7 +9838,7 @@ index 107f5b2..0b2123c 100644
  				{
  					// Low draw call pressure
  					fifo_hint = optimization_hint::load_low;
-@@ -615,7 +1256,7 @@ namespace rsx
+@@ -615,7 +1257,7 @@ namespace rsx
  			if (enabled)
  			{
  				// Currently activated. Check if there is any benefit
@@ -9846,7 +9847,7 @@ index 107f5b2..0b2123c 100644
  				{
  					// Not worth it, disable
  					enabled = false;
-@@ -623,7 +1264,7 @@ namespace rsx
+@@ -623,7 +1265,7 @@ namespace rsx
  				}
  
  				u32 real_total = total_draw_count + num_collapsed;
@@ -9855,7 +9856,7 @@ index 107f5b2..0b2123c 100644
  				{
  					// Low total number of draws submitted, no need to keep trying for now
  					enabled = false;
-@@ -635,7 +1276,7 @@ namespace rsx
+@@ -635,7 +1277,7 @@ namespace rsx
  			else
  			{
  				// Not enabled, check if we should try enabling
@@ -9864,7 +9865,7 @@ index 107f5b2..0b2123c 100644
  				if (fifo_hint != load_unoptimizable)
  				{
  					// If its set to unoptimizable, we already tried and it did not work
-@@ -736,6 +1377,113 @@ namespace rsx
+@@ -736,6 +1378,113 @@ namespace rsx
  
  	void thread::run_FIFO()
  	{
@@ -9946,7 +9947,7 @@ index 107f5b2..0b2123c 100644
 +					{
 +						fifo_ctrl->sync_get();
 +
-+						if (r2_loop_idle())
++						if (s_r2_fifo_chain && r2_loop_idle())
 +						{
 +							m_cycles_counter++;
 +							chk.chained++;
@@ -9978,7 +9979,7 @@ index 107f5b2..0b2123c 100644
  		FIFO::register_pair command;
  		fifo_ctrl->read(command);
  		const auto cmd = command.reg;
-@@ -749,10 +1497,40 @@ namespace rsx
+@@ -749,10 +1498,40 @@ namespace rsx
  			{
  				if (performance_counters.state == FIFO::state::running)
  				{
@@ -10008,7 +10009,7 @@ index 107f5b2..0b2123c 100644
  				}
  
 +				// R2_FIFO_DIRECT: the rsx::thread loop step after a NOP (no work pending: tick + call run_FIFO again)
-+				if (s_r2_fifo_direct && performance_counters.state == FIFO::state::nop && r2_loop_idle())
++				if (s_r2_fifo_direct && s_r2_fifo_chain && !s_r2_fifo_direct_off && performance_counters.state == FIFO::state::nop && r2_loop_idle())
 +				{
 +					m_cycles_counter++;
 +					port_rcpu_tick();
@@ -10020,7 +10021,7 @@ index 107f5b2..0b2123c 100644
  				return;
  			}
  			case FIFO::FIFO_EMPTY:
-@@ -760,11 +1538,25 @@ namespace rsx
+@@ -760,11 +1539,25 @@ namespace rsx
  				if (performance_counters.state == FIFO::state::running)
  				{
  					performance_counters.FIFO_idle_timestamp = get_system_time();
@@ -10047,7 +10048,7 @@ index 107f5b2..0b2123c 100644
  				}
  
  				return;
-@@ -777,7 +1569,85 @@ namespace rsx
+@@ -777,7 +1570,85 @@ namespace rsx
  			case FIFO::FIFO_ERROR:
  			{
  				rsx_log.error("FIFO error: possible desync event (last cmd = 0x%x)", get_fifo_cmd());
@@ -10134,7 +10135,7 @@ index 107f5b2..0b2123c 100644
  				return;
  			}
  			}
-@@ -797,12 +1667,19 @@ namespace rsx
+@@ -797,12 +1668,19 @@ namespace rsx
  						performance_counters.FIFO_idle_timestamp = get_system_time();
  						sync_point_request.release(true);
  					}
@@ -10154,7 +10155,7 @@ index 107f5b2..0b2123c 100644
  				}
  
  				//rsx_log.warning("rsx jump(0x%x) #addr=0x%x, cmd=0x%x, get=0x%x, put=0x%x", offs, m_ioAddress + get, cmd, get, put);
-@@ -820,6 +1697,7 @@ namespace rsx
+@@ -820,6 +1698,7 @@ namespace rsx
  				}
  
  				const u32 offs = cmd & RSX_METHOD_CALL_OFFSET_MASK;
@@ -10162,7 +10163,7 @@ index 107f5b2..0b2123c 100644
  				fifo_ret_addr = fifo_ctrl->get_pos() + 4;
  				fifo_ctrl->set_get(offs);
  				last_known_code_start = offs;
-@@ -834,6 +1712,7 @@ namespace rsx
+@@ -834,6 +1713,7 @@ namespace rsx
  					return;
  				}
  
@@ -10170,7 +10171,7 @@ index 107f5b2..0b2123c 100644
  				// Optimize returning to another CALL
  				if ((ctrl->put & ~3) != fifo_ret_addr)
  				{
-@@ -875,11 +1754,33 @@ namespace rsx
+@@ -875,11 +1755,33 @@ namespace rsx
  			}
  
  			// Update performance counters with time spent in idle mode
@@ -10205,7 +10206,7 @@ index 107f5b2..0b2123c 100644
  			if (capture_current_frame) [[unlikely]]
  			{
  				const u32 reg = (command.reg & 0xfffc) >> 2;
-@@ -941,7 +1842,12 @@ namespace rsx
+@@ -941,7 +1843,12 @@ namespace rsx
  				}
  			}
  
@@ -10219,7 +10220,7 @@ index 107f5b2..0b2123c 100644
  			{
  				switch(m_flattener.test(command))
  				{
-@@ -975,22 +1881,58 @@ namespace rsx
+@@ -975,22 +1882,58 @@ namespace rsx
  					continue;
  				}
  			}
@@ -10281,7 +10282,7 @@ index 107f5b2..0b2123c 100644
  
  				if (state & cpu_flag::again)
  				{
-@@ -1007,5 +1949,54 @@ namespace rsx
+@@ -1007,5 +1950,54 @@ namespace rsx
  		while (fifo_ctrl->read_unsafe(command));
  
  		fifo_ctrl->sync_get();
