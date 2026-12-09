@@ -437,6 +437,13 @@ static void register_testing_options()
                "behaviour.",
                "R2_GOV_HOSTWAIT", on_off0, 0);
     // stubs.cpp r2_pace_lock_div R2_PACE_LOCK (steady 30 fps cadence while a higher target is missed)
+    // VKR2Upscaler.cpp om_lane_kick: RSX_LANE_PRIO (the objmv helper lane one priority level above rsx::thread)
+    add_option(SEC_PC, "t_lane_prio", "Faster busy scenes: graphics helper priority",
+               "The graphics thread hands each object's motion-vector work to a helper thread and waits for it. The helper "
+               "ran at normal priority, below the game's own threads, so in busy scenes (Bay area, 7000+ draws a frame) "
+               "it was often pushed off its core and the graphics thread sat waiting for it. On: the helper runs one "
+               "level above the graphics thread. Off: normal priority, as before.",
+               "RSX_LANE_PRIO", on_off0, 0, {}, "rpcs3");
     add_option(SEC_PC, "t_pace_lock", "Steady frame pacing when the PC can't hold the frame rate",
                "With the frame rate set above 30 (for example 60) and a scene that needs more than the frame time, "
                "frames used to come out unevenly (17 to 80 ms apart) and the game's physics ran 1, 2 or 3 steps a frame: "
