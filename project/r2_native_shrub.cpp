@@ -1,7 +1,9 @@
 /* ---- shrubs / foliage (NATIVE_RE §12, q16\NCS_MAP_SHRUB.md): the record-run callbacks the registrar 00672BA0 installs
  * for buckets 3 / 5 (00675F70, the pre-pass), 0x11 00679760 (+ its flags&8 handoff 006780A4), 0x12 0067BB94,
  * 0x20 00677A6C, 0x21 0067B5C4, 0x26 00674D98, 0x2E 00675228, 0x32 006773B4, 0x33 0067AFC0, 0x42 0067472C,
- * 0x43 00678F18 and 0x44 0067AA3C. 0x2A (006729C0) is not modelled (no dispatch: its runs stay unjudged).
+ * 0x43 00678F18 and 0x44 0067AA3C. 0x2A (006729C0) stays on RSX by design (no dispatch: its runs stay unjudged):
+ * each record calls a fn pointer that comes from either the runtime object at G+0x38 (fixed OPD 0xDC3870 -> 00612D18,
+ * a separate ~400-line emitter) or the level asset's material +0x18 (data-driven), like tie 0x2B (§9.13c, §12).
  * Included by r2_native.cpp inside its anonymous namespace (S2 helpers). Same contract as s2_run: tokens for every
  * guest draw the callback will emit, from the guest data it reads, nothing written to guest memory.
  * Records (0x10): u16 +2 >> 12 flags, +4 instance, u16 +8 rep index, byte +0xA c20 byte, byte +0xB sel, float +0xC
