@@ -32109,10 +32109,10 @@ index 0000000..e50602a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Native.cpp b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 new file mode 100644
-index 0000000..2978dca
+index 0000000..c7204f8
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
-@@ -0,0 +1,1548 @@
+@@ -0,0 +1,1637 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +//
 +// R2_NATIVE: native renderer, Sprint 1 (tmp NATIVE_RE.md §6.1 / §9 / §10). Inert unless R2_NATIVE is set.
@@ -32198,6 +32198,7 @@ index 0000000..2978dca
 +#include "vkutils/framebuffer_object.hpp"
 +#include "port_fxq.h"
 +#include "../../../../../../../project/r2_native_rec.h"
++#include "../../../../../../../project/r2_native_c2.h"
 +
 +#include <algorithm>
 +#include <chrono>
@@ -32362,6 +32363,83 @@ index 0000000..2978dca
 +		bool step_on = false, step_done = false;
 +		u32 step_bucket = 0, step_ord = 0;
 +	} g_nv;
++
++	// R2_NATIVE_LIVE=1 (shadow oracle runs only; NATIVE_RE §21 C2 check): at the begin marker the run's guest words are
++	// scanned into a net register delta (project\r2_native_c2.h) and the register file snapshotted; at the end marker,
++	// after RPCS3 decoded the run normally, snapshot + delta must equal the live registers / constants / program.
++	// Reads only: no rendering or state change.
++	struct c2_state_t
++	{
++		bool on = false, armed = false;
++		std::vector<u32> regs, consts, prog;
++		r2c2::delta d;
++		u32 f_scanned = 0, f_exact = 0, f_mis = 0, f_refused = 0, f_regs = 0, f_cw = 0, f_pw = 0;
++		std::string f_first; // the frame's first mismatch / refusal
++	} g_c2;
++
++	void c2_begin(rsx::context* ctx, u32 bucket, u32 run)
++	{
++		auto& c = g_c2;
++		c.armed = false;
++		auto* thr = RSX(ctx);
++		const auto& rs = *REGS(ctx);
++		char t[160];
++		if (ctx->in_begin_end)
++		{
++			c.f_refused++;
++			if (c.f_first.empty()) c.f_first = "refused: begin marker inside begin/end";
++			return;
++		}
++		// nop_handler runs on the begin marker's last argument: get_pos() is its io address, the run starts after it
++		const u32 start = thr->fifo_ctrl->get_pos() + 4;
++		const u32 put = static_cast<u32>(thr->ctrl->put & ~3u);
++		const auto& io = thr->iomap_table;
++		const auto ok = [&](u32 a) { return io.get_addr(a) != umax; };
++		const auto rd = [&](u32 a) -> u32 { return vm::read32(io.get_addr(a)); };
++		if (!r2c2::scan(rd, ok, start, put, bucket, run, rs.registers[NV4097_SET_TRANSFORM_CONSTANT_LOAD], rs.registers[NV4097_SET_TRANSFORM_PROGRAM_LOAD], c.d))
++		{
++			c.f_refused++;
++			if (c.f_first.empty())
++			{
++				std::snprintf(t, sizeof(t), "refused: bucket 0x%02X run %04x: %s %X", bucket, run, c.d.refuse ? c.d.refuse : "?", c.d.refuse_m);
++				c.f_first = t;
++			}
++			return;
++		}
++		c.regs.assign(rs.registers.begin(), rs.registers.end());
++		c.consts.assign(&rs.transform_constants[0][0], &rs.transform_constants[0][0] + rs.transform_constants.size() * 4);
++		c.prog.assign(rs.transform_program.begin(), rs.transform_program.end());
++		c.armed = true;
++		c.f_scanned++;
++	}
++
++	void c2_end(rsx::context* ctx, u32 bucket, u32 run)
++	{
++		auto& c = g_c2;
++		c.armed = false;
++		const auto& rs = *REGS(ctx);
++		r2c2::apply(c.d, c.regs.data(), c.consts.data(), c.prog.data());
++		const u32* lc = &rs.transform_constants[0][0];
++		const char* where = nullptr;
++		u32 at = 0, want = 0, got = 0;
++		// the end marker's payload is its 2nd argument: its header is 8 bytes before
++		if (const u32 hdr = RSX(ctx)->fifo_ctrl->get_pos() - 8; hdr != c.d.end_hdr) { where = "end marker"; at = hdr; want = c.d.end_hdr; got = hdr; }
++		for (u32 r = 0; !where && r < rs.registers.size(); r++)
++			if (r2c2::compared(r) && c.regs[r] != rs.registers[r]) { where = "reg"; at = r * 4; want = c.regs[r]; got = rs.registers[r]; }
++		for (u32 i = 0; !where && i < c.consts.size(); i++)
++			if (c.consts[i] != lc[i]) { where = "const word"; at = i; want = c.consts[i]; got = lc[i]; }
++		for (u32 i = 0; !where && i < c.prog.size(); i++)
++			if (c.prog[i] != rs.transform_program[i]) { where = "program word"; at = i; want = c.prog[i]; got = rs.transform_program[i]; }
++		c.f_regs += static_cast<u32>(c.d.regs.size()); c.f_cw += static_cast<u32>(c.d.cw.size()); c.f_pw += static_cast<u32>(c.d.pw.size());
++		if (!where) { c.f_exact++; return; }
++		c.f_mis++;
++		if (c.f_first.empty() || c.f_first.rfind("refused", 0) == 0)
++		{
++			char t[160];
++			std::snprintf(t, sizeof(t), "MISMATCH: bucket 0x%02X run %04x: %s %X delta %08X live %08X", bucket, run, where, at, want, got);
++			c.f_first = t;
++		}
++	}
 +
 +	std::vector<VKGSRender::r2nv_snap> g_snaps;
 +	rsx::rsx_method_t g_get_report = nullptr;
@@ -32616,6 +32694,7 @@ index 0000000..2978dca
 +	g_get_report = rsx::methods[NV4097_GET_REPORT];
 +	if (g_get_report) rsx::methods[NV4097_GET_REPORT] = &get_report_hook;
 +	g_nv.every_s = std::max<u32>(env_u32("R2_NATIVE_EVERY", 10), 1);
++	g_c2.on = env_u32("R2_NATIVE_LIVE", 0) == 1;
 +	g_nv.max_runs = std::max<u32>(env_u32("R2_NATIVE_MAXRUNS", 64), 1);
 +	if (const char* f = std::getenv("R2_FIFO_DIFF"); f && *f && *f != '0')
 +	{
@@ -32700,6 +32779,7 @@ index 0000000..2978dca
 +	if (g_nv.step_on) nv_log(", step run bucket 0x%02X run %04x", g_nv.step_bucket, g_nv.step_ord);
 +	if (g_nv.rr == 2) nv_log(", REPLAY: %u recorded runs from %s", static_cast<u32>(g_rp.size()), g_rec_path.c_str());
 +	if (g_nv.rr == 1) nv_log(", RECORD: the records of the capture frame -> %s", g_rec_path.c_str());
++	if (g_c2.on) nv_log(", R2_NATIVE_LIVE=1: C2 delta check of every sampled run (no state change)");
 +	if (g_nv.rr || env_u32("R2_NATIVE_EMIT", 0))
 +	{
 +		g_emit_cfg = g_nv.fd_mode;
@@ -33572,6 +33652,8 @@ index 0000000..2978dca
 +				s.stepping = true;
 +				rsx::g_r2nv_fifo |= 2u; // from the next method on: one backend draw per guest draw
 +			}
++			if (g_c2.on && s.sample) c2_begin(m_ctx, bucket, run);
++			else g_c2.armed = false;
 +		}
 +		return;
 +	}
@@ -33580,6 +33662,7 @@ index 0000000..2978dca
 +		s.f_unbalanced++;
 +		return;
 +	}
++	if (g_c2.armed) c2_end(m_ctx, bucket, run);
 +	r2nv_run_close(0);
 +	s.f_run_draws += s.draws;
 +	s.f_bucket_runs[bucket & 0xFF]++;
@@ -33608,8 +33691,14 @@ index 0000000..2978dca
 +		for (u32 i = 0; i < 256; i++)
 +			if (s.f_bucket_runs[i]) { std::snprintf(tmp, sizeof(tmp), " 0x%02X %u/%u", i, s.f_bucket_runs[i], s.f_bucket_draws[i]); b += tmp; }
 +		nv_log("%s\n", b.c_str());
++		if (g_c2.on)
++			nv_log("  c2 (R2_NATIVE_LIVE=1): runs scanned %u, exact %u, mismatch %u, refused %u; delta %u registers, %u constant words, %u program words%s%s\n",
++				g_c2.f_scanned, g_c2.f_exact, g_c2.f_mis, g_c2.f_refused, g_c2.f_regs, g_c2.f_cw, g_c2.f_pw, g_c2.f_first.empty() ? "" : "; first ", g_c2.f_first.c_str());
 +		std::fflush(s.log);
 +	}
++	g_c2.armed = false;
++	g_c2.f_scanned = g_c2.f_exact = g_c2.f_mis = g_c2.f_refused = g_c2.f_regs = g_c2.f_cw = g_c2.f_pw = 0;
++	g_c2.f_first.clear();
 +	s.frame++;
 +	s.frame_guest0 = rsx::g_r2nv_guest_ends;
 +	s.f_runs = s.f_unbalanced = s.f_draws = s.f_run_draws = s.f_diffed = s.f_untouched = 0;

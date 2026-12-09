@@ -40,7 +40,8 @@ clang-cl $flags $inc /c "$root\project\r2_native.cpp" /Fo"$gen\r2_native.obj" ||
 clang-cl $flags $inc /c "$root\project\r2_native_verify.cpp" /Fo"$gen\r2_native_verify.obj" || exit /b 1
 clang-cl $flags $inc /c "$here\ncs_harness.cpp" /Fo"$gen\ncs_harness.obj" || exit /b 1
 clang-cl $flags $inc /c "$here\pixel_replay.cpp" /Fo"$gen\pixel_replay.obj" || exit /b 1
-clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r2_native.obj" "$gen\r2_native_verify.obj" "$gen\lifted.obj" "$gen\pixel_replay.obj" /Fe"$gen\ncs_harness.exe" || exit /b 1
+clang-cl $flags $inc /c "$here\c2_check.cpp" /Fo"$gen\c2_check.obj" || exit /b 1
+clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r2_native.obj" "$gen\r2_native_verify.obj" "$gen\lifted.obj" "$gen\pixel_replay.obj" "$gen\c2_check.obj" /Fe"$gen\ncs_harness.exe" || exit /b 1
 "@ | Set-Content -Encoding ascii $bat
 & $env:ComSpec /c "`"$bat`"" 2>&1 | Tee-Object "$gen\build.log" | Select-Object -Last 30
 if ($LASTEXITCODE) { throw "harness build failed ($gen\build.log)" }

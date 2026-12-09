@@ -35,6 +35,9 @@
 
 extern "C" uint32_t vm_read32(uint64_t a);
 extern "C" uint16_t vm_read16(uint64_t a);
+void c2_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late, const std::vector<uint32_t>& reg_init);   /* c2_check.cpp, NATIVE_RE 21 */
+void c2_summary(std::string& lines);
+bool c2_ok();
 
 namespace {
 
@@ -352,6 +355,7 @@ bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late,
         snprintf(t, sizeof t, "frame %u: FIFO walk failed (%s)\n", k, err.c_str());
         g_lines += t; g_fail++; g_frames++; return false;
     }
+    if (!corrupt) c2_frame(k, put0, put1, late, inherited());
     std::vector<r2nv_ndraw> recs = g_recs;
     bool cdone = false;
     /* the solo coverage of guest draw d (alone over the inherited buffer, its own state) */
@@ -481,8 +485,9 @@ bool px_summary(const char* outdir, bool corrupt)
         for (int i = 0; i < 18; i++) ks += " " + std::to_string(g_kc[i]) + "/" + std::to_string(g_kt[i]);
         ks += "\n"; g_lines += ks; fputs(ks.c_str(), stdout);
     }
+    if (!corrupt) c2_summary(g_lines);
     if (corrupt) { snprintf(t, sizeof t, "negative control: corrupted frames showing a pixel diff %u/%u\n", g_neg_caught, g_neg); g_lines += t; fputs(t, stdout); }
     if (FILE* f = fopen((std::string(outdir) + "\\pixels.txt").c_str(), "w")) { fputs(g_lines.c_str(), f); fclose(f); }
     fputs(t, stdout);
-    return !g_fail && g_mut_caught == g_mut;
+    return !g_fail && g_mut_caught == g_mut && c2_ok();
 }
