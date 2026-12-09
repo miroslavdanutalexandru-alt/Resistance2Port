@@ -3,17 +3,20 @@
 
 /* ---- moby bucket 0x30 (NATIVE_RE §9.15): callback 0069C6C4 (q16\dec21.c), every draw through the leaf 0069B894
  * (dec22.c, lifted ppu_recomp_003.cpp 0069B894), NCS_MAP_MOBY.md (its records are 16 bytes, not 8). The moby TOC
- * T = [r2 - 0x6E18]; gctx = [[T-0x7FFC]]. FIFO-room early-outs (callback break, leaf skipping the CALL) are not
- * modelled, as for the ties. */
+ * T = [r2 - 0x6E18]; gctx = [[T-0x7FFC]]. The callback's per-record FIFO-room break is not modelled (the guest draws
+ * are then a prefix, word_oracle TRUNC); the leaf's own room check (segment build skipped) is, conservatively (m30_leaf). */
 struct M30Seg {                      /* the words a segment cache slot holds: c18, bones (nullopt: unknown), 1738/181C/1820 */
     std::vector<std::pair<uint32_t, std::array<uint32_t, 4>>> c;
     std::vector<uint32_t> unk;
     uint32_t r1738 = 0, r181c = 0, r1820 = 0;
+    bool tail_unk = false;            /* the slot's words are uncertain: 1738 / 181C / 1820 unknown, all ids in unk */
 };
 struct M30 {
     uint32_t T = 0, K = 0;
     uint32_t qn = 0, gqn = 0;         /* simulated igMobyConst queue counts ([T-0x7FF8]+0x104, guppies [T-0x7F3C]+0x58) */
     std::map<uint32_t, M30Seg> built; /* segment cache slots (inst+0x1C)[mesh+0xE] this run fills, with their words */
+    uint32_t room0 = 0;               /* the leaf's FIFO room at callback start (m30_room) */
+    uint64_t used = 0;                /* an upper bound on how much the room has shrunk since */
 };
 
 inline uint32_t fbits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
@@ -58,29 +61,53 @@ void m30_apply(S2& s, const M30Seg& g)
             s2_c(s, e.first, e.second[0], e.second[1], e.second[2], e.second[3]);
         } else { s.st.unkc(g.unk[ui]); s.cload = g.unk[ui++] + 1; s.cload_ok = true; }
     }
-    s.st.reg[0x1738] = g.r1738; s.st.reg[0x181C] = g.r181c; s.st.reg[0x1820] = g.r1820;
+    if (g.tail_unk) { s.st.reg.erase(0x1738); s.st.reg.erase(0x181C); s.st.reg.erase(0x1820); }
+    else { s.st.reg[0x1738] = g.r1738; s.st.reg[0x181C] = g.r181c; s.st.reg[0x1820] = g.r1820; }
+}
+
+/* the leaf's FIFO room (dec22.c:96-103): ([[T-0x7F44]+4] & ~0xF) - align16([[[T-0x7F4C] + 4*[[T-0x7F48]+0x70]]+8]),
+   clamped at 0 */
+uint32_t m30_room(const M30& m)
+{
+    const uint32_t end = ld32(ld32(m.T - 0x7F44) + 4) & ~0xFu;
+    const uint32_t put = (ld32(ld32(ld32(m.T - 0x7F4C) + 4 * ld32(ld32(m.T - 0x7F48) + 0x70)) + 8) + 0xF) & ~0xFu;
+    return (int32_t)(end - put) > 0 ? end - put : 0;
+}
+
+/* an uncertain segment: c18 and the bones of an n-block segment unknown, the tail unknown */
+M30Seg m30_unknown(uint32_t nb)
+{
+    M30Seg g;
+    g.tail_unk = true;
+    g.unk.push_back(18);
+    for (uint32_t i = 0; i < 3 * nb; i++) g.unk.push_back(32 + i);
+    return g;
 }
 
 /* a slot built in an earlier bucket: its segment at EA = (value & 0x7FFFFFFF) + [[T-0x7F38]+4] (dec22.c:248-257).
-   c18 and the 1738 / 181C / 1820 tail are PPU-written, and so are CPU-path bone blocks (0x341EFC right after c18);
-   an SPU-path bone area (zero pad, then igMobyConst's blocks) may still be in flight at callback time, so *spu = true
-   and the bones are taken from the source. false: no segment there (the caller rebuilds from the source) */
-bool m30_parse(const M30& m, uint32_t val, M30Seg& g, bool* spu)
+   c18 and the 1738 / 181C / 1820 tail are PPU-written, and so are CPU-path bone blocks (0x341EFC right after c18,
+   the tail right after them); an SPU-path segment (dec22.c:188: zero pad to 16, then [mesh+0xC] blocks igMobyConst
+   writes, possibly still in flight at callback time) has its tail at exactly ea + 0x20 + align16(n * 0x38), as the
+   leaf places it (LAB_0069be54), n = [mesh+0xC] of the current mesh, and *spu = true (bones from the source).
+   No scan: a stale tail left in old ring memory inside an unwritten bone area must not be taken.
+   false: no well-formed segment there (the guest CALLs it anyway: the caller makes the draw unknown) */
+bool m30_parse(const M30& m, uint32_t val, uint32_t mesh, M30Seg& g, bool* spu)
 {
     const uint32_t ea = (val & 0x7FFFFFFFu) + ld32(ld32(m.T - 0x7F38) + 4);
     if (!ea_ok(ea) || !ea_ok(ea + 0x8000) || ld32(ea) != m30_hdr(0x1EFC, 5) || ld32(ea + 4) != 18) return false;
     g.c.push_back({18, {ld32(ea + 8), ld32(ea + 12), ld32(ea + 16), ld32(ea + 20)}});
     uint32_t p = ea + 0x18;
     *spu = ld32(p) != m30_hdr(0x1EFC, 13);
-    for (; !*spu && ld32(p) == m30_hdr(0x1EFC, 13); p += 0x38)
-        for (uint32_t r = 0; r < 3; r++)
-            g.c.push_back({ld32(p + 4) + r, {ld32(p + 8 + 16 * r), ld32(p + 12 + 16 * r), ld32(p + 16 + 16 * r), ld32(p + 20 + 16 * r)}});
-    for (const uint32_t end = ea + 0x8000; p < end; p += 4)
-        if (ld32(p) == m30_hdr(0x1738, 1) && ld32(p + 8) == m30_hdr(0x181C, 2) && ld32(p + 0x14) == 0x00020000u) {
-            g.r1738 = ld32(p + 4); g.r181c = ld32(p + 12); g.r1820 = ld32(p + 16);
-            return true;
-        }
-    return false;
+    if (*spu) {
+        if (ld32(p) != 0 || ld32(p + 4) != 0 || !ld32(mesh + 0x20)) return false;
+        p = ea + 0x20 + (((uint32_t)ld8(mesh + 0xC) * 0x38 + 0xF) & ~0xFu);
+    } else
+        for (; ld32(p) == m30_hdr(0x1EFC, 13) && p < ea + 0x8000; p += 0x38)
+            for (uint32_t r = 0; r < 3; r++)
+                g.c.push_back({ld32(p + 4) + r, {ld32(p + 8 + 16 * r), ld32(p + 12 + 16 * r), ld32(p + 16 + 16 * r), ld32(p + 20 + 16 * r)}});
+    if (ld32(p) != m30_hdr(0x1738, 1) || ld32(p + 8) != m30_hdr(0x181C, 2) || ld32(p + 0x14) != 0x00020000u) return false;
+    g.r1738 = ld32(p + 4); g.r181c = ld32(p + 12); g.r1820 = ld32(p + 16);
+    return true;
 }
 
 /* 0069B894(mesh, inst, lod, vpswap, skin) (dec22.c): the instance's segment for slot [mesh+0xE] = c18 = inst[0..0xF];
@@ -96,17 +123,29 @@ bool m30_parse(const M30& m, uint32_t val, M30Seg& g, bool* spu)
    own vertex streams of that draw, VKR2Native r2nv_emit_draw), i.e. after any SPU fill / fence, as on hardware. */
 void m30_leaf(S2& s, M30& m, uint32_t mesh, uint32_t inst, uint32_t lod, bool vpswap, uint32_t skin)
 {
+    const uint32_t cnt = ld16(mesh + 0x12 + 4 * lod);
+    /* bytes this record may take from the room before the leaf's check: record state, viewport swaps, the draw words,
+       the VP upload (counted whenever one is current: at most one per record) */
+    m.used += 0x400 + 4 * ((cnt + 0xFFu) >> 8) + (s.st.has_vpw ? 16u * s.st.vpw_n + 0x40 : 0u);
     if (vpswap) m30_viewport(s, m, false);
     const uint32_t cache = ld32(inst + 0x1C), ce = cache ? cache + 4 * (uint32_t)ld8(mesh + 0xE) : 0;
     const auto hit = ce ? m.built.find(ce) : m.built.end();
     M30Seg g;
-    bool spu = false;
+    bool spu = false, skip = false;
     const uint32_t list = ld32(mesh + 0x20), src = ld32(inst + 0x10);
     const bool guppy = list && skin != 0xFFFFFFFFu;
-    if (hit != m.built.end()) g = hit->second;
-    else if (ce && ld32(ce) != 0 && m30_parse(m, ld32(ce), g, &spu)) {
-        if (spu && list) {   /* the SPU bone area: from the source, the current mesh's list (unknown for guppies) */
-            for (uint32_t i = 0, n = ld8(mesh + 0xC); i < n; i++)
+    const uint32_t nb = list ? ld8(mesh + 0xC) : 1;
+    if (hit != m.built.end()) {
+        g = hit->second;
+        if (g.tail_unk) {   /* the slot was built or left 0 (then rebuilt now, maybe with this mesh's blocks) */
+            std::set<uint32_t> u(g.unk.begin(), g.unk.end());
+            for (uint32_t i = 0; i < 3 * nb; i++) u.insert(32 + i);
+            g.unk.assign(u.begin(), u.end());
+        }
+    } else if (ce && ld32(ce) != 0) {
+        if (!m30_parse(m, ld32(ce), mesh, g, &spu)) { g = m30_unknown(nb); spu = false; }
+        else if (spu) {   /* the SPU bone area: from the source, the current mesh's list (unknown for guppies) */
+            for (uint32_t i = 0; i < nb; i++)
                 for (uint32_t r = 0; r < 3; r++) {
                     if (guppy) g.unk.push_back(32 + 3 * i + r);
                     else {
@@ -116,28 +155,41 @@ void m30_leaf(S2& s, M30& m, uint32_t mesh, uint32_t inst, uint32_t lod, bool vp
                 }
         }
     } else {
-        g.c.push_back({18, {ld32(inst), ld32(inst + 4), ld32(inst + 8), ld32(inst + 12)}});
-        bool unk = false;
-        if (list) {
-            uint32_t& q = guppy ? m.gqn : m.qn;
-            if (q < 0x1000) { q++; unk = guppy; }
-        }
-        const uint32_t n = list ? ld8(mesh + 0xC) : 1;
-        for (uint32_t i = 0; i < n; i++) {
-            const uint32_t b = src + (list ? 0x30 * (uint32_t)ld16(list + 2 * i) : 0);
-            for (uint32_t r = 0; r < 3; r++) {
-                if (unk) g.unk.push_back(32 + 3 * i + r);
-                else g.c.push_back({32 + 3 * i + r, {ld32(b + 16 * r), ld32(b + 16 * r + 4), ld32(b + 16 * r + 8), ld32(b + 16 * r + 12)}});
+        /* the leaf's room check (dec22.c:94-103): room <= size + 0x8440 skips the segment (no CALL, slot left 0) but
+           still draws. The room now is in [room0 - used, room0]: certain skip, certain build, or uncertain (then the
+           slot's words and the draw's are unknown: R2NV_D_CINC, the native draw is skipped) */
+        const uint32_t size = list ? (nb * 0x38 + 0xF) & ~0xFu : 0x40u, lim = size + 0x8440;
+        m.used += size + 0x50;
+        if (m.room0 <= lim) skip = true;
+        else if ((uint64_t)m.room0 - lim <= m.used) {
+            g = m30_unknown(nb);
+            if (list) { uint32_t& q = guppy ? m.gqn : m.qn; if (q < 0x1000) q++; }   /* the queue count is unknown too */
+            if (ce) m.built[ce] = g;
+        } else {
+            g.c.push_back({18, {ld32(inst), ld32(inst + 4), ld32(inst + 8), ld32(inst + 12)}});
+            bool unk = false;
+            if (list) {
+                uint32_t& q = guppy ? m.gqn : m.qn;
+                if (q < 0x1000) { q++; unk = guppy; }
             }
+            for (uint32_t i = 0; i < nb; i++) {
+                const uint32_t b = src + (list ? 0x30 * (uint32_t)ld16(list + 2 * i) : 0);
+                for (uint32_t r = 0; r < 3; r++) {
+                    if (unk) g.unk.push_back(32 + 3 * i + r);
+                    else g.c.push_back({32 + 3 * i + r, {ld32(b + 16 * r), ld32(b + 16 * r + 4), ld32(b + 16 * r + 8), ld32(b + 16 * r + 12)}});
+                }
+            }
+            g.r1738 = (ld32(inst + 0x14) + ld32(mesh + 4)) & 0x7FFFFFFFu;
+            g.r181c = ld32(inst + 0x18) & 0x1FFFFFFFu;
+            g.r1820 = ld32(inst + 0x18) >> 31 | 0x10u;
+            if (ce) m.built[ce] = g;
         }
-        g.r1738 = (ld32(inst + 0x14) + ld32(mesh + 4)) & 0x7FFFFFFFu;
-        g.r181c = ld32(inst + 0x18) & 0x1FFFFFFFu;
-        g.r1820 = ld32(inst + 0x18) >> 31 | 0x10u;
-        if (ce) m.built[ce] = g;
     }
-    m30_apply(s, g);
+    if (!skip) m30_apply(s, g);
     s.st.reg[0x1714] = 0;
-    s2_emit(s, ld32(mesh) + ld16(mesh + 0x10 + 4 * lod), ld16(mesh + 0x12 + 4 * lod), false);
+    s2_emit(s, ld32(mesh) + ld16(mesh + 0x10 + 4 * lod), cnt, false);
+    /* word_oracle: constants (and 1738 / 181C / 1820) the model cannot know are not covered at this draw */
+    if (!s.st.cunk.empty() && !s.body.empty() && s.body.back() == '\n') { s.body.pop_back(); s.body += " unk=seg\n"; }
     if (vpswap) m30_viewport(s, m, true);
 }
 
@@ -206,6 +258,8 @@ void mob_run(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, uint
         m.K = ld32(T - 0x7F34);
         m.qn = ld32(ld32(T - 0x7FF8) + 0x104);
         m.gqn = ld32(ld32(T - 0x7F3C) + 0x58);
+        m.room0 = m30_room(m);
+        m.used = 0x800;   /* the callback prologue */
         s.va_cfg = ld32(T - 0x7F1C);
         for (uint32_t u = 0; u < 15; u++) s.tex[u] = ld32(s.gctx + 0x1C + 4 * u);
         s.vp_cur = ld32(s.gctx + 0x60); s.fp_cur = ld32(s.gctx + 0x5C); s.va_mask = ld16(s.gctx + 0x18);
@@ -260,12 +314,57 @@ void m48_body(S2& s, M30& m, uint32_t recs, uint32_t n)
     }
 }
 
+/* 0x06 / 0x07 main, 0069CAEC (dec21.c:1-247): 005A3264 (0064 = 0x470, 0068 = 0), 0310 / 0304 = 0, 0A70 / 0A74 = 1,
+   c25..27 = the 12 words at [rec0 + 0xC]. Per record f = u16(rec+2) >> 12: on an f change VP [[T-0x7F18] + 0x298 +
+   (f&7)*4], FP [[T-0x7F24] + 0x900 + (f&0xE)*4], formats by mesh[0xD] with mask [[T-0x8000] + 0x10 + (f&7)*4]; on a
+   material change c24 = (0, 0, [mat+0x38] * [T-0x7F14] (fmuls), 0), 183C, tex 0 (f&8), tex 1 (!(f&2)), tex 2 / 3 and
+   c21 = ([mat+0x68], [mat+0x34], 0, 0) (!(f&4)); 00ADEEC0; c16 = mesh + 0x30; the leaf */
+void m06_body(S2& s, M30& m, uint32_t recs, uint32_t n)
+{
+    const uint32_t T = m.T, vp_tab = ld32(T - 0x7F18), mats = ld32(ld32(T - 0x7F20)), fps = ld32(T - 0x7F24);
+    const uint32_t masks = ld32(T - 0x8000) + 0x10;
+    s.st.reg[0x0064] = 0x470; s.st.reg[0x0068] = 0;
+    s.st.reg[0x0310] = 0; s.st.reg[0x0304] = 0; s.st.reg[0x0A70] = 1; s.st.reg[0x0A74] = 1;
+    const uint32_t c25 = ld32(recs + 0xC);
+    for (uint32_t j = 0; j < 3; j++) s2_c_ea(s, 25 + j, c25 + 16 * j);
+    uint32_t pf = 0xFFFFFFFFu;
+    MobTrk k;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t rec = recs + i * 0x10, mesh = ld32(rec + 4) & ~0xFu, f = ld16(rec + 2) >> 12;
+        if (f != pf) {
+            s2_vp(s, ld32(vp_tab + 0x298 + (f & 7) * 4));
+            s2_fp(s, ld32(fps + 0x900 + (f & 0xE) * 4));
+            if (ld8(mesh + 0xD) == 0) s2_formats(s, 0x64, 0x60, ld32(masks + (f & 7) * 4));
+            else s2_formats(s, 0x6C, 0x68, ld32(masks + (f & 7) * 4));
+            pf = f;
+        }
+        const uint32_t mi = ld16(mesh + 8);
+        if (mi != k.mi) {
+            const uint32_t mat = mi * 0x80 + mats;
+            s2_c(s, 24, 0, 0, fbits(bitsf(ld32(mat + 0x38)) * bitsf(ld32(T - 0x7F14))), 0);
+            const uint32_t v = ((ld8(mat + 0x13) ^ 2u) >> 1) & 1;
+            if (v != k.b183c) { s.st.reg[0x183C] = v; k.b183c = v; }
+            if (f & 8) s2_tex(s, 0, ld32(mat));
+            if (!(f & 2)) s2_tex(s, 1, ld32(mat + 4));
+            if (!(f & 4)) {
+                s2_tex(s, 2, ld32(mat + 8)); s2_tex(s, 3, ld32(mat + 0xC));
+                s2_c(s, 21, ld32(mat + 0x68), ld32(mat + 0x34), 0, 0);
+            }
+            k.mi = mi;
+        }
+        mob_loc(s, k, ld32(ld32(rec + 8)));
+        s2_c_ea(s, 16, mesh + 0x30);
+        mob_leaf_rec(s, m, rec);
+    }
+}
+
 /* the registration hook (r2_native.cpp r2nv_run). Guppy twins share the callbacks (NCS_MAP_MOBY §A); except 0x31 they are
    r2_native_guppy.cpp's (NATIVE_RE §15), which can reuse the *_body functions here */
 bool mob_dispatch(ppu_context* ctx, uint32_t emitter, uint32_t b, uint32_t bucket, uint32_t opd, uint32_t seq, uint32_t frame, uint32_t seq_rec)
 {
     if (emitter == 0x0069C6C4u && (b == 0x30 || b == 0x31)) mob_run(ctx, bucket, opd, seq, frame, seq_rec, m30_body);
     else if (emitter == 0x0069C200u && b == 0x48) mob_run(ctx, bucket, opd, seq, frame, seq_rec, m48_body);
+    else if (emitter == 0x0069CAECu && b == 0x06) mob_run(ctx, bucket, opd, seq, frame, seq_rec, m06_body);
     else return false;
     return true;
 }
