@@ -286,6 +286,9 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     else if (emitter == 0x0066F764u) func_0066F764(&g);
     else if (emitter == 0x0066CD88u) func_0066CD88(&g);
     else if (emitter == 0x0066B024u) func_0066B024(&g);
+    else if (emitter == 0x006703D0u) func_006703D0(&g);
+    else if (emitter == 0x0066DD88u) func_0066DD88(&g);
+    else if (emitter == 0x006688ACu) func_006688AC(&g);
     else func_0066E324(&g);
     while (g_trampoline_fn) { auto f = g_trampoline_fn; g_trampoline_fn = nullptr; f(&g); }
     if (g_after) { g_after(); g_after = nullptr; }
@@ -543,7 +546,7 @@ int main(int argc, char** argv)
         ok &= run(k++, 0x0066D830u, 0x35, 6);
     }
     ok &= moby_cases();
-#include "ncs_harness_ties.inc"   /* native-re2: tie buckets 2/4 (+ 0x22/0x23/0x27), frames 20+ */
+#include "ncs_harness_ties.inc"   /* native-re2: tie buckets 2/4 (+ 0x22/0x23/0x27, TRUNC), frames 40-53 */
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
 }

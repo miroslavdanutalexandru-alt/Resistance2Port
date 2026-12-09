@@ -19,7 +19,7 @@ if (-not $Oracle) {
 }
 if (-not $Oracle) { throw 'word_oracle.py not found (pass -Oracle)' }
 if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
-    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 00670A78 0066E324 00671B88 0066D830 00693C00 00668E18 0066F764 0066CD88 0066B024 0069C6C4 0069C200
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 00670A78 0066E324 00671B88 0066D830 00693C00 00668E18 0066F764 0066CD88 0066B024 0069C6C4 0069C200 006703D0 0066DD88 006688AC
     if ($LASTEXITCODE) { throw 'extract failed' }
 }
 $inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
