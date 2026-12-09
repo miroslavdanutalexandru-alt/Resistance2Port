@@ -63,6 +63,25 @@ static void register_extra_options()
     add_option(SEC_X_DISPLAY, "altenter", "Alt+Enter",
                "Alt+Enter switches between windowed and borderless fullscreen in game.",
                "RSX_ALT_ENTER", { {"On", ""}, {"Off", "0"} }, 0);
+    // VKPresent.cpp present_frame + r2_pcport.cpp ui_tick: minimized = game paused, flip held (RSX_MIN_PAUSE)
+    add_option(SEC_X_DISPLAY, "minpause", "Pause while minimized",
+               "On: a minimized game window pauses the game and the renderer waits until the window is restored, "
+               "so it comes back at once. Off (old): the renderer tried to rebuild the picture for an empty window "
+               "for about a second per frame and filled the log with errors.",
+               "RSX_MIN_PAUSE", { {"On", ""}, {"Off  (old behaviour)", "0"} }, 0);
+    // r2_pcport.cpp game_subproc: WM_SYSCOMMAND SC_KEYMENU swallowed in the game window (WIN_ALT_MENU_FIX)
+    add_option(SEC_X_DISPLAY, "altmenu", "Alt key does not open the window menu",
+               "On: tapping Alt (it can be bound to a game action) or Alt+Space no longer opens the hidden window "
+               "menu, which froze the window until the next key and swallowed that key. Alt+F4 and Alt+Enter "
+               "still work. Off: Windows default (old).",
+               "WIN_ALT_MENU_FIX", { {"On", ""}, {"Off  (old behaviour)", "0"} }, 0);
+    // port_access_keys.h (r2_pcport.cpp ui_tick): Windows accessibility shortcuts paused while focused (WIN_ACCESS_HOTKEYS_FIX)
+    add_option(SEC_X_DISPLAY, "accesskeys", "No Sticky Keys pop-up",
+               "On: while the game has the focus, pressing Shift five times or holding Shift for 8 seconds no longer opens the Windows "
+               "Sticky Keys / Filter Keys question that takes the focus away (the same for holding Num Lock: Toggle Keys). Only the "
+               "shortcuts of features that are off are paused; a feature you use is left alone, and everything is put back when the "
+               "game loses the focus or closes. Off: Windows default (old).",
+               "WIN_ACCESS_HOTKEYS_FIX", { {"On", ""}, {"Off  (old behaviour)", "0"} }, 0);
     add_option(SEC_X_DISPLAY, "hdr", "HDR output",
                "Experimental. Needs Windows HDR on (Settings > Display > Use HDR). Draws the final image into an HDR10 "
                "(PQ) or scRGB swapchain: the game's SDR image stays at the paper-white brightness below and only "

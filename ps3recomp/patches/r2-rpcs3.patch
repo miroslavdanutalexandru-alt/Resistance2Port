@@ -19160,7 +19160,7 @@ index c9bed75..2a9aa6b 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..666d0e4 100644
+index 4afff84..665a822 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,13 @@
@@ -19589,7 +19589,7 @@ index 4afff84..666d0e4 100644
  	}
  	else if (image_to_flip->format() != expected_format)
  	{
-@@ -429,17 +671,35 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -429,17 +671,51 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		}
  	}
  
@@ -19597,8 +19597,24 @@ index 4afff84..666d0e4 100644
  	return image_to_flip;
  }
  
++// R2PORT: RSX_MIN_PAUSE (default 1; 0 = old): while the game window is minimized, hold game flips here in
++// 20 ms sleeps until it is restored, and drop native UI flips. The bridge reports a minimized window as 1x1
++// (never 0), so the zero-extent guard in reinitialize_swapchain never fired: each flip tore the swapchain
++// down (upscaler reset, vkDeviceWaitIdle) and retried it 10 x 100 ms with an error line each, ~1 s per flip.
++// Off in benchmark runs (R2_BENCH=1): they keep the old behaviour. Returns true when the flip must be dropped. The game itself is paused by r2_pcport.cpp (g_r2pc_paused).
++static bool r2_min_pause_hold(HWND h, bool game_flip)
++{
++	static const bool on = [] { const char* e = std::getenv("RSX_MIN_PAUSE"); const char* b = std::getenv("R2_BENCH"); return !(e && *e == '0') && !(b && *b && !(b[0] == '0' && !b[1])); }();
++	if (!on || !h || !IsIconic(h)) return false;
++	if (!game_flip) return true;
++	while (IsIconic(h) && !Emu.IsStopped()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
++	return false;
++}
++
  bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  {
++	if (r2_min_pause_hold(m_frame ? m_frame->handle() : nullptr, info.emu_flip)) return false; // R2PORT: RSX_MIN_PAUSE
++
 +	// R3PORT: RSX_RECORD_THREAD: the flip drains; the upscaler / frame generation / present record directly
 +	r2rec::direct_scope rec_scope(r2rec::reason::flip);
 +	r2rec::on_flip();
@@ -19625,7 +19641,7 @@ index 4afff84..666d0e4 100644
  	if (!info.emu_flip)
  	{
  		// Native UI flips are requested from the local task. Submit outstanding work first.
-@@ -456,6 +716,11 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -456,6 +732,11 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -19637,7 +19653,7 @@ index 4afff84..666d0e4 100644
  	if (m_vsync_mode != g_cfg.video.vsync)
  	{
  		swapchain_unavailable = true;
-@@ -484,9 +749,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -484,9 +765,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -19655,7 +19671,7 @@ index 4afff84..666d0e4 100644
  
  	if (m_current_frame == &m_aux_frame_context)
  	{
-@@ -566,6 +837,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -566,6 +853,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (res() && info.buffer < m_ctx->display_buffers_count && buffer_width && buffer_height)
  	{
@@ -19663,7 +19679,7 @@ index 4afff84..666d0e4 100644
  		vk::present_surface_info present_info
  		{
  			.address = rsx::get_address(m_ctx, display_buffer.offset, CELL_GCM_LOCATION_LOCAL),
-@@ -605,14 +877,19 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -605,14 +893,19 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (info.emu_flip)
  	{
@@ -19683,7 +19699,7 @@ index 4afff84..666d0e4 100644
  	while (VkResult status = m_swapchain->acquire_next_swapchain_image(m_current_frame->acquire_signal_semaphore, timeout, &m_current_frame->present_image))
  	{
  		switch (status)
-@@ -633,7 +910,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -633,7 +926,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  			continue;
  		}
  		case VK_SUBOPTIMAL_KHR:
@@ -19693,7 +19709,7 @@ index 4afff84..666d0e4 100644
  			break;
  		case VK_ERROR_OUT_OF_DATE_KHR:
  			rsx_log.warning("vkAcquireNextImageKHR failed with VK_ERROR_OUT_OF_DATE_KHR. Flip request ignored until surface is recreated.");
-@@ -646,7 +924,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -646,7 +940,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				return false;
  		}
  
@@ -19702,7 +19718,7 @@ index 4afff84..666d0e4 100644
  		{
  			// Image is valid, new swapchain will be generated later
  			break;
-@@ -655,6 +933,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -655,6 +949,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	// Confirm that the driver did not silently fail
  	ensure(m_current_frame->present_image != umax);
@@ -19711,7 +19727,7 @@ index 4afff84..666d0e4 100644
  
  	// Calculate output dimensions. Done after swapchain acquisition in case it was recreated.
  	areai aspect_ratio;
-@@ -847,9 +1127,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -847,9 +1143,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	{
  		const bool use_full_rgb_range_output = g_cfg.video.full_rgb_range_output.get();
  
@@ -19730,7 +19746,7 @@ index 4afff84..666d0e4 100644
  			if (image_to_flip2) calibration_src.push_back(image_to_flip2);
  
  			if (m_output_scaling == output_scaling_mode::fsr && !avconfig.stereo_enabled) // 3D will be implemented later
-@@ -890,11 +1177,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -890,11 +1193,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		else
  		{
  			// Do raw transfer here as there is no image object associated with textures owned by the driver (TODO)
@@ -19747,7 +19763,7 @@ index 4afff84..666d0e4 100644
  			rgn.dstOffsets[0] = { aspect_ratio.x1, aspect_ratio.y1, 0 };
  			rgn.dstOffsets[1] = { aspect_ratio.x2, aspect_ratio.y2, 1 };
  
-@@ -904,10 +1195,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -904,10 +1211,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				target_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
  			}
  
@@ -19761,7 +19777,7 @@ index 4afff84..666d0e4 100644
  	if (g_cfg.video.debug_overlay || has_overlay)
  	{
  		if (target_layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-@@ -997,6 +1290,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -997,6 +1306,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		direct_fbo->release();
  	}
  
@@ -24050,10 +24066,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..d4c79da
+index 0000000..56cdd50
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,3565 @@
+@@ -0,0 +1,3576 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -24202,6 +24218,8 @@ index 0000000..d4c79da
 +		// resize, fullscreen / HDR switch), as Streamline's DLSS-G guide asks ("set mode eOff when changing resolution or
 +		// toggling fullscreen"); the next present turns it on again with the new swapchain's options
 +		bool recreate_off = true;
++		// FG_LOWBASE_NOTICE (default 1; 0 = off): one toast when the base frame rate stays under 45 fps with frame generation on (pfg_lowbase_step)
++		bool lowbase_notice = true;
 +		int base_gate = 1; // R2_DLSS_FG_BASE_GATE: steady base after loading, no interpolation across long gaps (pfg_base_step; 0 = old)
 +		// RSX_DLSS_MV_DILATE: DLSS-G gets 3x3 nearest-depth dilated motion vectors (flagged motionVectorsDilated), so thin
 +		// alpha-tested grass blades and silhouettes carry their own motion instead of the ground's. 1: only at depth edges
@@ -24257,6 +24275,8 @@ index 0000000..d4c79da
 +			r.reflex_sleep = penv_int("DLSS_FG_REFLEX_SLEEP", 1) != 0;
 +			r.base_gate = penv_int("DLSS_FG_BASE_GATE", 1) != 0 ? 1 : 0;
 +			r.recreate_off = penv_int("DLSS_FG_RECREATE_OFF", 1) != 0;
++			if (const char* e = std::getenv("FG_LOWBASE_NOTICE"); e && *e) r.lowbase_notice = std::atoi(e) != 0;
++			else r.lowbase_notice = penv_int("FG_LOWBASE_NOTICE", 1) != 0;
 +			if (const char* e = std::getenv("RSX_DLSS_MV_DILATE")) r.mv_dilate = std::clamp(std::atoi(e), 0, 2);
 +			if (r.want && (!r.reflex_ids || !r.reflex_sleep))
 +				std::fprintf(stderr, "[fg-vk] DLSS_FG_REFLEX_IDS=%d DLSS_FG_REFLEX_SLEEP=%d\n", r.reflex_ids, r.reflex_sleep ? 1 : 0);
@@ -25696,6 +25716,7 @@ index 0000000..d4c79da
 +		u32 held_total = 0;
 +		// R2_DLSS_FG_BASE_GATE (pfg_base_step): warm-up after loading, reset after a long gap between rendered frames
 +		pfg_base base{};
++		pfg_lowbase lowbase{}; // FG_LOWBASE_NOTICE
 +		bool base_reset = false;
 +		std::chrono::steady_clock::time_point base_t{};
 +		u32 bad_status_frames = 0;
@@ -26192,7 +26213,7 @@ index 0000000..d4c79da
 +				fglog("frame generation: %u-frame scene gap bridged without the warm-up (%u so far; R2_DLSS_FG_GAP=0 restores it)", gap_was, bridged);
 +		}
 +		if (f.bad_status_frames) f.bad_status_frames--;
-+		if (!fg_usable()) return;
++		if (!fg_usable()) { pfg_lowbase_clear(&f.lowbase); return; }
 +		f.mult = fx_usable() ? 2u : std::min<u32>(fgcfg().want, g_sl.max_mult);
 +
 +		// menu detection: no look input, play tick, camera movement or mouse / right-stick input for 1.5 s. The look tick alone
@@ -26224,7 +26245,8 @@ index 0000000..d4c79da
 +		g.streak = f.streak;
 +		std::string why;
 +		const int gate = pfg_gate(&g);
-+		const int base = pfg_base_step(&f.base, fgcfg().base_gate, g.scene, gate == PFG_GATE_ON, base_dt, fg_target_ms());
++		const double target_ms = fg_target_ms();
++		const int base = pfg_base_step(&f.base, fgcfg().base_gate, g.scene, gate == PFG_GATE_ON, base_dt, target_ms);
 +		switch (gate)
 +		{
 +		case PFG_GATE_NO_SCENE: why = "no 3D scene this frame (menu, movie or loading screen)"; break;
@@ -26237,11 +26259,16 @@ index 0000000..d4c79da
 +#endif
 +		case PFG_GATE_MENU: why = "in a menu (R2_DLSS_FG_MENU_OFF=0 keeps it on)"; break;
 +		case PFG_GATE_BAD_STATUS: why = f.reason.empty() ? std::string("DLSS-G reported a problem") : f.reason; break;
-+		case PFG_GATE_WARMUP: return; // warm-up after a menu: silent
++		case PFG_GATE_WARMUP: pfg_lowbase_clear(&f.lowbase); return; // warm-up after a menu: silent
 +		default: break;
 +		}
 +		set_reason(why);
 +		f.want_on = why.empty() && base != PFG_BASE_WARMUP; // base warm-up after loading: silent, like PFG_GATE_WARMUP
++		if (fgcfg().lowbase_notice && pfg_lowbase_step(&f.lowbase, f.want_on, base_dt, target_ms, now_ms()))
++		{
++			if (fgcfg().debug || fgcfg().stats) fglog("base frame rate under %.0f fps for %.0f s with frame generation on: notice shown (FG_LOWBASE_NOTICE=0 turns it off)", PFG_LOWBASE_FPS, PFG_LOWBASE_HOLD_MS / 1000.0);
++			r2pf_toast("Frame generation", "Frame generation works best above 45 fps; try a lower preset", '!');
++		}
 +		f.base_reset = f.want_on && base == PFG_BASE_RESET;
 +		if (f.scene) pfg_scene_hold_step(&f.scene_hold, 1, f.want_on, hold_max);
 +		else if (hold && !f.want_on) f.scene_hold = 0; // paused / menu / error: no holding on
@@ -27726,10 +27753,10 @@ index 0000000..cce2c16
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h b/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h
 new file mode 100644
-index 0000000..f040fd4
+index 0000000..067f435
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h
-@@ -0,0 +1,334 @@
+@@ -0,0 +1,371 @@
 +/* R2PORT: Resistance 1/2/3 port addition (not upstream RPCS3).
 + * Frame generation decisions without any graphics API: the PORT_FG / PORT_FG_HUDLESS / PORT_FG_PACE selectors,
 + * the FSR 3 present pacer, the Reflex frame cap, the FSR 3 enable hold and the per-frame on/off gate.
@@ -27995,6 +28022,43 @@ index 0000000..f040fd4
 +        return PFG_BASE_RESET;
 +    }
 +    return gap ? PFG_BASE_RESET : PFG_BASE_ON;
++}
++
++/* FG_LOWBASE_NOTICE (default 1; 0 = off): frame generation looks worse and adds more latency when the rendered (base)
++   frame rate is low. While generation is on, a rolling PFG_LOWBASE_N-frame average of the base frame time (no
++   allocation: a fixed ring) that stays slower than PFG_LOWBASE_FPS for PFG_LOWBASE_HOLD_MS asks for one notice, at
++   most once per PFG_LOWBASE_REPEAT_MS. Frame generation itself is never changed. Not counted (the low time restarts):
++   frames with generation off, and a frame-rate target / cap that itself keeps the base under PFG_LOWBASE_FPS (e.g. a
++   30 fps target, or 2x on a 60 Hz screen), since a lower preset would not help there. Each sample and its share of the
++   hold time are capped at PFG_LOWBASE_DT_CAP_MS so one load hitch cannot fill the hold time.
++   on: generation runs this frame; dt_ms: time since the previous rendered frame (<= 0: unknown, skipped);
++   target_ms: the base frame-rate target's frame time; now_ms: a monotonic clock. Returns 1: show the notice now. */
++#define PFG_LOWBASE_N 16u
++#define PFG_LOWBASE_FPS 45.0
++#define PFG_LOWBASE_HOLD_MS 3000.0
++#define PFG_LOWBASE_REPEAT_MS 300000ull
++#define PFG_LOWBASE_DT_CAP_MS 250.0
++typedef struct { double ring[PFG_LOWBASE_N], sum, low_ms; unsigned n, i; int told; unsigned long long told_ms; } pfg_lowbase;
++static inline void pfg_lowbase_clear(pfg_lowbase* p) { p->sum = 0.0; p->low_ms = 0.0; p->n = 0; p->i = 0; }
++static inline int pfg_lowbase_step(pfg_lowbase* p, int on, double dt_ms, double target_ms, unsigned long long now_ms)
++{
++    const double lim = 1000.0 / PFG_LOWBASE_FPS;
++    if (!on || !(target_ms < lim)) { pfg_lowbase_clear(p); return 0; }
++    if (!(dt_ms > 0.0)) return 0;
++    const double d = dt_ms < PFG_LOWBASE_DT_CAP_MS ? dt_ms : PFG_LOWBASE_DT_CAP_MS;
++    if (p->n == PFG_LOWBASE_N) p->sum -= p->ring[p->i];
++    else p->n++;
++    p->ring[p->i] = d;
++    p->sum += d;
++    p->i = (p->i + 1u) % PFG_LOWBASE_N;
++    if (p->n < PFG_LOWBASE_N || !(p->sum / PFG_LOWBASE_N > lim)) { p->low_ms = 0.0; return 0; }
++    p->low_ms += d;
++    if (p->low_ms < PFG_LOWBASE_HOLD_MS) return 0;
++    p->low_ms = 0.0;
++    if (p->told && now_ms - p->told_ms < PFG_LOWBASE_REPEAT_MS) return 0;
++    p->told = 1;
++    p->told_ms = now_ms;
++    return 1;
 +}
 +
 +/* R?_DLSS_FG_REAL_CAMERA: Streamline's camera constants (cameraPos / Right / Up / Fwd, FOV, aspect) from a
@@ -62072,7 +62136,7 @@ index e169caa..761147c 100644
  	}
  }
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/device.cpp b/rpcs3/Emu/RSX/VK/vkutils/device.cpp
-index dae7b29..631a4ab 100644
+index dae7b29..4181137 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/device.cpp
 +++ b/rpcs3/Emu/RSX/VK/vkutils/device.cpp
 @@ -1,5 +1,9 @@
@@ -62085,16 +62149,17 @@ index dae7b29..631a4ab 100644
  #include "util/logs.hpp"
  #include "Emu/system_config.h"
  #include <vulkan/vulkan_core.h>
-@@ -37,6 +41,8 @@ namespace vk
+@@ -37,6 +41,9 @@ namespace vk
  		VkPhysicalDeviceMultiDrawFeaturesEXT multidraw_info{};
  		VkPhysicalDeviceProvokingVertexFeaturesEXT provoking_vertex_info{};
  		VkPhysicalDeviceShaderDrawParametersFeatures shader_draw_parameters_info{};
 +		VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT gpl_info{}; // R2PORT (R2_VK_GPL)
 +		VkPhysicalDeviceExtendedDynamicStateFeaturesEXT eds_info{}; // R2PORT (R2_PIPE_DYN_STATE)
++		VkPhysicalDeviceMemoryPriorityFeaturesEXT mem_priority_info{}; // R2PORT (RSX_MEM_PRIORITY)
  
  		// Core features
  		shader_support_info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
-@@ -101,6 +107,21 @@ namespace vk
+@@ -101,6 +108,28 @@ namespace vk
  			features2.pNext             = &provoking_vertex_info;
  		}
  
@@ -62113,10 +62178,17 @@ index dae7b29..631a4ab 100644
 +			features2.pNext = &eds_info;
 +		}
 +
++		if (device_extensions.is_supported(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME))
++		{
++			mem_priority_info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT;
++			mem_priority_info.pNext = features2.pNext;
++			features2.pNext         = &mem_priority_info;
++		}
++
  		vkGetPhysicalDeviceFeatures2(dev, &features2);
  
  		shader_types_support.allow_float64 = !!features2.features.shaderFloat64;
-@@ -119,6 +140,13 @@ namespace vk
+@@ -119,6 +148,19 @@ namespace vk
  		optional_features_support.extended_device_fault = !!device_fault_info.deviceFault;
  		optional_features_support.provoking_vertex_last = !!provoking_vertex_info.provokingVertexLast;
  		optional_features_support.shader_draw_parameters = !!shader_draw_parameters_info.shaderDrawParameters;
@@ -62127,10 +62199,16 @@ index dae7b29..631a4ab 100644
 +			const char* v = std::getenv("R2_PIPE_DYN_STATE");
 +			optional_features_support.extended_dynamic_state = v && *v && *v != '0' && !!eds_info.extendedDynamicState;
 +		}
++		// R2PORT (RSX_MEM_PRIORITY, default on, 0 = off): VK_EXT_memory_priority, so that when VRAM is over-committed
++		// Windows (WDDM) pages out other memory before the render targets (see mem_allocator_vma::alloc)
++		{
++			const char* v = std::getenv("RSX_MEM_PRIORITY");
++			optional_features_support.memory_priority = !(v && v[0] == '0') && !!mem_priority_info.memoryPriority;
++		}
  
  		features = features2.features;
  
-@@ -135,9 +163,24 @@ namespace vk
+@@ -135,9 +177,24 @@ namespace vk
  
  		optional_features_support.shader_stencil_export    = device_extensions.is_supported(VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME);
  		optional_features_support.conditional_rendering    = device_extensions.is_supported(VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME);
@@ -62155,7 +62233,7 @@ index dae7b29..631a4ab 100644
  #ifdef __APPLE__
  		optional_features_support.portability              = device_extensions.is_supported(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
  #endif
-@@ -203,11 +246,27 @@ namespace vk
+@@ -203,11 +260,27 @@ namespace vk
  
  		VkPhysicalDeviceDescriptorIndexingPropertiesEXT descriptor_indexing_props{};
  		VkPhysicalDeviceMultiDrawPropertiesEXT multidraw_props{};
@@ -62183,7 +62261,7 @@ index dae7b29..631a4ab 100644
  		if (multidraw_support.supported)
  		{
  			multidraw_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTI_DRAW_PROPERTIES_EXT;
-@@ -218,6 +277,22 @@ namespace vk
+@@ -218,6 +291,22 @@ namespace vk
  		vkGetPhysicalDeviceProperties2(dev, &properties2);
  		props = properties2.properties;
  
@@ -62206,7 +62284,7 @@ index dae7b29..631a4ab 100644
  		if (descriptor_indexing_support)
  		{
  			if (descriptor_indexing_props.maxUpdateAfterBindDescriptorsInAllPools < 800'000)
-@@ -580,6 +655,11 @@ namespace vk
+@@ -580,6 +669,16 @@ namespace vk
  			requested_extensions.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
  		}
  
@@ -62215,10 +62293,15 @@ index dae7b29..631a4ab 100644
 +			requested_extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 +		}
 +
++		if (pgpu->optional_features_support.memory_priority) // R2PORT (RSX_MEM_PRIORITY)
++		{
++			requested_extensions.push_back(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME);
++		}
++
  		if (pgpu->optional_features_support.shader_stencil_export)
  		{
  			requested_extensions.push_back(VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME);
-@@ -609,6 +689,41 @@ namespace vk
+@@ -609,6 +708,41 @@ namespace vk
  		{
  			requested_extensions.push_back(VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME);
  		}
@@ -62260,7 +62343,7 @@ index dae7b29..631a4ab 100644
  		
  #ifdef __APPLE__
  		if (pgpu->optional_features_support.portability)
-@@ -871,7 +986,29 @@ namespace vk
+@@ -871,7 +1005,38 @@ namespace vk
  			device.pNext = &provoking_vertex_info;
  		}
  
@@ -62283,6 +62366,15 @@ index dae7b29..631a4ab 100644
 +			device.pNext = &gpl_info;
 +		}
 +
++		VkPhysicalDeviceMemoryPriorityFeaturesEXT mem_priority_features{}; // R2PORT (RSX_MEM_PRIORITY)
++		if (pgpu->optional_features_support.memory_priority)
++		{
++			mem_priority_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT;
++			mem_priority_features.pNext = const_cast<void*>(device.pNext);
++			mem_priority_features.memoryPriority = VK_TRUE;
++			device.pNext = &mem_priority_features;
++		}
++
 +		// R2PORT: FSR 3.1 / DLSS device features and extensions (no-op unless RSX_FSR is set)
 +		vk::r2aa_extend_device(*pgpu, requested_extensions, enabled_features, vulkan12_features, device);
 +		vk::r2pc_extend_device(*pgpu, requested_extensions, vulkan12_features, device); // R2PORT PC extras: HDR metadata, Reflex
@@ -62291,7 +62383,7 @@ index dae7b29..631a4ab 100644
  		{
  			dump_debug_info(requested_extensions, enabled_features);
  			vk::die_with_error(error);
-@@ -919,6 +1056,7 @@ namespace vk
+@@ -919,6 +1084,7 @@ namespace vk
  
  		if (dev && pgpu)
  		{
@@ -62300,7 +62392,7 @@ index dae7b29..631a4ab 100644
  			{
  				m_allocator->destroy();
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/device.h b/rpcs3/Emu/RSX/VK/vkutils/device.h
-index ae672fb..8f9bc17 100644
+index ae672fb..671f401 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/device.h
 +++ b/rpcs3/Emu/RSX/VK/vkutils/device.h
 @@ -85,6 +85,7 @@ namespace vk
@@ -62311,7 +62403,7 @@ index ae672fb..8f9bc17 100644
  		descriptor_indexing_features descriptor_indexing_support{};
  
  		custom_border_color_features custom_border_color_support{};
-@@ -107,6 +108,10 @@ namespace vk
+@@ -107,6 +108,11 @@ namespace vk
  			bool portability = false;
  			bool provoking_vertex_last = false;
  			bool shader_draw_parameters = false;
@@ -62319,10 +62411,11 @@ index ae672fb..8f9bc17 100644
 +			bool extended_dynamic_state = false;         // R2PORT (R2_PIPE_DYN_STATE=1): VK_EXT_extended_dynamic_state + switch on
 +			bool push_descriptor = false;                // R2PORT (RSX_VK_PUSH_DESC, default on, 0 = off): extension + switch
 +			bool memory_budget = false;                  // R3PORT (#33): VK_EXT_memory_budget, real VRAM usage/budget for VMA
++			bool memory_priority = false;                // R2PORT (RSX_MEM_PRIORITY, default on, 0 = off): VK_EXT_memory_priority + switch
  		} optional_features_support;
  
  		friend class render_device;
-@@ -200,7 +205,12 @@ namespace vk
+@@ -200,7 +206,13 @@ namespace vk
  		bool get_extended_device_fault_support() const { return pgpu->optional_features_support.extended_device_fault; }
  		bool get_texture_compression_bc_support() const { return pgpu->optional_features_support.texture_compression_bc; }
  		bool get_provoking_vertex_last_support() const { return pgpu->optional_features_support.provoking_vertex_last; }
@@ -62330,6 +62423,7 @@ index ae672fb..8f9bc17 100644
  		bool get_shader_draw_parameters_support() const { return pgpu->optional_features_support.shader_draw_parameters; }
 +		bool get_extended_dynamic_state_support() const { return pgpu->optional_features_support.extended_dynamic_state; } // R2PORT
 +		bool get_memory_budget_support() const { return pgpu->optional_features_support.memory_budget; } // R3PORT (#33)
++		bool get_memory_priority_support() const { return pgpu->optional_features_support.memory_priority; } // R2PORT (RSX_MEM_PRIORITY)
 +		// R2PORT (RSX_VK_PUSH_DESC=1): maxPushDescriptors when push descriptors are in use, else 0
 +		u32 get_push_descriptor_max() const { return pgpu->optional_features_support.push_descriptor ? pgpu->r2_max_push_descriptors : 0u; }
  
@@ -62510,10 +62604,27 @@ index e59c249..dacc6e1 100644
  		return new swapchain_WSI(dev, present_queue_idx, graphics_queue_idx, transfer_queue_idx, format, m_surface, color_space, !surface_config.supports_automatic_wm_reports);
  	}
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/memory.cpp b/rpcs3/Emu/RSX/VK/vkutils/memory.cpp
-index 7e1a2a0..ce9b5a6 100644
+index 7e1a2a0..453353f 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/memory.cpp
 +++ b/rpcs3/Emu/RSX/VK/vkutils/memory.cpp
-@@ -172,6 +172,14 @@ namespace vk
+@@ -157,9 +157,15 @@ namespace vk
+ 	}
+ 
+ 	mem_allocator_base::mem_allocator_base(const vk::render_device& dev, VkPhysicalDevice /*pdev*/)
+-		: m_device(dev), m_allocation_flags(0)
++		: m_device(dev), m_allocation_flags(0), m_use_memory_priority(dev.get_memory_priority_support())
+ 	{}
+ 
++	// R2PORT (RSX_MEM_PRIORITY): the memory-pressure pools that should be the last to be paged out of VRAM
++	static bool is_high_priority_pool(vmm_allocation_pool pool)
++	{
++		return pool == VMM_ALLOCATION_POOL_SURFACE_CACHE || pool == VMM_ALLOCATION_POOL_SWAPCHAIN;
++	}
++
+ 	mem_allocator_vma::mem_allocator_vma(const vk::render_device& dev, VkPhysicalDevice pdev, VkInstance inst)
+ 		: mem_allocator_base(dev, pdev)
+ 	{
+@@ -172,6 +178,23 @@ namespace vk
  		allocatorInfo.instance = inst;
  		allocatorInfo.vulkanApiVersion = VK_API_VERSION_1_2;
  
@@ -62525,10 +62636,112 @@ index 7e1a2a0..ce9b5a6 100644
 +			allocatorInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
 +		}
 +
++		// R2PORT (RSX_MEM_PRIORITY): when VRAM is over-committed (8 GB GPUs at high render scales) WDDM pages whole
++		// VkDeviceMemory blocks to system RAM by priority. Default pools stay at the spec default 0.5; render targets
++		// get their own blocks at 1.0 (get_priority_pool), so the textures and buffers go first. A hint only: no
++		// change to what is drawn.
++		if (m_use_memory_priority)
++		{
++			allocatorInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_PRIORITY_BIT;
++		}
++
  		std::vector<VkDeviceSize> heap_limits;
  		const auto vram_allocation_limit = g_cfg.video.vk.vram_allocation_limit * 0x100000ull;
  		if (vram_allocation_limit < dev.get_memory_mapping().device_local_total_bytes)
-@@ -254,11 +262,10 @@ namespace vk
+@@ -194,6 +217,21 @@ namespace vk
+ 		// Allow fastest possible allocation on start
+ 		set_fastest_allocation_flags();
+ 
++		if (m_use_memory_priority)
++		{
++			const VkPhysicalDeviceMemoryProperties* props = nullptr;
++			vmaGetMemoryProperties(m_allocator, &props);
++			for (u32 t = 0; t < props->memoryTypeCount; ++t)
++			{
++				if ((props->memoryHeaps[props->memoryTypes[t].heapIndex].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) &&
++					(props->memoryTypes[t].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) &&
++					!(props->memoryTypes[t].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
++				{
++					m_priority_type_bits.fetch_or(1u << t);
++				}
++			}
++		}
++
+ 		// Determine the rebar heap. We will exclude it from stats
+ 		const auto& memory_map = dev.get_memory_mapping();
+ 		if (memory_map.device_bar_total_bytes !=
+@@ -214,9 +252,51 @@ namespace vk
+ 
+ 	void mem_allocator_vma::destroy()
+ 	{
++		for (auto& pool : m_priority_pools)
++		{
++			if (const VmaPool p = pool.exchange(VK_NULL_HANDLE))
++			{
++				vmaDestroyPool(m_allocator, p);
++			}
++		}
++
+ 		vmaDestroyAllocator(m_allocator);
+ 	}
+ 
++	VmaPool mem_allocator_vma::get_priority_pool(u32 memory_type_index)
++	{
++		if (!(m_priority_type_bits.load(std::memory_order_relaxed) & (1u << memory_type_index)))
++		{
++			return VK_NULL_HANDLE;
++		}
++
++		if (const VmaPool p = m_priority_pools[memory_type_index].load(std::memory_order_acquire))
++		{
++			return p;
++		}
++
++		std::lock_guard lock(m_priority_pool_lock);
++		if (const VmaPool p = m_priority_pools[memory_type_index].load(std::memory_order_relaxed))
++		{
++			return p;
++		}
++
++		// blockSize 0: VMA's default block sizes (small first blocks, then preferredLargeHeapBlockSize), as the default pools
++		VmaPoolCreateInfo pool_info = {};
++		pool_info.memoryTypeIndex = memory_type_index;
++		pool_info.priority = 1.f;
++
++		VmaPool p = VK_NULL_HANDLE;
++		if (vmaCreatePool(m_allocator, &pool_info, &p) != VK_SUCCESS)
++		{
++			m_priority_type_bits.fetch_and(~(1u << memory_type_index)); // Fall back to the default pool for this type
++			return VK_NULL_HANDLE;
++		}
++
++		m_priority_pools[memory_type_index].store(p, std::memory_order_release);
++		return p;
++	}
++
+ 	mem_allocator_vk::mem_handle_t mem_allocator_vma::alloc(const memory_allocation_request& request)
+ 	{
+ 		VmaAllocation vma_alloc;
+@@ -226,6 +306,7 @@ namespace vk
+ 
+ 		auto do_vma_alloc = [&]() -> std::tuple<VkResult, u32>
+ 		{
++			const bool high_priority = m_priority_type_bits.load(std::memory_order_relaxed) && is_high_priority_pool(request.pool);
+ 			for (const auto& memory_type_index : *request.memory_type)
+ 			{
+ 				mem_req.memoryTypeBits = 1u << memory_type_index;
+@@ -233,6 +314,10 @@ namespace vk
+ 				mem_req.alignment = request.alignment;
+ 				create_info.memoryTypeBits = 1u << memory_type_index;
+ 				create_info.flags = m_allocation_flags;
++				// R2PORT (RSX_MEM_PRIORITY): VMA passes this to the memory it allocates on its own for one large
++				// resource; 0.5 is the spec default (a zero here would make those allocations the first to be paged out)
++				create_info.priority = 0.5f;
++				create_info.pool = high_priority ? get_priority_pool(memory_type_index) : VK_NULL_HANDLE;
+ 
+ 				error_code = vmaAllocateMemory(m_allocator, &mem_req, &create_info, &vma_alloc, nullptr);
+ 				if (error_code == VK_SUCCESS)
+@@ -254,11 +339,10 @@ namespace vk
  			}
  		}
  
@@ -62542,7 +62755,7 @@ index 7e1a2a0..ce9b5a6 100644
  			{
  				// Out of memory. Try again.
  				const auto [status, type] = do_vma_alloc();
-@@ -269,6 +276,27 @@ namespace vk
+@@ -269,6 +353,27 @@ namespace vk
  					return vma_alloc;
  				}
  			}
@@ -62570,7 +62783,7 @@ index 7e1a2a0..ce9b5a6 100644
  		}
  
  		if (!request.throw_on_fail)
-@@ -280,6 +308,53 @@ namespace vk
+@@ -280,6 +385,54 @@ namespace vk
  		fmt::throw_exception("Unreachable! Error_code=0x%x", static_cast<u32>(error_code));
  	}
  
@@ -62601,6 +62814,7 @@ index 7e1a2a0..ce9b5a6 100644
 +				VmaAllocationCreateInfo create_info = {};
 +				create_info.memoryTypeBits = 1u << t;
 +				create_info.flags = m_allocation_flags;
++				create_info.priority = 0.5f; // R2PORT (RSX_MEM_PRIORITY): spec default, see alloc()
 +
 +				VmaAllocation vma_alloc;
 +				if (vmaAllocateMemory(m_allocator, &mem_req, &create_info, &vma_alloc, nullptr) == VK_SUCCESS)
@@ -62624,7 +62838,7 @@ index 7e1a2a0..ce9b5a6 100644
  	void mem_allocator_vma::free(mem_handle_t mem_handle)
  	{
  		vmm_notify_memory_freed(mem_handle);
-@@ -347,6 +422,32 @@ namespace vk
+@@ -347,6 +500,32 @@ namespace vk
  		return max_usage;
  	}
  
@@ -62657,7 +62871,22 @@ index 7e1a2a0..ce9b5a6 100644
  	void mem_allocator_vma::set_safest_allocation_flags()
  	{
  		m_allocation_flags = VMA_ALLOCATION_CREATE_STRATEGY_BEST_FIT_BIT;
-@@ -405,6 +506,18 @@ namespace vk
+@@ -366,6 +545,14 @@ namespace vk
+ 		info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+ 		info.allocationSize = request.size;
+ 
++		// R2PORT (RSX_MEM_PRIORITY): every allocation here is its own VkDeviceMemory, so render targets just carry 1.0
++		VkMemoryPriorityAllocateInfoEXT priority_info = { VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT };
++		if (m_use_memory_priority && is_high_priority_pool(request.pool))
++		{
++			priority_info.priority = 1.f;
++			info.pNext = &priority_info;
++		}
++
+ 		auto do_vk_alloc = [&]() -> std::tuple<VkResult, u32>
+ 		{
+ 			for (const auto& memory_type_index : *request.memory_type)
+@@ -405,6 +592,18 @@ namespace vk
  					return memory;
  				}
  			}
@@ -62677,10 +62906,20 @@ index 7e1a2a0..ce9b5a6 100644
  
  		if (!request.throw_on_fail)
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/memory.h b/rpcs3/Emu/RSX/VK/vkutils/memory.h
-index 834c777..b9e2682 100644
+index 834c777..f358179 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/memory.h
 +++ b/rpcs3/Emu/RSX/VK/vkutils/memory.h
-@@ -74,6 +74,7 @@ namespace vk
+@@ -4,6 +4,9 @@
+ 
+ #include "Emu/RSX/Utils/rsx_utils.h"
+ 
++#include <atomic>
++#include <mutex>
++
+ #ifdef __clang__
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wnullability-completeness"
+@@ -74,6 +77,7 @@ namespace vk
  		vmm_allocation_pool pool = VMM_ALLOCATION_POOL_UNDEFINED;
  		bool throw_on_fail = true;
  		bool recover_vmem_on_fail = true;
@@ -62688,7 +62927,7 @@ index 834c777..b9e2682 100644
  	};
  
  	class mem_allocator_base
-@@ -93,6 +94,7 @@ namespace vk
+@@ -93,6 +97,7 @@ namespace vk
  		virtual VkDeviceMemory get_vk_device_memory(mem_handle_t mem_handle) = 0;
  		virtual u64 get_vk_device_memory_offset(mem_handle_t mem_handle) = 0;
  		virtual f32 get_memory_usage() = 0;
@@ -62696,7 +62935,15 @@ index 834c777..b9e2682 100644
  
  		virtual void set_safest_allocation_flags() {}
  		virtual void set_fastest_allocation_flags() {}
-@@ -123,14 +125,18 @@ namespace vk
+@@ -100,6 +105,7 @@ namespace vk
+ 	protected:
+ 		VkDevice m_device;
+ 		VkFlags  m_allocation_flags;
++		bool     m_use_memory_priority = false; // R2PORT (RSX_MEM_PRIORITY): VK_EXT_memory_priority enabled on the device
+ 	};
+ 
+ 
+@@ -123,14 +129,25 @@ namespace vk
  		VkDeviceMemory get_vk_device_memory(mem_handle_t mem_handle) override;
  		u64 get_vk_device_memory_offset(mem_handle_t mem_handle) override;
  		f32 get_memory_usage() override;
@@ -62707,15 +62954,22 @@ index 834c777..b9e2682 100644
  
  	private:
 +		mem_handle_t alloc_host_fallback(const memory_allocation_request& request); // R3PORT (#33)
++		VmaPool get_priority_pool(u32 memory_type_index); // R2PORT (RSX_MEM_PRIORITY)
 +
  		VmaAllocator m_allocator;
  		std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> stats;
  		u32 m_rebar_heap_idx = UINT32_MAX;
 +		bool m_use_memory_budget = false; // R3PORT (#33)
++
++		// R2PORT (RSX_MEM_PRIORITY): render targets / depth (surface cache) and the swapchain-class images (upscaler and
++		// frame-generation outputs) come from one high-priority pool per VRAM-only memory type; created on first use
++		std::atomic<u32> m_priority_type_bits = 0;
++		std::array<std::atomic<VmaPool>, VK_MAX_MEMORY_TYPES> m_priority_pools{};
++		std::mutex m_priority_pool_lock;
  	};
  
  
-@@ -210,6 +216,8 @@ namespace vk
+@@ -210,6 +227,8 @@ namespace vk
  	u64  vmm_get_application_pool_usage(vmm_allocation_pool pool);
  	bool vmm_handle_memory_pressure(rsx::problem_severity severity);
  	rsx::problem_severity vmm_determine_memory_load_severity();

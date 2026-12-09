@@ -412,6 +412,14 @@ static void register_testing_options()
                "renderer. On: the renderer lets the helper thread finish its queue before handing over the label, "
                "as it already does for every other GPU submit. Off: the old behaviour (as RPCS3).",
                "RSX_HOSTLABEL_SYNC", on_off0, 0, {}, "rpcs3");
+    // vkutils/device.cpp + memory.cpp RSX_MEM_PRIORITY (VK_EXT_memory_priority: render targets in high-priority VRAM blocks)
+    add_option(SEC_PC, "t_mem_priority", "Fewer hitches when video memory is full",
+               "When the game needs more video memory than the graphics card has (8 GB cards at high render scales), "
+               "Windows moves some of it to system memory. It could pick the render targets the GPU draws into every "
+               "frame, and the frame then stalled while they were moved back. On: render targets and depth buffers are "
+               "marked high priority (VK_EXT_memory_priority), so Windows moves textures and other data first. Changes "
+               "nothing in the picture; no effect on GPUs or drivers without the extension. Off: the old behaviour (as RPCS3).",
+               "RSX_MEM_PRIORITY", on_off0, 0, {}, "rpcs3");
     // stubs.cpp r2_gov_hostwait R2_GOV_HOSTWAIT (governor's limiter-sleep pool entry -> host pacing wait)
     add_option(SEC_PC, "t_gov_hostwait", "Lights stay on at 30 fps  (prison lights popping)",
                "The game switches off its smaller dynamic lights while a frame takes more than 30 ms of processor "
@@ -1031,6 +1039,13 @@ static void register_testing_options()
                "is steady (or 3 seconds without big hitches), and never blends across a long hitch "
                "(it starts fresh instead), as NVIDIA's guide asks. Off: the old behaviour.",
                "R2_DLSS_FG_BASE_GATE", on_off0, 0);
+    // VKR2FrameGen.cpp fg_decide: FG_LOWBASE_NOTICE (pfg_lowbase_step)
+    add_option(SEC_PC, "t_fg_lowbase_notice", "Frame Generation: tip when the real frame rate is too low",
+               "Frame generation looks worse and adds more lag when the game itself renders under about 45 fps. "
+               "On: if the real (rendered) frame rate stays under 45 fps for about 3 seconds with frame generation "
+               "on, one short on-screen tip suggests a lower preset (at most once every 5 minutes; frame "
+               "generation is never turned off for you). Off: no tip.",
+               "FG_LOWBASE_NOTICE", { {"On", ""}, {"Off", "0"} }, 0, {}, "rpcs3");
     // VKR2FrameGen.cpp fg_create_swapchain / fg_destroy_swapchain: R2_DLSS_FG_RECREATE_OFF
     add_option(SEC_PC, "t_fg_recreate_off", "Frame Generation: off while the window or display mode changes",
                "NVIDIA's DLSS Frame Generation guide asks games to switch it off before the swapchain is rebuilt "
