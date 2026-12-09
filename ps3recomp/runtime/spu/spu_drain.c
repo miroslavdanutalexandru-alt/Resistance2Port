@@ -487,7 +487,7 @@ typedef struct {
 static sjt_stat s_sjt[SJT_NIMG];
 static volatile long s_sjt_active;
 static volatile long long s_sjt_next;
-static int s_sjt_on = -1, s_sjt_igimg = 0;
+static int s_sjt_on = -1, s_sjt_igimg = 0, s_sjt_p99img = -1;
 static int s_sjt_focus[8], s_sjt_nfocus, s_sjt_boost[8], s_sjt_nboost;
 static long long s_sjt_qf, s_sjt_q0; static unsigned long long s_sjt_t0;
 extern int g_cpurep_spu_on; void cpurep_spu_init(void); void cpurep_spu_job_begin(spu_context* ctx, int img, uint32_t link, long busy); void cpurep_spu_job_end(int how); /* cpu-replay */
@@ -518,6 +518,7 @@ static void sjt_init(void)
     /* R2 perf 1115: the WWS job-call return pc of the policy module (R3 0x2AA0; R2 0x35D8, set by the R2 main) */
     if ((e = getenv("SPU_WWSJOB_LINK")) && *e) g_sjt_link_b = (uint32_t)strtoul(e, 0, 0) & SPU_LS_MASK;
     if ((e = getenv("SPU_IGJOB_IMG")) && *e) s_sjt_igimg = atoi(e);
+    s_sjt_p99img = (e = getenv("SPU_JOB_P99_IMG")) && *e ? atoi(e) : 203;
     s_sjt_nfocus = sjt_list(getenv("SPU_JOB_FOCUS"), s_sjt_focus, 419);
     s_sjt_nboost = sjt_list(getenv("SPU_JOB_BOOST"), s_sjt_boost, 419);
     const int pb = ps3_host_prio_boost();
@@ -535,6 +536,28 @@ static void sjt_init(void)
     s_sjt_on = on;
 }
 static int sjt_in(const int* l, int n, int img) { for (int i = 0; i < n; i++) if (l[i] == img) return 1; return 0; }
+/* [spu-jobs] p99 line for one image (SPU_JOB_P99_IMG, default 203 = R2's 029d particle job; 0 = off):
+ * run wall time in 50 us buckets up to 20 ms, plus the R2_SPU_CRIT_PRIO boost counts (cellSpurs.c). */
+#define SJT_HB 401
+static volatile long s_sjt_hist[SJT_HB];
+volatile long long g_spurs_crit_boosts, g_spurs_crit_calls;   /* bumped by cellSpurs.c spurs_crit_boost_busy */
+static void sjt_p99_line(double us_per_q)
+{
+    static long long l_b, l_c;
+    (void)us_per_q;
+    long h[SJT_HB]; long long n = 0;
+    for (int i = 0; i < SJT_HB; i++) { h[i] = _InterlockedExchange(&s_sjt_hist[i], 0); n += h[i]; }
+    const long long b = g_spurs_crit_boosts, c = g_spurs_crit_calls;
+    if (!n && b == l_b) return;
+    double q[3] = {0, 0, 0}; const double f[3] = {0.5, 0.9, 0.99};
+    for (int k = 0; k < 3; k++) {
+        long long need = (long long)(f[k] * (double)n + 0.999999), acc = 0;
+        for (int i = 0; i < SJT_HB; i++) { acc += h[i]; if (acc >= need && need > 0) { q[k] = i < SJT_HB - 1 ? (i + 1) * 50.0 : -1; break; } }
+    }
+    fprintf(stderr, "[spu-jobs] img %d run time: %lld runs, p50 %.0f p90 %.0f p99 %s%.0f us (50 us buckets, >20 ms %ld) | R2_SPU_CRIT_PRIO lane boosts %lld (waits seen %lld)\n",
+            s_sjt_p99img, n, q[0], q[1], q[2] < 0 ? ">" : "", q[2] < 0 ? 20000.0 : q[2], h[SJT_HB - 1], b - l_b, c - l_c);
+    l_b = b; l_c = c;
+}
 static void sjt_unboost(void)
 {
     if (t_sjt_boosted) { t_sjt_boosted = 0; SetThreadPriority(GetCurrentThread(), t_sjt_prio); }
@@ -657,6 +680,7 @@ static void sjt_report(long long now)
         sjt_line(b, sizeof b, top[t], &d[top[t]], us_per_q, cyc_per_us, secs);
         fprintf(stderr, "[spu-jobs]   top%d %s\n", t + 1, b);
     }
+    if (s_sjt_p99img > 0) sjt_p99_line(us_per_q);
 }
 static void spu_jobtime_end(void)
 {
@@ -674,6 +698,10 @@ static void spu_jobtime_end(void)
         _InterlockedExchangeAdd64(&st->ninterp, t_sjt_ninterp);
     }
     long long m = st->wmax; while (w > m && _InterlockedCompareExchange64(&st->wmax, w, m) != m) m = st->wmax;
+    if (t_sjt_img == s_sjt_p99img) {
+        const long long hb = (long long)(w * 20000.0 / (double)s_sjt_qf);   /* 50 us buckets */
+        _InterlockedIncrement(&s_sjt_hist[hb < SJT_HB - 1 ? hb : SJT_HB - 1]);
+    }
     port_hitch_spu_job(t_sjt_img, w);
     if (__builtin_expect(g_cpurep_spu_on, 0)) cpurep_spu_job_end(0); /* cpu-replay */
     sjt_drop();

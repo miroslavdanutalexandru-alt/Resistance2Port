@@ -3359,6 +3359,22 @@ static const int s_r2_jobwait_install = [] {
     return 0;
 }();
 
+/* R2_SPU_CRIT_PRIO=1 (test, default off; libs\spurs\cellSpurs.c): each usleep lap of the 0x006B8D3C job wait
+   raises the SPURS lanes that are running a job to HIGHEST until their run returns. Chained in front of
+   R2_JOBWAIT_WAKE's watch (it needs PS3_USLEEP_WATCH, default on, to be called). */
+extern "C" void spurs_crit_boost_busy(void);
+static int (*s_r2_crit_prev_watch)(void*, uint32_t*, uint32_t*);
+static int r2_crit_watch(void* vctx, uint32_t* lo, uint32_t* hi)
+{
+    if (r2_jobwait_is_main(vctx)) spurs_crit_boost_busy();
+    return s_r2_crit_prev_watch ? s_r2_crit_prev_watch(vctx, lo, hi) : 0;
+}
+static const int s_r2_crit_install = [] {
+    const char* e = getenv("R2_SPU_CRIT_PRIO");
+    if (e && *e && atoi(e) != 0) { s_r2_crit_prev_watch = g_ps3_usleep_watch; g_ps3_usleep_watch = r2_crit_watch; }
+    return 0;
+}();
+
 /* PS3_USLEEP_POLL (sys_timer.c; default on, 0 = off): func_002C889C's level-start wait sleeps
    usleep(100000) (lr 0x002C89FC, r11 = 0x8D, r3 = 0x186A0) until u16[[[r30 - 0x7EEC]] + 0xF0] == 1
    (r30 = u32[toc 0x00DED008 - 0x7874]; loc_002C8A10: lhz, cmpwi 1, bne back). Each lap overshot the flag

@@ -698,6 +698,13 @@ static void register_testing_options()
                "by one. On: a PC routine marks 8 cells at a time with the same result (it checks itself against "
                "the original code and turns itself off if they ever differ). Off: the translated PS3 code runs as before.",
                "R2_NATIVE_JOBS_C91A", { {"Off  (old behaviour)", ""}, {"On  (new, experimental)", "1"} }, 0);
+    // cellSpurs.c spurs_crit_boost_busy + stubs.cpp r2_crit_watch: R2_SPU_CRIT_PRIO (test, default off)
+    add_option(SEC_PC, "t_spu_crit_prio", "SPU job priority while the game waits  (performance, test)",
+               "When the game's main thread stops to wait for an SPU job (the particle job, up to 17-30 ms a frame on a "
+               "busy PC), the SPU worker thread running it is raised to high priority until that job returns, so other "
+               "programs and threads can't push it off its core. Only thread scheduling changes, not the results. "
+               "Off: normal priority, as before.",
+               "R2_SPU_CRIT_PRIO", { {"Off  (old behaviour)", ""}, {"On  (new, test)", "1"} }, 0);
     add_option(SEC_PC, "t_usleep_hold", "Main thread waits for SPU jobs in one go  (experimental)",
                "The main thread's wait for SPU jobs stays asleep (re-checking every 0.128 ms itself) instead of going "
                "back to the game after every 0.128 ms. Less CPU churn. Off: the old short waits.",

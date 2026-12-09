@@ -459,6 +459,8 @@ struct SpursPmSlot {
     const uint8_t* pm;
     u64 data;
     HANDLE thread;
+    volatile LONG crit;   /* R2_SPU_CRIT_PRIO: 0 none, 1 being raised, 2 raised */
+    int crit_prev;        /* priority to restore */
 };
 static struct SpursInst {
     u32 ea, nspus;
@@ -517,6 +519,60 @@ static void spurs_wake_everyone(struct SpursInst* si)
  * none yet); read by the core-placement code (project\cpu_profile.inc). */
 volatile unsigned long g_spurs_synth_host_tid = 0;
 unsigned long spurs_synth_host_tid(void) { return g_spurs_synth_host_tid; }
+
+/* R2_SPU_CRIT_PRIO=1 (test switch, default 0 = off): while the PPU sits in
+ * its SPU job-list wait (R2 0x006B8D3C, project\stubs.cpp), every lane that
+ * is running a policy-module run of a multi-SPU instance goes to HIGHEST,
+ * and is put back to its own priority when that run returns. Job lists are
+ * maxContention 1, so the list the PPU waits on is on one of those lanes
+ * (usually the only busy one: busy-at-start avg 0.7). Scheduling only. The
+ * one-SPU instance (R2's audio synth, SPURS_AUDIO_BOOST) is left alone. */
+extern volatile LONG64 g_spurs_crit_boosts, g_spurs_crit_calls;   /* runtime\spu\spu_drain.c ([spu-jobs] p99 line) */
+static int spurs_crit_on(void)
+{
+    static volatile int s = -1;
+    if (s < 0) {
+        const char* e = getenv("R2_SPU_CRIT_PRIO");
+        const int v = e && *e ? atoi(e) != 0 : 0;
+        if (InterlockedCompareExchange((volatile LONG*)&s, v, -1) == -1 && v)
+            fprintf(stderr, "[cellSpurs] R2_SPU_CRIT_PRIO=1: lanes running while the PPU waits on a job list go to HIGHEST%c", 10);
+    }
+    return s;
+}
+void spurs_crit_boost_busy(void)
+{
+    if (!spurs_crit_on()) return;
+    InterlockedIncrement64(&g_spurs_crit_calls);
+    for (int i = 0; i < MAX_SPURS_INST; i++) {
+        struct SpursInst* si = &s_inst[i];
+        if (!si->ea || si->nspus < 2 || !si->kernel_live) continue;
+        for (u32 sn = 0; sn < si->nlanes && sn < 10; sn++) {
+            struct SpursPmSlot* slot = &si->slots[sn];
+            if (!slot->busy || !slot->thread || slot->crit) continue;
+            if (InterlockedCompareExchange(&slot->crit, 1, 0) != 0) continue;
+            const int p = GetThreadPriority(slot->thread);
+            if (p != THREAD_PRIORITY_ERROR_RETURN && p < THREAD_PRIORITY_HIGHEST &&
+                SetThreadPriority(slot->thread, THREAD_PRIORITY_HIGHEST)) {
+                slot->crit_prev = p;
+                InterlockedIncrement64(&g_spurs_crit_boosts);
+                InterlockedExchange(&slot->crit, 2);
+            } else InterlockedExchange(&slot->crit, 0);
+        }
+    }
+}
+/* lane side, after each policy-module run */
+static void spurs_crit_restore(struct SpursPmSlot* slot)
+{
+    for (;;) {
+        const LONG c = slot->crit;
+        if (c == 0) return;
+        if (c == 1) { YieldProcessor(); continue; }
+        if (InterlockedCompareExchange(&slot->crit, 0, 2) == 2) {
+            SetThreadPriority(GetCurrentThread(), slot->crit_prev);
+            return;
+        }
+    }
+}
 
 /* R3_SEMWAKE (default on; R3_SEMWAKE=0 or R2_SEMWAKE=0 off): an RSX label
  * write (and a waiting RSX semaphore acquire, every ms) wakes SPURS at once:
@@ -2612,6 +2668,7 @@ static DWORD WINAPI spurs_pm_worker(LPVOID p)
             }
         }
         slot->poll_mark = 0;
+        spurs_crit_restore(slot);
         { static LARGE_INTEGER f; if (!f.QuadPart) QueryPerformanceFrequency(&f);
           LARGE_INTEGER ws1; QueryPerformanceCounter(&ws1);
           const u32 w = ws_k;
