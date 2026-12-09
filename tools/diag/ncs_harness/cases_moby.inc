@@ -283,7 +283,7 @@ static bool moby_cases()
         W32(R32(i0 + 0x1C), ea | 0x80000000u);
         mrecs(0x3, {{M0 | 0, W0}, {M1 | 1, W0}, {M0 | 2, W0}});
         ok &= run(k, 0x0069C6C4u, 0x30, 3);
-        ok &= moby_expect(k, "1738=00F00040", 2) && moby_expect(k, "unk=seg", 1) && moby_expect(k, "BAD", 0);
+        ok &= moby_expect(k, "1738=00F00040", 2) && moby_expect(k, "unk=seg", 2) && moby_expect(k, "BAD", 0);   /* 2: c41+ of the rejected CALL stay unknown */
         k++;
     }
     /* the leaf's own room check (dec22.c:94-103): room <= size + 0x8440 skips the segment build and the CALL, leaves the
@@ -433,6 +433,33 @@ static bool moby_cases()
         m16_recs({{0, M0 | 0, W0, 0x03}, {0, M1 | 1, W0, 0x03}, {0, M2 | 1, W0, 0x03}, {8, M0 | 2, W0, 0x03}});
         ok &= run(k, 0x0069FAECu, 0x16, 4);
         ok &= moby_expect(k, "c20=3F800000,3F800000,3F800000,3F800000", 2);
+        k++;
+    }
+    /* review moby2: a cached slot built earlier that m30_parse rejects (here a 1714 word between the 1738 and 181C of its
+       tail) is CALLed with whatever blocks it holds (2 here, the drawing mesh is rigid: nb 1), so every bone constant
+       becomes unknown, not just c32..34: the next draw (a fresh rigid build: c18 / c32..34 known) must stay unknown
+       instead of recording record 0's c35..37 */
+    {
+        vm_reset(); moby_common(0x1000, 0x1000);
+        const uint32_t M0 = mmesh(0, 2, 0, 1, 0, 0x21), M2 = mmesh(2, 2, 2, 1, 1, 0x30);
+        const uint32_t W0 = minst(0, false, true, false, 0xFFFFFFFFu), W1 = minst(1, true, false, false, 0xFFFFFFFFu);
+        const uint32_t W2 = minst(2, false, true, false, 0xFFFFFFFFu), i0 = R32(W0);
+        const uint32_t ea = SEGPRE + 0xC00;
+        uint32_t a = ea;
+        auto put = [&](uint32_t v) { W32(a, v); a += 4; };
+        put(hdr(0x1EFC, 5)); put(0x12); for (uint32_t i = 0; i < 4; i++) put(fbits(3.0f + i));
+        for (uint32_t b = 0; b < 2; b++) {
+            put(hdr(0x1EFC, 13)); put(0x20 + 3 * b);
+            for (uint32_t i = 0; i < 12; i++) put(0x41000000u + b * 0x100 + i);
+        }
+        put(hdr(0x1738, 1)); put(0x00C0C040u);
+        put(hdr(0x1714, 1)); put(0);
+        put(hdr(0x181C, 2)); put(0x00444400u); put(0x10u);
+        put(0x00020000u);
+        W32(R32(i0 + 0x1C), ea | 0x80000000u);
+        mrecs(0x3, {{M2 | 0, W1}, {M0 | 0, W0}, {M0 | 1, W2}});
+        ok &= run(k, 0x0069C6C4u, 0x30, 3);
+        ok &= moby_expect(k, "unk=seg", 2);
         k++;
     }
     return ok;

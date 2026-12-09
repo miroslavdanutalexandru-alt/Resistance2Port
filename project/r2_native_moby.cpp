@@ -74,13 +74,16 @@ uint32_t m30_room(const M30& m)
     return (int32_t)(end - put) > 0 ? end - put : 0;
 }
 
-/* an uncertain segment: c18 and the bones of an n-block segment unknown, the tail unknown */
+/* an uncertain segment: c18 and the bones of an n-block segment unknown, the tail unknown. nb = 0: a segment of
+   unknown size (not parsable: the guest CALLs whatever is there, up to 255 blocks built by any mesh), so every bone
+   constant c32..min(32 + 3 * 255, R2NV_MAX_C) */
 M30Seg m30_unknown(uint32_t nb)
 {
     M30Seg g;
     g.tail_unk = true;
     g.unk.push_back(18);
-    for (uint32_t i = 0; i < 3 * nb; i++) g.unk.push_back(32 + i);
+    const uint32_t n = nb ? 3 * nb : (3 * 255 < R2NV_MAX_C - 32 ? 3 * 255 : R2NV_MAX_C - 32);
+    for (uint32_t i = 0; i < n; i++) g.unk.push_back(32 + i);
     return g;
 }
 
@@ -143,7 +146,7 @@ void m30_leaf(S2& s, M30& m, uint32_t mesh, uint32_t inst, uint32_t lod, bool vp
             g.unk.assign(u.begin(), u.end());
         }
     } else if (ce && ld32(ce) != 0) {
-        if (!m30_parse(m, ld32(ce), mesh, g, &spu)) { g = m30_unknown(nb); spu = false; }
+        if (!m30_parse(m, ld32(ce), mesh, g, &spu)) { g = m30_unknown(0); spu = false; }
         else if (spu) {   /* the SPU bone area: from the source, the current mesh's list (unknown for guppies) */
             for (uint32_t i = 0; i < nb; i++)
                 for (uint32_t r = 0; r < 3; r++) {
