@@ -1361,11 +1361,16 @@ static void audio_mix_one_block(void)
          * 12x for the first 43 samples of EVERY 256-sample block -- a
          * 187.5 Hz rasp under every bass line (the movie "static"). The bug is
          * in the game's lifted channel-strip code; dropping LFE is also what a
-         * standard Dolby stereo downmix does. AUDIO_P1_LFE=<gain> (0.5 = old). */
+         * standard Dolby stereo downmix does. AUDIO_P1_LFE=<gain> (0.5 = old).
+         * AUDIO_P1_LFE=game: port 1 is treated like port 0 (LFE 0.5 in the stereo fold, its own speaker
+         * in surround) -- for titles whose port 1 is not that mixer (R2: Bink movies, R2_MOVIE_LFE). */
         float lfe_gain = 0.5f;
-        if (p == 1) { static float g1 = -1.0f;
-                      if (g1 < 0.0f) { const char* e = getenv("AUDIO_P1_LFE"); g1 = e ? (float)atof(e) : 0.0f; }
-                      lfe_gain = g1; }
+        int p1_lfe_game = 0;
+        if (p == 1) { static float g1 = -1.0f; static int game = 0;
+                      if (g1 < 0.0f) { const char* e = getenv("AUDIO_P1_LFE");
+                                       game = e && !strcmp(e, "game");
+                                       g1 = game ? 0.5f : e ? (float)atof(e) : 0.0f; }
+                      lfe_gain = g1; p1_lfe_game = game; }
         /* v140/v141 late-block tolerance (see s_lt_last): classify the block
          * at its read, snapshot it into the delay line, and pick the block
          * this tick OUTPUTS (D blocks older with the delayed snapshot). */
@@ -1427,7 +1432,7 @@ static void audio_mix_one_block(void)
              * speaker (audio_chmap.h), no fold. Port 1 keeps its movie-LFE gain (AUDIO_P1_LFE). */
             float rows[AUDIO_CHMAP_MAX][AUDIO_CHMAP_MAX];
             audio_chmap_rows(&s_chmap, nch, rows);
-            if (p == 1 && nch >= 4)
+            if (p == 1 && nch >= 4 && !p1_lfe_game)
                 for (u32 o = 0; o < AUDIO_CHMAP_MAX; o++) rows[3][o] *= lfe_gain;
             memset(pst, 0, sizeof(pst));
             for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES; s++)
@@ -2757,7 +2762,7 @@ s32 cellAudioPortOpen(const CellAudioPortParam* param, u32* portNum)
             else if (nch == CELL_AUDIO_PORT_8CH)
                 printf("[dialogue] audio port %d: 8 ch -> host stereo: L/R + C x0.707 + LFE x%s + Ls/Rs x0.5 "
                        "+ back x0.3 (PORT_SPEAKERS=%s)\n", (int)found,
-                       found == 1 ? (getenv("AUDIO_P1_LFE") ? getenv("AUDIO_P1_LFE") : "0") : "0.5",
+                       found == 1 ? (getenv("AUDIO_P1_LFE") ? (!strcmp(getenv("AUDIO_P1_LFE"), "game") ? "0.5" : getenv("AUDIO_P1_LFE")) : "0") : "0.5",
                        sp && *sp ? sp : "unset");
             else
                 printf("[dialogue] audio port %d: 2 ch -> host stereo as is (PORT_SPEAKERS=%s)\n",
