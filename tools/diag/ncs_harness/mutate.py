@@ -56,7 +56,7 @@ def main():
                 if '=' not in t:
                     continue
                 key, val = t.split('=', 1)
-                if key == 'unp':
+                if key in ('unp', 'unk'):
                     continue
                 if prev.get(key) != val or key not in last:
                     last[key] = i
