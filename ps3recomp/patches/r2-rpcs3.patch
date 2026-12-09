@@ -36890,10 +36890,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..bdbf38c
+index 0000000..84a2f91
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13790 @@
+@@ -0,0 +1,13841 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -37283,6 +37283,12 @@ index 0000000..bdbf38c
 +		float fx_value = 0.6f;
 +		float fx_add_value = -1.f; // PORT_DLSS_BIAS_MASK_ADD_VALUE: additive effects (pdq_is_additive); < 0: fx_value
 +		bool fx_dilate = true;     // PORT_DLSS_BIAS_MASK_DILATE (default 1): 3x3 max of the effect coverage (sub-pixel motes)
++		// R2_CAUSTIC_BIAS (default 1; 0 = old): every scene draw that samples the game's 256x256 caustic texture (the
++		// underwater caustic projector, FUN_006c16a8; the texture is re-rendered every frame) also goes into the effect
++		// mask, whatever its blend / depth write, so DLSS takes the current frame there instead of accumulating the moving
++		// pattern. R2_CAUSTIC_BIAS_VALUE (default 1.0) is its mask value. Needs PORT_DLSS_BIAS_MASK (DLSS backends).
++		bool caustic_bias = true;
++		float caustic_value = 1.f;
 +		// R2_FX_MASK_BATCH=1: the effect-mask redraws are queued and recorded together in one side pass (before the next
 +		// depth write, depth clear or pass end) instead of each splitting the scene pass in two. Same coverage. Default 0.
 +		int fx_batch = 0; // R2_FX_MASK_BATCH: 1 = on, 2 = on + flush statistics in the log
@@ -37806,6 +37812,8 @@ index 0000000..bdbf38c
 +			unit("PORT_DLSS_BIAS_MASK_VALUE", r.fx_value);
 +			unit("PORT_DLSS_BIAS_MASK_ADD_VALUE", r.fx_add_value);
 +			r.fx_dilate = pdq_env_int("PORT_DLSS_BIAS_MASK_DILATE", 1) != 0;
++			r.caustic_bias = pdq_env_int("R2_CAUSTIC_BIAS", 1) != 0;
++			unit("R2_CAUSTIC_BIAS_VALUE", r.caustic_value);
 +			r.fx_batch = pdq_env_int("R2_FX_MASK_BATCH", 0);
 +			r.fx_unjit = std::max(0, std::min(2, pdq_env_int("RSX_FX_UNJITTER", 1)));
 +			r.reset_hitch_ms = std::fmax(pdq_env_float("PORT_DLSS_RESET_HITCH_MS", 250.f), 0.f);
@@ -40347,6 +40355,9 @@ index 0000000..bdbf38c
 +		bool fx_unj = false;           // RSX_FX_UNJITTER: ... and is drawn unjittered
 +		u64 fx_unj_draws = 0, fx_unj_frames = 0; u32 fx_unj_frame = ~0u;
 +		float fx_val = 0.f;            // its mask value (PORT_DLSS_BIAS_MASK_VALUE / _ADD_VALUE)
++		bool fx_dw = false;            // R2_CAUSTIC_BIAS: ... and writes depth (the redraw tests LEQUAL / GEQUAL against it)
++		u32 caus_frame = ~0u, caus_addr = 0; // R2_CAUSTIC_BIAS: this frame's caustic texture address (0: none)
++		u64 caus_draws = 0, caus_frames = 0; u32 caus_frame_seen = ~0u;
 +		bool fx_unsupported = false;
 +		u32 fx_draws = 0, fx_skipped = 0, fx_pending = 0; // this frame
 +		u64 fx_tot_draws = 0, fx_tot_skipped = 0, fx_frames_used = 0;
@@ -43321,6 +43332,7 @@ index 0000000..bdbf38c
 +	st.use_jy = st.jy;
 +	st.om_cur = -1;
 +	st.fx_cur = false;
++	st.fx_dw = false;
 +	st.fx_unj = false;
 +	if (!r2cfg().mode || !own_backend_ready()) return 0;
 +	if (st.aa_done && !g_om_def_running && !st.om_defer_q.empty()) om_defer_kick(); // RSX_AA_OBJMV_DEFER
@@ -43489,6 +43501,38 @@ index 0000000..bdbf38c
 +			d.depth_write = dwrite;
 +			st.fx_cur = pdq_is_effect(&d, 0) != 0;
 +			st.fx_val = (r2cfg().fx_add_value >= 0.f && pdq_is_additive(&d)) ? r2cfg().fx_add_value : r2cfg().fx_value;
++		}
++		if (r2cfg().caustic_bias && r2cfg().fx_mask && (st.backend == 0 || st.backend == 2) && !st.fx_unsupported &&
++			(rt_addr == st.scene_rt || (st.scene_ds && ds_addr == st.scene_ds)))
++		{
++			// R2_CAUSTIC_BIAS: the caustic projector's texture descriptor (S + 0x288: RSX local offset, S + 0x2a0: 256x256),
++			// S = *(*(u32*)0x00DE628C - 0x8000) (the projector struct FUN_006c16a8 reads through TOC r2 - 0x6D7C); resolved once a frame
++			if (st.caus_frame != st.frame)
++			{
++				st.caus_frame = st.frame;
++				st.caus_addr = 0;
++				const auto rd = [](u32 a, u32& v) { if (!vm::check_addr(a, vm::page_readable, 4)) return false; v = vm::read32(a); return true; };
++				u32 p = 0, s = 0, init = 0, dim = 0, off = 0;
++				if (rd(0x00DE628C, p) && p >= 0x8000 && rd(p - 0x8000, s) && s && rd(s + 0x140, init) && init &&
++					rd(s + 0x2a0, dim) && dim == 0x01000100u && rd(s + 0x288, off) && off < m_ctx->rsxthr->local_mem_size)
++					st.caus_addr = rsx::constants::local_mem_base + off; // = rsx::get_address(off, CELL_GCM_LOCATION_LOCAL)
++			}
++			if (st.caus_addr)
++			{
++				for (u32 mask = m_ctx->program.fp_metadata.referenced_textures_mask, i = 0; mask; mask >>= 1, ++i)
++				{
++					if (!(mask & 1) || !regs->fragment_textures[i].enabled()) continue;
++					const auto& t = regs->fragment_textures[i];
++					if (rsx::get_address(m_ctx, t.offset(), t.location()) != st.caus_addr) continue;
++					// a depth-writing caustic draw is marked as well (its redraw tests LEQUAL / GEQUAL against its own depth)
++					st.fx_val = st.fx_cur ? std::fmax(st.fx_val, r2cfg().caustic_value) : r2cfg().caustic_value;
++					st.fx_cur = true;
++					st.fx_dw = dwrite;
++					st.caus_draws++;
++					if (st.caus_frame_seen != st.frame) { st.caus_frame_seen = st.frame; st.caus_frames++; }
++					break;
++				}
++			}
 +		}
 +		if (r2cfg().fx_unjit && rt_addr == st.scene_rt && !dwrite && !(dtest && regs->depth_func() == rsx::comparison_function::equal))
 +		{
@@ -45314,6 +45358,10 @@ index 0000000..bdbf38c
 +					static_cast<unsigned long long>(st.fx_tot_draws), static_cast<unsigned long long>(st.fx_tot_skipped),
 +					static_cast<unsigned long long>(st.fx_frames_used));
 +				st.fx_tot_draws = st.fx_tot_skipped = st.fx_frames_used = 0;
++				if (r2cfg().caustic_bias)
++					r2log("R2_CAUSTIC_BIAS: %llu caustic draws marked in %llu frames (texture %08x)",
++						static_cast<unsigned long long>(st.caus_draws), static_cast<unsigned long long>(st.caus_frames), st.caus_addr);
++				st.caus_draws = st.caus_frames = 0;
 +			}
 +			if (!r2cfg().atest_jit)
 +			{
@@ -45612,6 +45660,7 @@ index 0000000..bdbf38c
 +	st.fx_tot_skipped += st.fx_skipped + st.fx_pending;
 +	st.fx_draws = st.fx_skipped = st.fx_pending = 0;
 +	st.fx_cur = false;
++	st.fx_dw = false;
 +	st.occurrences.clear();
 +	st.tally.clear();
 +	st.sampled_rt.clear();
@@ -47944,9 +47993,9 @@ index 0000000..bdbf38c
 +	if (static bool pdq_logged = false; !pdq_logged && (r2cfg().fx_mask || r2cfg().reset_cuts || r2cfg().reset_hitch_ms > 0.f))
 +	{
 +		pdq_logged = true;
-+		r2log("DLSS quality: PORT_DLSS_BIAS_MASK=%d (value %.2f, additive %.2f, dilate %d), RSX_AA_JITTER_TIE=%.4f, PORT_DLSS_RESET_CUTS=%d, PORT_DLSS_RESET_HITCH_MS=%.0f",
++		r2log("DLSS quality: PORT_DLSS_BIAS_MASK=%d (value %.2f, additive %.2f, dilate %d), R2_CAUSTIC_BIAS=%d (value %.2f), RSX_AA_JITTER_TIE=%.4f, PORT_DLSS_RESET_CUTS=%d, PORT_DLSS_RESET_HITCH_MS=%.0f",
 +			r2cfg().fx_mask ? 1 : 0, r2cfg().fx_value, r2cfg().fx_add_value >= 0.f ? r2cfg().fx_add_value : r2cfg().fx_value,
-+			r2cfg().fx_dilate ? 1 : 0, r2cfg().jit_tie, r2cfg().reset_cuts ? 1 : 0, r2cfg().reset_hitch_ms);
++			r2cfg().fx_dilate ? 1 : 0, r2cfg().caustic_bias ? 1 : 0, r2cfg().caustic_value, r2cfg().jit_tie, r2cfg().reset_cuts ? 1 : 0, r2cfg().reset_hitch_ms);
 +	}
 +	if (!st.prev_valid) st.reset_why |= 8;
 +	if (r2cfg().reset_hitch_ms > 0.f || r2cfg().reset_cuts)
@@ -49955,7 +50004,9 @@ index 0000000..bdbf38c
 +			j.rs.rasterizerDiscardEnable = VK_FALSE;
 +			j.rs.lineWidth = 1.f;
 +			j.cmp = ps.ds.depthTestEnable ? ps.ds.depthCompareOp : VK_COMPARE_OP_ALWAYS;
-+			j.fx_max = r2cfg().fx_add_value >= 0.f; // unset: one value for all draws, the constant-colour replace as before
++			if (st.fx_dw && j.cmp == VK_COMPARE_OP_LESS) j.cmp = VK_COMPARE_OP_LESS_OR_EQUAL; // R2_CAUSTIC_BIAS: the draw wrote this depth
++			else if (st.fx_dw && j.cmp == VK_COMPARE_OP_GREATER) j.cmp = VK_COMPARE_OP_GREATER_OR_EQUAL;
++			j.fx_max = r2cfg().fx_add_value >= 0.f || (r2cfg().caustic_bias && st.fx_val == r2cfg().caustic_value); // unset: one value for all draws, the constant-colour replace as before
 +			j.fx_v = st.fx_val;
 +			u64 key = mix64(reinterpret_cast<u64>(j.vs), reinterpret_cast<u64>(j.layout));
 +			key = mix64(key, static_cast<u64>(ds->format()));
