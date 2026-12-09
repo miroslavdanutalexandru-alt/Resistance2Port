@@ -55,7 +55,7 @@ def run_once():
                        env=dict(env, R2_NATIVE_EMIT='1'))
     h |= e.returncode
     o = subprocess.run([sys.executable, os.path.join(oracle, 'word_oracle.py'), out], capture_output=True, text=True)
-    s = subprocess.run([sys.executable, os.path.join(here, 'strict_cover.py'), out, oracle, '40'],
+    s = subprocess.run([sys.executable, os.path.join(here, 'strict_cover.py'), out, oracle, '400'],
                        capture_output=True, text=True)
     why = [w for w, c in (('harness', h), ('oracle', o.returncode), ('strict', s.returncode)) if c]
     first = next((ln for ln in o.stdout.split('\n') if 'FAIL' in ln), '') or next(

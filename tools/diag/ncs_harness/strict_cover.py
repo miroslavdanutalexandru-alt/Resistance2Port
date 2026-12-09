@@ -10,7 +10,7 @@ import sys
 sys.path.insert(0, sys.argv[2])
 import word_oracle as wo  # noqa: E402
 
-d, lo = sys.argv[1], int(sys.argv[3]) if len(sys.argv) > 3 else 40
+d, lo = sys.argv[1], int(sys.argv[3]) if len(sys.argv) > 3 else 400
 bad = total = 0
 for frame, cbs in sorted(wo.read_frames(d).items()):
     if frame < lo:

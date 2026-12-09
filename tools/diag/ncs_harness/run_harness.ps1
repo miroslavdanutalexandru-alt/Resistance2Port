@@ -18,7 +18,7 @@ if (-not $Oracle) {
 }
 if (-not $Oracle) { throw 'word_oracle.py not found (pass -Oracle)' }
 if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
-    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 00670A78 0066E324 00671B88 0066D830 00693C00 0065A480 0065AD24 0065A858 0065B15C 00658E08
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 00670A78 0066E324 00671B88 0066D830 00693C00 0065A480 0065AD24 0065A858 0065B15C 00658E08 0061C7B8
     if ($LASTEXITCODE) { throw 'extract failed' }
 }
 $inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
@@ -38,7 +38,7 @@ $env:R2_NATIVE = 'shadow'
 Remove-Item Env:R2_NATIVE_EMIT, Env:R2_NATIVE_RECORD, Env:R2_NATIVE_BUCKETS -ErrorAction SilentlyContinue
 & "$gen\ncs_harness.exe" $out
 $hx = $LASTEXITCODE
-# emit pass (records checked against the guest FIFO for frames 40+: draw count, FP ring hash); output discarded
+# emit pass (records checked against the guest FIFO for frames 400+: draw count, FP ring hash); output discarded
 $env:R2_NATIVE_EMIT = '1'
 $emo = Join-Path $gen 'emit_out'
 New-Item -ItemType Directory -Force $emo | Out-Null

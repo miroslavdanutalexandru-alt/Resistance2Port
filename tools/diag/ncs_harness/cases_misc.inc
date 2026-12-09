@@ -1,7 +1,10 @@
-/* ncs_harness cases for NATIVE_RE §13 (wip/r2-native-misc): sky 0x1A-0x1F (frames 40-50), bucket 9 00658E08
- * (frames 51-56). Included from
+/* ncs_harness cases for NATIVE_RE §13 (wip/r2-native-misc): sky 0x1A-0x1F (frames 400-410), bucket 9 00658E08
+ * (frames 411-416), decals 0061C7B8 (frames 420+). Included from
  * ncs_harness.cpp before run(); misc_call() runs the lifted callback of a misc emitter, misc_cases() the scenarios. */
 static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n);
+
+/* 00A56E30 (memcpy, decals): the lifted entry tries the host hook first; 0 = run the guest code */
+extern "C" int r2_hot_memcpy(ppu_context*) { return 0; }
 
 static bool misc_call(uint32_t emitter, ppu_context* g)
 {
@@ -11,6 +14,7 @@ static bool misc_call(uint32_t emitter, ppu_context* g)
     case 0x0065A858u: func_0065A858(g); return true;
     case 0x0065B15Cu: func_0065B15C(g); return true;
     case 0x00658E08u: func_00658E08(g); return true;
+    case 0x0061C7B8u: func_0061C7B8(g); return true;
     default: return false;
     }
 }
@@ -98,7 +102,7 @@ static void sky_recs(const std::vector<std::pair<uint32_t, uint32_t>>& v)   /* {
     }
 }
 
-/* R2_NATIVE_EMIT=1, frames 40+: the records the model handed over against the guest's FIFO: one per SET_BEGIN_END
+/* R2_NATIVE_EMIT=1, frames 400+: the records the model handed over against the guest's FIFO: one per SET_BEGIN_END
    (non-zero), and an R2NV_D_FPH record's fp_len / fp_hash = FNV-1a 32 of the ring copy at the draw's 08E4 */
 static void misc_recs(uint32_t k, uint32_t put0, uint32_t put1)
 {
@@ -226,7 +230,7 @@ static bool fix_cases(uint32_t& k)
 static bool misc_cases()
 {
     bool ok = true;
-    uint32_t k = 40;
+    uint32_t k = 400;
     /* 0x1A dome: VP upload, FP with 3 patch slots (slots 1-2 patched, ring), formats mask 3 with old mask 0xFB */
     {
         vm_reset(); sky_common(0x0065A480u, 3); W16(GCTX + 0x18, 0x00FB);
@@ -303,7 +307,7 @@ static bool misc_cases()
         sky_recs({{0, 1}});
         ok &= run(k++, 0x0065A480u, 0x1A, 1);
     }
-    k = 51;
+    k = 411;
     ok &= fix_cases(k);
     return ok;
 }

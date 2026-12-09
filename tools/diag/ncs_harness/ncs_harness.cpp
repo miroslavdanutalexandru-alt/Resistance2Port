@@ -267,7 +267,7 @@ static void rec_out(uint32_t t, const std::vector<uint32_t>& head, const std::st
     g_bin += tail;
 }
 
-#include "cases_misc.inc"   /* NATIVE_RE §13: sky / bucket 9 / decals (frames 40+) */
+#include "cases_misc.inc"   /* NATIVE_RE §13: sky / bucket 9 / decals (frames 400+) */
 
 static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
 {
@@ -289,7 +289,7 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     if (put1 < put0 || put1 > FIFO_END) { fprintf(stderr, "harness: frame %u: bad put %08X\n", k, put1); return false; }
     std::string data((const char*)vm_base + put0, put1 - put0), late = data;
     const char* em = getenv("R2_NATIVE_EMIT");
-    if (k >= 40 && em && *em && *em != '0') misc_recs(k, put0, put1);
+    if (k >= 400 && em && *em && *em != '0') misc_recs(k, put0, put1);
     /* deferred draws: the guest leaves {EA, 13} in the patch list and 13 zero words for the SPU job to fill after the
        callback; stand in for it in the late copy (a draw of its own, 181C/1820 included, as the trim patch writes) */
     uint32_t ndef = 0;
