@@ -815,13 +815,15 @@ static void register_testing_options()
                "now also with RSX_AA_OBJMV_DEFER=0. Needs Object motion vectors on. Off: old behaviour (also turns the "
                "deferred-classification hold copy off).",
                "RSX_AA_OBJMV_DEFER_HOLD_HIST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
-    // port_guest_kick.h: RSX label / REF / flip writes wake parked guest polls (R2_LABEL_KICK)
+    // port_guest_kick.h: RSX label / REF / flip / GET-reached-PUT writes wake parked guest polls (R2_LABEL_KICK,
+    // default on since perf-r2-labelkick; load_settings migrates files without labelkick_default=)
     add_option(SEC_PC, "t_label_kick", "Wake the game when the renderer signals  (performance, test)",
                "The game often waits for the renderer to reach a marker (for example the end of the previous frame) "
-               "by checking it in a loop, and after a short while it sleeps between checks. On: the renderer wakes "
-               "those waits as soon as it writes the marker, so the game does not sleep out its timer (up to ~0.5 ms "
-               "per wait). Off: the waits wake on their timer only (old behaviour).",
-               "R2_LABEL_KICK", { {"Off  (old behaviour)", ""}, {"On  (test)", "1"} }, 0);
+               "or finish its commands by checking in a loop, and after a short while it sleeps between checks. On: "
+               "the renderer wakes those waits as soon as it writes the marker or runs out of commands, so the game "
+               "does not sleep out its timer (up to ~0.5 ms per wait). Off: the waits wake on their timer only (old "
+               "behaviour).",
+               "R2_LABEL_KICK", { {"On  (fix)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // VKR2Upscaler.cpp jd_has / ps_add: cached jittered-content lookups in the DLSS/FSR draw hooks (R2_AA_HOOK_FAST)
     add_option(SEC_PC, "t_aahookfast", "Cheaper DLSS/FSR work per draw  (performance, test)",
                "With DLSS / FSR / XeSS on, every draw asks whether the images it reads or tests against hold jittered "
