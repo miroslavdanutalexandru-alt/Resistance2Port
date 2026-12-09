@@ -20,7 +20,7 @@ static bool misc_call(uint32_t emitter, ppu_context* g)
 }
 
 enum : uint32_t {
-    SKYT = 0x410000, SKY = 0x420000, SKYD = 0x421000, SKYI = 0x422000, SKYM = 0x423000, MVPT = 0x424000, MFPT = 0x425000,
+    SKYT = 0x410000, SKY = 0x420000, SKYD = 0x421000, SKYI = 0x422000, SKYM = 0x423000, SKVPT = 0x424000, SKFPT = 0x425000,
     SKYVA = 0x426000,
 };
 
@@ -61,7 +61,7 @@ static void sky_common(uint32_t emitter, uint32_t fp_slots)
     common(emitter, false);
     elf_data();
     W32(R2 - 0x6E98, SKYT);
-    W32(SKYT - 0x7F58, GCTXP); W32(SKYT - 0x7F54, SKYVA); W32(SKYT - 0x7F50, MVPT); W32(SKYT - 0x7F4C, MFPT);
+    W32(SKYT - 0x7F58, GCTXP); W32(SKYT - 0x7F54, SKYVA); W32(SKYT - 0x7F50, SKVPT); W32(SKYT - 0x7F4C, SKFPT);
     W32(SKYT - 0x7FD8, SKY);
     put_f(SKYT - 0x7FA8, 0.1f); put_d(SKYT - 0x7F88, 6.283185307179586); put_f(SKYT - 0x7FA0, 1.5f);
     put_f(SKYT - 0x7F98, 0.75f); put_f(SKYT - 0x7F90, 0.5f);
@@ -72,8 +72,8 @@ static void sky_common(uint32_t emitter, uint32_t fp_slots)
         for (uint32_t j = 0; j < n; j++) { W8(tab + 4 * j, j * (2 + t) + t); W8(tab + 4 * j + 1, 2 + j); W8(tab + 4 * j + 2, 3 + t); W8(tab + 4 * j + 3, 0x0C + 4 * j); }
     }
     static const uint32_t ids[3] = {33, 37, 60};
-    for (uint32_t i = 0; i < 3; i++) W32(MVPT + 0x60 + 4 * i, vpobj(8 + i, 3 + i, 3, ids));
-    for (uint32_t i = 0; i < 5; i++) W32(MFPT + 0x114 + 4 * i, fpobj(8 + i, fp_slots));
+    for (uint32_t i = 0; i < 3; i++) W32(SKVPT + 0x60 + 4 * i, vpobj(8 + i, 3 + i, 3, ids));
+    for (uint32_t i = 0; i < 5; i++) W32(SKFPT + 0x114 + 4 * i, fpobj(8 + i, fp_slots));
     W32(SKY, SKYD);
     W32(SKY + 4, 0x00123400u);
     put_d(SKY + 0x10, 1234.5678);
@@ -103,10 +103,12 @@ static void sky_recs(const std::vector<std::pair<uint32_t, uint32_t>>& v)   /* {
 }
 
 /* R2_NATIVE_EMIT=1, frames 400+: the records the model handed over against the guest's FIFO: one per SET_BEGIN_END
-   (non-zero), and an R2NV_D_FPH record's fp_len / fp_hash = FNV-1a 32 of the ring copy at the draw's 08E4 */
+   (non-zero), an R2NV_D_FPH record's fp_len / fp_hash = FNV-1a 32 of the ring copy at the draw's 08E4, and R2NV_D_HAS1738 /
+   r1738 = whether / what the run wrote to 1738 before the draw (sky items and bucket 9 never write it) */
 static void misc_recs(uint32_t k, uint32_t put0, uint32_t put1)
 {
-    uint32_t j = 0, fp = 0;
+    uint32_t j = 0, fp = 0, v1738 = 0;
+    bool has1738 = false;
     for (uint32_t a = put0; a < put1;) {
         const uint32_t w = R32(a);
         if ((w & 3) || (w & 0xE0000003u) == 0x20000000u || (w & 0xFFFF0003u) == 0x00020000u) { a += 4; continue; }
@@ -114,9 +116,14 @@ static void misc_recs(uint32_t k, uint32_t put0, uint32_t put1)
         for (uint32_t i = 0; i < cnt; i++) {
             const uint32_t m = (w & 0x40000000u) ? m0 : m0 + 4 * i, v = R32(a + 4 + 4 * i);
             if (m == 0x08E4) fp = v;
+            if (m == 0x1738) { has1738 = true; v1738 = v; }
             if (m != 0x1808 || !v) continue;
             if (j >= g_recs.size()) { fprintf(stderr, "harness: frame %u: draw %u has no record\n", k, j); g_bad++; return; }
             const r2nv_ndraw& r = g_recs[j++];
+            if (!(r.flags & R2NV_D_HAS1738) != !has1738 || (has1738 && r.r1738 != v1738)) {
+                fprintf(stderr, "harness: frame %u: draw %u 1738 record %d:%08X, FIFO %d:%08X\n", k, j - 1, !!(r.flags & R2NV_D_HAS1738), r.r1738, has1738, v1738);
+                g_bad++;
+            }
             if (!(r.flags & R2NV_D_FPH)) continue;
             uint32_t h = 2166136261u;
             for (uint32_t b = 0; b < r.fp_len; b++) { h ^= vm_base[(fp & ~3u) + b]; h *= 16777619u; }
@@ -477,7 +484,7 @@ static bool misc_cases()
     /* 0x1A dome: VP and FP already current, FP without patch slots (08E4 fixed) */
     {
         vm_reset(); sky_common(0x0065A480u, 0);
-        W32(GCTX + 0x60, R32(MVPT + 0x60)); W32(GCTX + 0x5C, R32(MFPT + 0x114));
+        W32(GCTX + 0x60, R32(SKVPT + 0x60)); W32(GCTX + 0x5C, R32(SKFPT + 0x114));
         sky_recs({{0, 2}});
         ok &= run(k++, 0x0065A480u, 0x1A, 1);
     }
@@ -493,7 +500,7 @@ static bool misc_cases()
     /* 0x1C items: FP slot 0 patched from sky+0xA0, VP current */
     {
         vm_reset(); sky_common(0x0065A858u, 2);
-        W32(GCTX + 0x60, R32(MVPT + 0x68)); W32(SKYD + 0xFC, 0x00789000u);
+        W32(GCTX + 0x60, R32(SKVPT + 0x68)); W32(SKYD + 0xFC, 0x00789000u);
         sky_item(0, 0x00000000u, 0x30, texd(66)); sky_item(1, 0x00000300u, 0x201, texd(67)); sky_item(2, 0x00000500u, 0x200, texd(67));
         sky_recs({{0, 3}, {1, 2}, {1, 1}, {2, 0}});
         ok &= run(k++, 0x0065A858u, 0x1C, 4);
@@ -501,7 +508,7 @@ static bool misc_cases()
     /* 0x1F items: FP without patch slots, FP current */
     {
         vm_reset(); sky_common(0x0065A858u, 0);
-        W32(GCTX + 0x5C, R32(MFPT + 0x124));
+        W32(GCTX + 0x5C, R32(SKFPT + 0x124));
         sky_item(0, 0x00000040u, 0x1FF, texd(68));
         sky_recs({{0, 0}});
         ok &= run(k++, 0x0065A858u, 0x1F, 1);
@@ -516,14 +523,14 @@ static bool misc_cases()
     {
         vm_reset(); sky_common(0x0065B15Cu, 1);
         W32(GCTX + 0x2C, texd(60)); W32(GCTX + 0x30, texd(61)); W32(GCTX + 0x34, texd(62));
-        W32(GCTX + 0x60, R32(MVPT + 0x64)); W16(GCTX + 0x18, 0x003F);
+        W32(GCTX + 0x60, R32(SKVPT + 0x64)); W16(GCTX + 0x18, 0x003F);
         sky_recs({{0, 2}, {1, 1}});
         ok &= run(k++, 0x0065B15Cu, 0x1D, 2);
     }
     /* 0x1E items: VP current, counts 0x2FF (two full words + remainder) and 0x300 (no remainder) */
     {
         vm_reset(); sky_common(0x0065AD24u, 2);
-        W32(GCTX + 0x60, R32(MVPT + 0x68));
+        W32(GCTX + 0x60, R32(SKVPT + 0x68));
         sky_item(0, 0x00010000u, 0x2FF, texd(63)); sky_item(1, 0x00020000u, 0x300, texd(63));
         sky_recs({{0, 0}, {1, 1}});
         ok &= run(k++, 0x0065AD24u, 0x1E, 2);

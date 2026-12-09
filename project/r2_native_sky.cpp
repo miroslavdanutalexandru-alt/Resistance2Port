@@ -43,11 +43,10 @@ void misc_draw(S2& s, uint32_t prim, bool arrays, const uint32_t* w, uint32_t nw
         r2nv_ndraw& r = s.nd->emplace_back();
         memset(&r, 0, sizeof r);
         auto has = [&](uint32_t m, uint32_t& out) { const auto it = s.st.reg.find(m); if (it == s.st.reg.end()) return false; out = it->second; return true; };
-        has(0x1738, r.r1738);
         /* the RSX side draws indexed triangles only: array draws (no 181C) and anything but prim 5 are skipped there */
         bool contiguous = !arrays && prim == 5;
         for (uint32_t i = 1; i < nw && contiguous; i++) contiguous = (w[i] & 0xFFFFFFu) == ((w[0] & 0xFFFFFFu) + 0x100 * i);
-        r.flags = (contiguous ? 0u : R2NV_D_DEFERRED) | (unp ? R2NV_D_UNP : 0u) |
+        r.flags = (has(0x1738, r.r1738) ? R2NV_D_HAS1738 : 0u) | (contiguous ? 0u : R2NV_D_DEFERRED) | (unp ? R2NV_D_UNP : 0u) |
                   (has(0x1690, r.r1690) ? R2NV_D_HAS1690 : 0u) |
                   (!arrays && has(0x181C, r.r181c) && has(0x1820, r.r1820) ? R2NV_D_HAS181C : 0u) |
                   (has(0x1834, r.r1834) ? R2NV_D_HAS1834 : 0u) | (has(0x183C, r.r183c) ? R2NV_D_HAS183C : 0u) |

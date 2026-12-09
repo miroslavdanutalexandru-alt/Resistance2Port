@@ -187,3 +187,9 @@ if (unp) tok(d, "unp=flags");
 =>
 if (0) tok(d, "unp=flags");
 ----
+project\r2_native_sky.cpp|HAS1738 always set
+r.flags = (has(0x1738, r.r1738) ? R2NV_D_HAS1738 : 0u) | (contiguous
+=>
+r.flags = (has(0x1738, r.r1738), R2NV_D_HAS1738) | (contiguous
+----
+

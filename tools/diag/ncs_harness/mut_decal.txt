@@ -211,3 +211,9 @@ if (!go) break;
 =>
 (void)go;
 ----
+project\r2_native_sky.cpp|HAS1738 never set (decals write 1738)
+r.flags = (has(0x1738, r.r1738) ? R2NV_D_HAS1738 : 0u) | (contiguous
+=>
+r.flags = (has(0x1738, r.r1738) ? 0u : 0u) | (contiguous
+----
+

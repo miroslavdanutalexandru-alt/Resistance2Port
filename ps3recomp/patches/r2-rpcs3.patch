@@ -31370,7 +31370,7 @@ index 0000000..e50602a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Native.cpp b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 new file mode 100644
-index 0000000..15d2364
+index 0000000..9e53db9
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 @@ -0,0 +1,1498 @@
@@ -32323,7 +32323,7 @@ index 0000000..15d2364
 +		std::snprintf(t, sizeof(t), "draw %u %04X=%08X record %08X", k, m, v, want);
 +		nat_note(n.w_mis, 1, n.wfirst, t);
 +	};
-+	word(0x1738, r.r1738);
++	if (r.flags & R2NV_D_HAS1738) word(0x1738, r.r1738);
 +	if (r.flags & R2NV_D_HAS1690) word(0x1690, r.r1690);
 +	word(0x181C, r.r181c);
 +	word(0x1820, r.r1820);

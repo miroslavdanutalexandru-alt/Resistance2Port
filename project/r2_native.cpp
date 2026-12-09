@@ -381,7 +381,7 @@ void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, 
                 if (g_r2nv_emit) {
                     r2nv_ndraw& r = nd.emplace_back();
                     memset(&r, 0, sizeof r);
-                    r.flags = (deferred ? R2NV_D_DEFERRED : 0u) | (st.has_1690 ? R2NV_D_HAS1690 : 0u) | (st.has_181c ? R2NV_D_HAS181C : 0u) |
+                    r.flags = R2NV_D_HAS1738 | (deferred ? R2NV_D_DEFERRED : 0u) | (st.has_1690 ? R2NV_D_HAS1690 : 0u) | (st.has_181c ? R2NV_D_HAS181C : 0u) |
                               (st.has_1834 ? R2NV_D_HAS1834 : 0u) | (st.has_183c ? R2NV_D_HAS183C : 0u) |
                               (first && !unp.empty() ? R2NV_D_UNP : 0u) | (first && rep ? R2NV_D_CLR : 0u) | (last && rep ? R2NV_D_REP : 0u);
                     r.r1738 = st.r1738; r.r1690 = st.r1690; r.r181c = st.r181c; r.r1820 = st.r1820; r.r1834 = st.r1834; r.r183c = st.r183c;
@@ -643,8 +643,7 @@ void s2_emit(S2& s, uint32_t base, uint32_t cnt, bool deferred)
         memset(&r, 0, sizeof r);
         auto has = [&](uint32_t m, uint32_t& out) { const auto it = s.st.reg.find(m); if (it == s.st.reg.end()) return false; out = it->second; return true; };
         uint32_t dummy = 0;
-        has(0x1738, r.r1738);
-        r.flags = (deferred ? R2NV_D_DEFERRED : 0u) | (unp ? R2NV_D_UNP : 0u) |
+        r.flags = (has(0x1738, r.r1738) ? R2NV_D_HAS1738 : 0u) | (deferred ? R2NV_D_DEFERRED : 0u) | (unp ? R2NV_D_UNP : 0u) |
                   (has(0x1690, r.r1690) ? R2NV_D_HAS1690 : 0u) |
                   (has(0x181C, r.r181c) && has(0x1820, r.r1820) ? R2NV_D_HAS181C : 0u) |
                   (has(0x1834, r.r1834) ? R2NV_D_HAS1834 : 0u) | (has(0x183C, r.r183c) ? R2NV_D_HAS183C : 0u) |
