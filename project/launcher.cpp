@@ -437,12 +437,12 @@ static void register_testing_options()
                "behaviour.",
                "R2_GOV_HOSTWAIT", on_off0, 0);
     // stubs.cpp r2_pace_lock_div R2_PACE_LOCK (steady 30 fps cadence while a higher target is missed)
-    // VKR2Upscaler.cpp om_lane_kick: RSX_LANE_PRIO (the objmv helper lane one priority level above rsx::thread)
+    // VKR2Upscaler.cpp om_lane_kick: RSX_LANE_PRIO (the objmv helper lane raised to rsx::thread's priority while it has work)
     add_option(SEC_PC, "t_lane_prio", "Faster busy scenes: graphics helper priority",
                "The graphics thread hands each object's motion-vector work to a helper thread and waits for it. The helper "
                "ran at normal priority, below the game's own threads, so in busy scenes (Bay area, 7000+ draws a frame) "
-               "it was often pushed off its core and the graphics thread sat waiting for it. On: the helper runs one "
-               "level above the graphics thread (at most above normal) while it works, on processors with 8 or more threads. Off: normal priority, as before.",
+               "it was often pushed off its core and the graphics thread sat waiting for it. On: the helper is "
+               "raised to the graphics thread's priority (above normal) while it has work, on processors with 8 or more threads. Off: normal priority, as before.",
                "RSX_LANE_PRIO", on_off0, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp om_lane_join_slow: RSX_LANE_STEAL (a join runs a lane job the helper has not started)
     add_option(SEC_PC, "t_lane_steal", "Faster busy scenes: graphics thread does not wait for an idle helper",

@@ -36896,10 +36896,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..6bb489c
+index 0000000..dc86e0c
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13857 @@
+@@ -0,0 +1,13858 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -42902,7 +42902,8 @@ index 0000000..6bb489c
 +			// RSX_LANE_PRIO (default 1; 0 = old, NORMAL): the render thread spin-waits for every job at its join, so a
 +			// helper at NORMAL lost its core to the guest threads / SPUs above it (ABOVE_NORMAL / HIGHEST with
 +			// PS3_PRIO_BOOST) while rsx::thread spun (r2_1147 heavy Bay: om_lane_join_slow 21-41% of rsx::thread).
-+			// 1: one level above the render thread, at most ABOVE_NORMAL, and only with ps3_host_prio_boost() (>= 8 logical
++			// 1: raised to the graphics thread's priority (ABOVE_NORMAL; min(render + 1, ABOVE_NORMAL) equals rsx::thread
++			// under the boost, never above it) while it has work, only with ps3_host_prio_boost() (>= 8 logical
 +			// CPUs; a spinning thread above the NORMAL main PPU thread starves it on small CPUs, see sys_ppu_thread.c).
 +			// Raised only while a job runs (and ~20 us after); the idle spin and the sleep after RSX_RECORD_DEFER_SPIN_US run at NORMAL.
 +			if (const char* v = std::getenv("RSX_LANE_PRIO"); !(v && *v == '0') && ps3_host_prio_boost())
