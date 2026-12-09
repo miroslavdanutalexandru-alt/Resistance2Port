@@ -710,6 +710,14 @@ static void register_testing_options()
                "surfaces (walkway undersides, ceilings) were skipped or drawn wrong. On: a slot is never reused before it "
                "is cleared. Off: the old slot reuse.",
                "R2_QUERY_FRESH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // port_display_sync.h pds_below_min_real: refresh / k within 2% of the 30 fps minimum (PORT_PACING_REFRESH_TOL)
+    add_option(SEC_PC, "t_pacing_tol", "Steady 30 fps step-down on 60 Hz screens",
+               "On a screen without working G-Sync / FreeSync, a PC that can't hold 60 fps is stepped down to a steady "
+               "30 (each frame two refreshes). The screen's measured refresh rate wanders a little (59.9 instead of 60), "
+               "so 30 came out a hair under 30 and was refused: the game flipped back to 60 after each step-down, "
+               "switching between 60 and 30 every few seconds (uneven game steps, e.g. elevators bouncing). On: a "
+               "refresh within 2% counts. Off: the old check.",
+               "PORT_PACING_REFRESH_TOL", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // VKR2Upscaler.cpp r2_fxq_flush: effect-mask redraws recorded together in one side pass (R2_FX_MASK_BATCH)
     add_option(SEC_PC, "t_fx_mask_batch", "Fewer render passes for effect masks  (performance, test)",
                "For the DLSS effect mask, every smoke, spark or muzzle-flash draw was drawn a second time into the mask "
