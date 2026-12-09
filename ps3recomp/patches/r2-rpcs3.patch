@@ -14931,7 +14931,7 @@ index 439cd37..81ddd8a 100644
  	decompiler.device_props.has_low_precision_rounding = vk::is_NVIDIA(vk::get_driver_vendor());
  	decompiler.Task();
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.cpp b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
-index b101a27..6be9d0f 100644
+index b101a27..381dc7f 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 @@ -5,6 +5,7 @@
@@ -17034,12 +17034,13 @@ index b101a27..6be9d0f 100644
  	}
  
  	m_occlusion_query_manager->free_queries(*m_current_command_buffer, data.indices);
-@@ -2974,8 +4307,56 @@ void VKGSRender::on_begin_conditional_rendering(const std::vector<rsx::reports::
+@@ -2974,8 +4307,59 @@ void VKGSRender::on_begin_conditional_rendering(const std::vector<rsx::reports::
  		dst_access = VK_ACCESS_SHADER_READ_BIT;
  	}
  
-+	m_r2_cr_use_batch = false;
-+
++	// R2_COND_BATCH: m_r2_cr_use_batch is changed only by the branches that write a predicate. The "Dubious" branch
++	// below writes nothing, so the draws keep reading the last predicate, as in the old path. No batch copy can run
++	// without setting the flag, so the slot it points at still holds that value.
  	if (num_hw_queries == 1 && !partial_eval) [[ likely ]]
  	{
 +		// R2PORT: R2_COND_BATCH. The copy below plus its barrier ends the scene's render pass for every evaluation
@@ -17067,7 +17068,7 @@ index b101a27..6be9d0f 100644
 +						m_r2_cr_batch_buffer = std::make_unique<vk::buffer>(
 +							*m_device, size,
 +							m_device->get_memory_mapping().device_local, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-+							VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, VMM_ALLOCATION_POOL_UNDEFINED);
++							VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0, VMM_ALLOCATION_POOL_UNDEFINED);
 +					}
 +
 +					// Ends the render pass, so the copies are recorded outside it. Earlier predicate reads finish before slots are rewritten.
@@ -17088,9 +17089,39 @@ index b101a27..6be9d0f 100644
 +			}
 +		}
 +
++		m_r2_cr_use_batch = false;
++
  		// Accept the first available query handle as the source of truth. No aggregation is required.
  		for (usz i = first; i < last; ++i)
  		{
+@@ -3060,6 +4444,27 @@ void VKGSRender::on_begin_conditional_rendering(const std::vector<rsx::reports::
+ 		// Sanity check
+ 		ensure(scratch && dst_offset <= scratch->size());
+ 
++		if (partial_eval && m_r2_cr_use_batch)
++		{
++			// R2_COND_BATCH: the partial evaluation adds to the previous result in CR+0. That result is in the batch
++			// slot, so put it into CR+0 first, as the old path would have left it there.
++			vk::insert_buffer_memory_barrier(*m_current_command_buffer, m_r2_cr_batch_buffer->value, m_r2_cr_offset, 4,
++				VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
++				VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
++			vk::insert_buffer_memory_barrier(*m_current_command_buffer, m_cond_render_buffer->value, 0, 4,
++				dst_stage, VK_PIPELINE_STAGE_TRANSFER_BIT,
++				VK_ACCESS_NONE, VK_ACCESS_TRANSFER_WRITE_BIT);
++
++			const VkBufferCopy r2_copy = { m_r2_cr_offset, 0, 4 };
++			vkCmdCopyBuffer(*m_current_command_buffer, m_r2_cr_batch_buffer->value, m_cond_render_buffer->value, 1, &r2_copy);
++
++			vk::insert_buffer_memory_barrier(*m_current_command_buffer, m_cond_render_buffer->value, 0, 4,
++				VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
++				VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
++		}
++
++		m_r2_cr_use_batch = false;
++
+ 		if (!partial_eval)
+ 		{
+ 			// Fast path should have been caught above
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.h b/rpcs3/Emu/RSX/VK/VKGSRender.h
 index 07a6b7d..49c4ebb 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.h
