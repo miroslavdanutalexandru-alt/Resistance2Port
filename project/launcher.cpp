@@ -928,6 +928,12 @@ static void register_testing_options()
                "truncated the double-precision results by one last bit. On: round to nearest, as on a PS3 (RPCS3 truncates here). "
                "Off: truncate, as before.",
                "PS3_SPU_DP_NEAREST", on_off0, 0);
+    // spu_helpers.h spu__dp_enter, PS3_SPU_DP_DENORM (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_dpdenorm", "CPU maths: SPU double precision keeps tiny results (as on a PS3)",
+               "Accuracy fix. The SPU co-processors produce very small (denormal) double-precision results, and only treat such "
+               "tiny numbers as zero when they are inputs. The port flushed the results to zero as well. "
+               "On: keep tiny results, as on a PS3 (RPCS3 flushes them to zero). Off: flush them to zero, as before.",
+               "PS3_SPU_DP_DENORM", on_off0, 0);
     // ppu_loader.cpp ppu_guest_text_protect, main.cpp vm_commit_veh
     add_option(SEC_PC, "t_guest_text_ro", "Game code memory read-only (PS3 accurate)",
                "On a PS3 the memory holding the game's program code and constant data (including the code "
