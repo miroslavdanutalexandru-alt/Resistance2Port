@@ -733,6 +733,10 @@ static void register_testing_options()
                "thread gets the same raised priority as the graphics thread (never above it), and while it waits "
                "for a helper it still lets that helper run. Off: normal priority, as before.",
                "PORT_MAIN_PRIO", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // rsx_null_backend.c / rsx_d3d12_backend.c: SetThreadExecutionState keep-awake request (PORT_KEEP_AWAKE)
+    add_option(SEC_PC, "t_keepawake", "Keep the PC awake while playing",
+               "Windows is told the game is in use, so the PC does not go to sleep and the screen does not turn off during cutscenes or while playing with a controller only. Cleared when the game closes. Off: Windows' own sleep and screen timers apply while the game runs.",
+               "PORT_KEEP_AWAKE", { {"On", ""}, {"Off", "0"} }, 0);
     // VKR2Upscaler.cpp r2_fxq_flush: effect-mask redraws recorded together in one side pass (R2_FX_MASK_BATCH)
     add_option(SEC_PC, "t_fx_mask_batch", "Fewer render passes for effect masks  (performance, test)",
                "For the DLSS effect mask, every smoke, spark or muzzle-flash draw was drawn a second time into the mask "
