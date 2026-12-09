@@ -15,7 +15,7 @@ static const CatGroup g_cat[] = {
     { P_GRAPHICS, "VIEW",                          "fov" },
     { P_GRAPHICS, "EFFECTS AND ACCESSIBILITY",     "fx_* colorblind" },
     { P_GRAPHICS, "RENDERER",                      "renderer" },
-    { P_GRAPHICS, "PC REMASTER (OFF = PS3 LOOK)",  "mblur" },
+    { P_GRAPHICS, "PC REMASTER (OFF = PS3 LOOK)",  "mblur lut lutmix texhd" },
     { P_UPSCALE,  "ANTI-ALIASING AND UPSCALING",   "fsr upscale dlsspreset sharpen objmv fsr_fxreactive" },
     { P_UPSCALE,  "FRAME GENERATION AND LATENCY",  "dlss_fg fg_backend reflex latency" },
     { P_PERF,     "PROCESSOR",                     "cpu governor helperthreads" },
@@ -24,12 +24,14 @@ static const CatGroup g_cat[] = {
     { P_CONTROLS, "CONTROLLER",                    "padbackend padglyphs nswap enterbtn rumble p1pad lightbar pad_disconnect_pause pad_southpaw" },
     { P_CONTROLS, "GYRO",                          "gyro gyrosens gyroinvy gyrospace gyrocal" },
     { P_CONTROLS, "LOCAL CO-OP",                   "coop p2pad p2kb" },
+    { P_CONTROLS, "PC REMASTER (OFF = PS3 LOOK)",  "sixaxis adtrig" },
     { P_CONTROLS, "CONTROLLER BUTTONS",            "padmap_*" },
     { P_AUDIO,    "SOUND",                         "volume audio_mono speakers audio_channels audio_buffer" },
     { P_AUDIO,    "IN THE BACKGROUND",             "background padbg" },
+    { P_AUDIO,    "PC REMASTER (OFF = PS3 LOOK)",  "spatial fullrange" },
     { P_UI,       "NOTIFICATIONS",                 "trophytoast trophystyle" },
     { P_UI,       "MOVIES",                        "cutscene_skip cutscene_skip_all skiphint" },
-    { P_UI,       "OVERLAYS",                      "overlay ovgraph uiscale benchkey" },
+    { P_UI,       "OVERLAYS",                      "overlay ovgraph uiscale benchkey benchclock benchwarm" },
     { P_UI,       "PHOTO MODE AND DISCORD",        "photo discord" },
     { P_ADVANCED, "START-UP",                      "skipintro language" },
     { P_ADVANCED, "GAMEPLAY",                      "gore dyndiff" },
@@ -38,9 +40,10 @@ static const CatGroup g_cat[] = {
     { P_ADVANCED, "SAVES",                         "savedir savebackup" },
     { P_ADVANCED, "CPU THREADS",                   "pcores threadprio" },
     { P_ADVANCED, "UPDATES",                       "updates" },
-    { P_ADVANCED, "TESTING (NEW FIXES)",           "t_acc_buffers t_acc_strict t_acc_shaderprec t_acc_commitflush t_acc_adslate t_acc_avneighbour t_acc_avlazy t_gov_hostwait t_pace_lock t_icall_fast t_icall_2way t_zcull_exactfast t_heli_pingpong t_occ_glare_slot t_reflex_auto t_occ_precise_hot t_occ_cull_hold t_zcull_find t_zcull_retire t_pushdesc t_hk_zcull t_gx_diag t_hk_tick t_tex_expiry t_ocean_native t_llpoll_park t_jobfill t_jobdelay t_jobc91a t_usleep_hold t_evq_destroy t_lockline_sleep t_spurs_poll t_ovlget_fast t_lwmutex t_levelpoll t_mmfast t_avmmexact t_occ_wake t_occ_await_poll t_holar_swarm t_occ_stall t_kbm_game_layout t_nj_check t_nj_check_all t_water_jobs t_occ_kick_ab t_pipe_norm t_pipe_save t_shader_record t_fifo_direct t_fifo_chain t_same_skip t_prog_mru t_offload_spin t_objmv_cache t_objmv_skin_xform t_objmv_guard_trust t_objmv_nearest_pair t_fgholdhist t_label_kick t_fx_mask_batch t_cond_batch t_pipe_dyn t_pipe_recent t_pipe_cold t_fxsmap t_fxsmap_all t_fxsmap_surf t_malikov_tex t_texrtreuse t_texhashfast t_pushdelta t_texflicker t_query_fresh t_aahookfast t_voteoffload t_nullfs t_rebar_rings t_objmv_vs_reset t_water_spike t_water_spike_nb t_vtx_cache_guard t_aniso_point t_crash_firstchance t_ssr_waves t_water_shader t_streak_ab t_zcull_mode t_zcull_20198 t_depth_dma_20181 t_fp_flowctrl_20173 t_tex_un3d t_depth_eq_lsb t_pgo_train t_vmx_nj t_fmadds_fused t_fmas_exact t_farith_exact t_vexplog t_spu_xfloat t_guest_text_ro t_waitflush t_fg_base_gate t_fg_recreate_off t_pace_lock_fg t_spu_fpmode t_spu_dpnear t_spu_dpdenorm t_tex_slot_memo t_pipe_memo_big t_subopt_keep t_occ_aa_samples t_lod_exact" },
-    { P_ADVANCED, "TESTING (DIAGNOSTIC LOGS)",     "t_water_needle t_frametime t_ft_exclude t_hitch_log t_log_keep_prev t_gpu_time t_gpu_pass t_pass_end t_vram_budget t_fg_diag t_rsx_ab t_rsx_prof t_phys_log t_nj_stats t_llpark_stats t_bloom_cap t_water_gpu t_offcpu t_r2_diag" },
+    { P_ADVANCED, "TESTING (NEW FIXES)",           "t_acc_buffers t_acc_strict t_acc_shaderprec t_acc_commitflush t_acc_adslate t_acc_avneighbour t_acc_avlazy t_gov_hostwait t_pace_lock t_icall_fast t_icall_2way t_zcull_exactfast t_heli_pingpong t_occ_glare_slot t_reflex_auto t_occ_precise_hot t_occ_cull_hold t_zcull_find t_zcull_retire t_pushdesc t_hk_zcull t_gx_diag t_hk_tick t_tex_expiry t_ocean_native t_llpoll_park t_jobfill t_jobdelay t_jobc91a t_usleep_hold t_evq_destroy t_lockline_sleep t_spurs_poll t_ovlget_fast t_lwmutex t_levelpoll t_mmfast t_avmmexact t_occ_wake t_occ_await_poll t_holar_swarm t_occ_stall t_kbm_game_layout t_nj_check t_nj_check_all t_water_jobs t_occ_kick_ab t_pipe_norm t_pipe_save t_shader_record t_fifo_direct t_fifo_chain t_same_skip t_prog_mru t_offload_spin t_objmv_cache t_objmv_skin_xform t_objmv_guard_trust t_objmv_nearest_pair t_fgholdhist t_label_kick t_fx_mask_batch t_cond_batch t_pipe_dyn t_pipe_recent t_pipe_cold t_fxsmap t_fxsmap_all t_fxsmap_surf t_malikov_tex t_texrtreuse t_texhashfast t_pushdelta t_texflicker t_query_fresh t_aahookfast t_voteoffload t_nullfs t_rebar_rings t_objmv_vs_reset t_water_spike t_water_spike_nb t_vtx_cache_guard t_aniso_point t_crash_firstchance t_ssr_waves t_water_shader t_streak_ab t_zcull_mode t_zcull_20198 t_depth_dma_20181 t_fp_flowctrl_20173 t_tex_un3d t_depth_eq_lsb t_pgo_train t_vmx_nj t_fmadds_fused t_fmas_exact t_farith_exact t_vexplog t_spu_xfloat t_guest_text_ro t_waitflush t_fg_base_gate t_fg_recreate_off t_pace_lock_fg t_spu_fpmode t_spu_dpnear t_spu_dpdenorm t_tex_slot_memo t_pipe_memo_big t_subopt_keep t_occ_aa_samples t_lod_exact t_padsteam" },
+    { P_ADVANCED, "TESTING (DIAGNOSTIC LOGS)",     "t_perf_diag t_water_needle t_frametime t_ft_exclude t_hitch_log t_log_keep_prev t_gpu_time t_gpu_pass t_pass_end t_vram_budget t_fg_diag t_rsx_ab t_rsx_prof t_phys_log t_nj_stats t_llpark_stats t_bloom_cap t_water_gpu t_offcpu t_r2_diag" },
     { P_ADVANCED, "DIAGNOSTICS",                   "fifodiff" },
+    { P_ADVANCED, "EXPERIMENTAL",                  "native_r" },
 };
 static const char* g_page_title[P_COUNT] = { "Display", "Graphics", "Upscaling & Frame Generation", "Performance",
                                              "Controls", "Audio", "Interface & Notifications", "Advanced",
@@ -97,6 +100,13 @@ static void layout_cat_groups(float x, float& y, float w, int page, bool first =
         if (g.page != page) continue;
         std::vector<int> rows;
         cat_each(g.keys, [&](int i) { rows.push_back(i); });
+        if (page == P_GRAPHICS && !strncmp(g.head, "PC REMASTER", 11)) {
+            // the handheld preset is a button, so this group is shown even when no remaster row exists
+            if (rows.empty()) { if (!first) y += SF(18); first = false; deco(D_H2, RectF(x, y, w, SF(22)), g.head); y += SF(26); }
+            else cat_group(x, y, w, g.head, rows, first);
+            layout_remaster_graphics_buttons(x, y, w);
+            continue;
+        }
         cat_group(x, y, w, g.head, rows, first);
     }
     if (page == P_ADVANCED) {

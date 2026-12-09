@@ -322,6 +322,7 @@ add_executable(${PROJECT_NAME}
     r2_swfpatch.cpp
     r2_cheats.cpp
     r2_fifodiff.cpp       # R2_FIFO_DIFF: FIFO-diff trace for the native-renderer research (off by default)
+    r2_native.cpp         # R2_NATIVE: native-renderer run markers (off by default)
     ${PS3RECOMP_SCAFFOLD}
     ${HLE_NID_TABLE}
     ${RECOMP_SOURCES}

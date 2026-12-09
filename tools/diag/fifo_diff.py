@@ -33,8 +33,8 @@ METHOD_NAMES = {
     0x0100: 'NO_OPERATION', 0x0180: 'SET_CONTEXT_DMA_COLOR_A', 0x0194: 'SET_CONTEXT_DMA_COLOR_B', 0x0198: 'SET_CONTEXT_DMA_ZETA',
     0x0208: 'SET_SURFACE_FORMAT', 0x020C: 'SET_SURFACE_PITCH_A', 0x0210: 'SET_SURFACE_COLOR_AOFFSET', 0x0214: 'SET_SURFACE_ZETA_OFFSET',
     0x0218: 'SET_SURFACE_COLOR_BOFFSET', 0x021C: 'SET_SURFACE_PITCH_B', 0x022C: 'SET_SURFACE_PITCH_Z', 0x0304: 'SET_ALPHA_TEST_ENABLE',
-    0x0374: 'SET_POLY_OFFSET_FILL_ENABLE', 0x08E4: 'SET_SHADER_PROGRAM', 0x1808: 'SET_BEGIN_END', 0x1810: 'DRAW_ARRAYS',
-    0x1814: 'INLINE_ARRAY', 0x1818: 'SET_INDEX_ARRAY_ADDRESS', 0x181C: 'SET_INDEX_ARRAY_DMA', 0x1824: 'DRAW_INDEX_ARRAY',
+    0x0374: 'SET_POLY_OFFSET_FILL_ENABLE', 0x08E4: 'SET_SHADER_PROGRAM', 0x1808: 'SET_BEGIN_END', 0x1810: 'SET_DRAW_ARRAYS_1810',
+    0x1814: 'DRAW_ARRAYS', 0x1818: 'INLINE_ARRAY', 0x181C: 'SET_INDEX_ARRAY_ADDRESS', 0x1820: 'SET_INDEX_ARRAY_DMA', 0x1824: 'DRAW_INDEX_ARRAY',
     0x1D94: 'CLEAR_SURFACE', 0x1DAC: 'SET_RESTART_INDEX_ENABLE', 0x1DB0: 'SET_RESTART_INDEX', 0x1E5C: 'SET_POLYGON_OFFSET_SCALE_FACTOR',
     0x1E60: 'SET_POLYGON_OFFSET_BIAS', 0x1E94: 'SET_TRANSFORM_EXECUTION_MODE', 0x1E9C: 'SET_TRANSFORM_PROGRAM_LOAD',
     0x1EA0: 'SET_TRANSFORM_PROGRAM_START', 0x1EFC: 'SET_TRANSFORM_CONSTANT_LOAD',
@@ -227,7 +227,7 @@ def segment_and_correlate(fr, cb, acc):
         hit = set()
         for off, m, v in methods(seg):
             acc['methods'][em][m] += 1
-            if m == 0x181C: acc['idx_dma'][em][v] += 1
+            if m == 0x1820: acc['idx_dma'][em][v] += 1
             if m == 0x1808: acc['prims'][em][v] += 1
             if m in (0x1DAC, 0x1DB0): acc['restart'][em][(m, v)] += 1
             n = occ[m]; occ[m] += 1
@@ -566,7 +566,7 @@ def selftest():
                          hdr(0x1EFC, 1), 0x20 + i % 3,
                          hdr(0x1F00, 16)] + mtx + [
                          hdr(0x0A6C, 1), 0x0201 if bucket == 2 else 0x0202,
-                         hdr(0x1818, 2), ib & 0x0FFFFFFF, 0x10 if bucket == 0x10 else 0,
+                         hdr(0x181C, 2), ib & 0x0FFFFFFF, 0x10 if bucket == 0x10 else 0,
                          hdr(0x1808, 1), 5, hdr(0x1824, 1, True), 0x02000000 + rnd.randrange(256), hdr(0x1808, 1), 0]
                 fifo += struct.pack('>%dI' % len(words), *words)
             total += ncalls
@@ -599,7 +599,7 @@ def selftest():
     get = lambda em, m: best.get((em, (m, 0)), (None, None, None))[1:3]
     for em in (0x00664B54, 0x00ADEC40):
         assert get(em, 0x1680) == ('r3+0x10', '&0x0FFFFFFF'), get(em, 0x1680)
-        assert get(em, 0x1818) == ('r3+0x14', '&0x0FFFFFFF'), get(em, 0x1818)
+        assert get(em, 0x181C) == ('r3+0x14', '&0x0FFFFFFF'), get(em, 0x181C)
         assert get(em, 0x1A00) == ('r3->[0x20]+0x08', '&0x0FFFFFFF'), get(em, 0x1A00)
         assert get(em, 0x1A04) == ('r3->[0x20]+0x0C', 'id'), get(em, 0x1A04)
         assert get(em, 0x1F00) == ('r3+0x40', 'id'), get(em, 0x1F00)
