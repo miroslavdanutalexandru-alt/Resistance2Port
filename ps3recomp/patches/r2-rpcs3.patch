@@ -36135,10 +36135,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..6ce0698
+index 0000000..d40b5e1
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13718 @@
+@@ -0,0 +1,13765 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -36766,6 +36766,11 @@ index 0000000..6ce0698
 +		// they get their own velocity too (they were skipped: camera motion only). Instanced constants stay skipped (one
 +		// constants history per draw).
 +		bool om_multi = true;
++		// RSX_DLSS_OBJMV_PREWARM (default 1; 0 = old; R3 parity): the onepass velocity variant of a skinned (indexed)
++		// program is queued the first time the draw is seen, not once it is matched with history and animating, and the
++		// variants compile on several threads (was one). Until its variant exists a skinned draw has camera motion only:
++		// at a cutscene / level start DLSS and frame generation reprojected animating characters with the camera.
++		bool om_prewarm = true;
 +		// RSX_DLSS_OBJMV_DEFORM_REBASE (default 1; 0 = old): a CPU/SPU-rewritten mesh whose last-frame vertex copy has the same
 +		// attribute layout, vertex count and size but another vertex range / base (the mesh written elsewhere in the
 +		// game's buffers) uses that copy: vertex k of the copy is vertex k of this draw (vertex_id = index - vertex base).
@@ -37098,6 +37103,7 @@ index 0000000..6ce0698
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_SWAY"); e && *e) r.om_sway = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_LOCKED"); e && *e) r.om_locked = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_MULTI"); e && *e) r.om_multi = std::atoi(e) != 0;
++		if (const char* e = std::getenv("RSX_DLSS_OBJMV_PREWARM"); e && *e) r.om_prewarm = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_REBASE"); e && *e) r.om_rebase = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_PAIR_NEAREST"); e && *e) r.om_pair_near = static_cast<u32>(std::clamp(std::atoi(e), 0, 64));
 +		if (const char* e = std::getenv("RSX_AA_OBJMV_DEFER_SPEC"); e && *e) r.om_late_spec = *e != '0';
@@ -45425,12 +45431,13 @@ index 0000000..6ce0698
 +		std::unordered_set<u64> queued;
 +		std::vector<om2_job> jobs;
 +		VkDevice dev = VK_NULL_HANDLE;
-+		// worker only
++		// workers (RSX_DLSS_OBJMV_PREWARM: several; mod_mtx guards the module cache)
++		std::mutex mod_mtx;
 +		std::unordered_map<usz, VkShaderModule> vs_mods; // variant source hash -> module (null: failed)
 +		std::vector<std::unique_ptr<vk::glsl::shader>> keep;
 +		VkShaderModule fs_mod = VK_NULL_HANDLE;
-+		bool fs_tried = false;
-+		u32 failures = 0;
++		std::once_flag fs_once;
++		std::atomic<u32> failures{0};
 +
 +		VkShaderModule compile(::glsl::program_domain domain, const std::string& src)
 +		{
@@ -45439,17 +45446,25 @@ index 0000000..6ce0698
 +			VkShaderModule m = VK_NULL_HANDLE;
 +			try { m = sh->compile(); }
 +			catch (...) { m = VK_NULL_HANDLE; }
-+			if (m) keep.push_back(std::move(sh));
++			if (m)
++			{
++				std::lock_guard lock(mod_mtx);
++				keep.push_back(std::move(sh));
++			}
 +			return m;
 +		}
 +
 +		VkShaderModule module_for(::glsl::program_domain domain, const std::string& src)
 +		{
 +			const usz h = std::hash<std::string>{}(src) ^ (domain == ::glsl::program_domain::glsl_fragment_program ? 0x5bd1e995ull : 0ull);
-+			if (const auto it = vs_mods.find(h); it != vs_mods.end()) return it->second;
++			{
++				std::lock_guard lock(mod_mtx);
++				if (const auto it = vs_mods.find(h); it != vs_mods.end()) return it->second;
++			}
++			// compiled outside the lock: two workers may build the same module once each (both kept alive)
 +			const VkShaderModule m = compile(domain, src);
-+			vs_mods[h] = m;
-+			return m;
++			std::lock_guard lock(mod_mtx);
++			return vs_mods.emplace(h, m).first->second;
 +		}
 +
 +		// The game pipeline's create info (r2_gfx_info::monolithic in VKPipelineCompiler.cpp) with the variant shaders
@@ -45531,9 +45546,8 @@ index 0000000..6ce0698
 +		VkPipeline build(om2_job& j)
 +		{
 +			if (j.kind == 1) return build_onepass(j);
-+			if (!fs_tried)
++			std::call_once(fs_once, [&]
 +			{
-+				fs_tried = true;
 +				fs_mod = compile(::glsl::program_domain::glsl_fragment_program,
 +					"#version 450\n"
 +					"layout(location=" + std::to_string(om2_loc) + ") in vec4 c;\n"
@@ -45546,21 +45560,14 @@ index 0000000..6ce0698
 +					// prep pass can drop velocity hidden by later draws (mid-frame segment replays)
 +					"	o = vec4(c.xy / c.w - q.xy / q.w, 1.0 - gl_FragCoord.z, gl_FragCoord.z);\n"
 +					"}\n");
-+			}
++			});
 +			if (!fs_mod || !om2_make_vs(j.src))
 +			{
 +				if (fs_mod && failures++ < 4) rsx_log.warning("R2AA: objmv2: unexpected vertex shader layout, draws keep camera motion");
 +				return VK_NULL_HANDLE;
 +			}
-+			const usz h = std::hash<std::string>{}(j.src);
-+			VkShaderModule vs;
-+			if (const auto it = vs_mods.find(h); it != vs_mods.end()) vs = it->second;
-+			else
-+			{
-+				vs = compile(::glsl::program_domain::glsl_vertex_program, j.src);
-+				vs_mods[h] = vs;
-+				if (!vs && failures++ < 4) rsx_log.warning("R2AA: objmv2: a velocity vertex shader failed to compile");
-+			}
++			const VkShaderModule vs = module_for(::glsl::program_domain::glsl_vertex_program, j.src);
++			if (!vs && failures++ < 4) rsx_log.warning("R2AA: objmv2: a velocity vertex shader failed to compile");
 +			if (!vs) return VK_NULL_HANDLE;
 +			VkPipelineShaderStageCreateInfo stages[2]{};
 +			stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -45649,12 +45656,17 @@ index 0000000..6ce0698
 +
 +	om2_pipes_t* om2_pipes(VkDevice dev)
 +	{
-+		// Never destroyed: the worker sleeps until process exit
++		// Never destroyed: the workers sleep until process exit
 +		static om2_pipes_t* p = [&]
 +		{
 +			auto* r = new om2_pipes_t;
 +			r->dev = dev;
-+			std::thread([r] { r->run(); }).detach();
++			// RSX_DLSS_OBJMV_PREWARM: a cutscene start brings a burst of new character materials; one worker built
++			// them one after another (glslang + driver compile each) while those draws had camera motion only
++			u32 n = 1;
++			if (r2cfg().om_prewarm)
++				n = std::clamp(std::thread::hardware_concurrency() / 4u, 2u, 4u);
++			for (u32 i = 0; i < n; ++i) std::thread([r] { r->run(); }).detach();
 +			return r;
 +		}();
 +		return p;
@@ -49515,6 +49527,70 @@ index 0000000..6ce0698
 +			o.dm_at++; // foliage-like (alpha-tested) fallbacks
 +		if (dfm && !e.om_dsize) o.dm_nocap++; // not copied this frame (history slot / deform buffer full): next frame misses
 +
++		// onepass: the velocity variant of this very pipeline (built off-thread; null while pending or failed)
++		const auto om1_variant = [&](VkPipelineLayout layout, bool& pending) -> VkPipeline
++		{
++			u64 key = mix64(reinterpret_cast<u64>(m_vertex_prog->handle), reinterpret_cast<u64>(m_fragment_prog->handle));
++			key = mix64(key, reinterpret_cast<u64>(m_program) ^ (0x0b1ull << 48));
++			key = mix64(key, reinterpret_cast<u64>(layout));
++			key = mix64(key, m_pipeline_properties.renderpass_key);
++			// RSX_DLSS_OBJMV_NOWRITE: om1_make_fs bakes the raw depth-write flag into the variant FS; m_program is shared by
++			// draws that differ only there (R2_PIPE_KEY_NORM with depth test off, R2_PIPE_DYN_STATE always)
++			if (r2cfg().om_nowrite) key = mix64(key, 0x4e57ull | (m_pipeline_properties.state.ds.depthWriteEnable ? 0x10000ull : 0ull));
++			auto* pipes = om2_pipes(*m_device);
++			pending = false;
++			VkPipeline pipe = pipes->peek(key, pending);
++			if (!pipe && !pending)
++			{
++				pipes->request(key, [&]
++				{
++					om2_job j;
++					j.kind = 1;
++					j.key = key;
++					j.src = m_vertex_prog->shader.get_source();
++					j.fsrc = m_fragment_prog->shader.get_source();
++					j.layout = layout;
++					j.rp = vk::get_renderpass(*m_device, m_pipeline_properties.renderpass_key);
++					j.props = m_pipeline_properties;
++					for (u32 i = 0; i < 4; ++i) j.props.state.att_state[i].colorWriteMask &= m_fragment_prog->output_color_masks[i];
++					j.props.state.ia.pNext = nullptr;
++					j.props.state.rs.pNext = nullptr;
++					j.provoking_last = (m_vertex_prog->Flags() & RSX_SHADER_CONTROL_FLAT_SHADING) && m_device->get_provoking_vertex_last_support();
++					j.depth_bounds_dyn = m_device->get_depth_bounds_support();
++					return j;
++				});
++				pipe = pipes->peek(key, pending);
++			}
++			return pipe;
++		};
++
++		// RSX_DLSS_OBJMV_PREWARM: queue a skinned program's variant on first sight (unmatched / static pose / no
++		// history yet), so it is ready by the time the character animates instead of being requested only then.
++		// Same key and layout as the onepass request below (set 0 / set 1 layouts of this program).
++		if (pre && e.prog->indexed && r2cfg().om_prewarm && om1_on() && m_vertex_prog->handle && m_fragment_prog && m_fragment_prog->handle &&
++			m_program->push_ranges().empty() && m_program->has_set(1))
++		{
++			const VkDescriptorSetLayout l0 = m_program->r2_set_layout(0);
++			const VkDescriptorSetLayout l1 = m_program->r2_set_layout(1);
++			if (l0 && l1 && om1_init(*m_device))
++			{
++				if (const VkPipelineLayout layout = om1_layout(*m_device, l0, l1))
++				{
++					bool pending = false;
++					if (!om1_variant(layout, pending) && pending && r2cfg().debug)
++					{
++						static bool once = false;
++						if (!once)
++						{
++							once = true;
++							r2log("objmv onepass prewarm: skinned draws' velocity pipelines are queued on first sight and built on %u threads (RSX_DLSS_OBJMV_PREWARM=0: old)",
++								std::clamp(std::thread::hardware_concurrency() / 4u, 2u, 4u));
++						}
++					}
++				}
++			}
++		}
++
 +		if (!(e.om & om_matched) || (!(e.om & (om_skin | om_rigid)) && !use_dfm))
 +		{
 +			o.n_static++;
@@ -49576,37 +49652,8 @@ index 0000000..6ce0698
 +				o.n_skip++;
 +				return;
 +			}
-+			u64 key = mix64(reinterpret_cast<u64>(m_vertex_prog->handle), reinterpret_cast<u64>(m_fragment_prog->handle));
-+			key = mix64(key, reinterpret_cast<u64>(m_program) ^ (0x0b1ull << 48));
-+			key = mix64(key, reinterpret_cast<u64>(layout));
-+			key = mix64(key, m_pipeline_properties.renderpass_key);
-+			// RSX_DLSS_OBJMV_NOWRITE: om1_make_fs bakes the raw depth-write flag into the variant FS; m_program is shared by
-+			// draws that differ only there (R2_PIPE_KEY_NORM with depth test off, R2_PIPE_DYN_STATE always)
-+			if (r2cfg().om_nowrite) key = mix64(key, 0x4e57ull | (m_pipeline_properties.state.ds.depthWriteEnable ? 0x10000ull : 0ull));
-+			auto* pipes = om2_pipes(*m_device);
 +			bool pending = false;
-+			VkPipeline pipe = pipes->peek(key, pending);
-+			if (!pipe && !pending)
-+			{
-+				pipes->request(key, [&]
-+				{
-+					om2_job j;
-+					j.kind = 1;
-+					j.key = key;
-+					j.src = m_vertex_prog->shader.get_source();
-+					j.fsrc = m_fragment_prog->shader.get_source();
-+					j.layout = layout;
-+					j.rp = vk::get_renderpass(*m_device, m_pipeline_properties.renderpass_key);
-+					j.props = m_pipeline_properties;
-+					for (u32 i = 0; i < 4; ++i) j.props.state.att_state[i].colorWriteMask &= m_fragment_prog->output_color_masks[i];
-+					j.props.state.ia.pNext = nullptr;
-+					j.props.state.rs.pNext = nullptr;
-+					j.provoking_last = (m_vertex_prog->Flags() & RSX_SHADER_CONTROL_FLAT_SHADING) && m_device->get_provoking_vertex_last_support();
-+					j.depth_bounds_dyn = m_device->get_depth_bounds_support();
-+					return j;
-+				});
-+				pipe = pipes->peek(key, pending);
-+			}
++			const VkPipeline pipe = om1_variant(layout, pending);
 +			if (!pipe)
 +			{
 +				if (pending) o.n_pending++;
