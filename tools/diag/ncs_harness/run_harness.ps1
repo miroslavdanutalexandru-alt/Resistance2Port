@@ -1,10 +1,13 @@
 # Offline NCS harness (NATIVE_RE 9.13): extract the lifted emitters, build ncs_harness.exe, run it, check with word_oracle.py.
 # Nothing here boots the game or touches the build tree; outputs go to tools\diag\ncs_harness\gen\ and out\.
-# usage: run_harness.ps1 [-Oracle <word_oracle.py>] [-NoExtract] [-Mutate]  (-Mutate: mutate.py, every emitted field broken once per frame must fail the oracle)
+# usage: run_harness.ps1 [-Oracle <word_oracle.py>] [-NoExtract] [-Mutate] [-Verify]  (-Mutate: mutate.py, every emitted field broken once per frame must fail the oracle;
+#        -Verify: also the live checker R2_NATIVE_VERIFY=1 (project\r2_native_verify.cpp, NATIVE_RE 9.16) must pass every
+#        frame, and with each frame's first SET_BEGIN_END value broken in guest memory must FAIL every run that draws)
 param(
     [string]$Oracle = "",
     [switch]$NoExtract,
-    [switch]$Mutate
+    [switch]$Mutate,
+    [switch]$Verify
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -30,8 +33,9 @@ $bat = Join-Path $gen 'build.bat'
 cd /d "$gen"
 clang-cl $flags $inc /c "$gen\lifted.cpp" /Fo"$gen\lifted.obj" || exit /b 1
 clang-cl $flags $inc /c "$root\project\r2_native.cpp" /Fo"$gen\r2_native.obj" || exit /b 1
+clang-cl $flags $inc /c "$root\project\r2_native_verify.cpp" /Fo"$gen\r2_native_verify.obj" || exit /b 1
 clang-cl $flags $inc /c "$here\ncs_harness.cpp" /Fo"$gen\ncs_harness.obj" || exit /b 1
-clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r2_native.obj" "$gen\lifted.obj" /Fe"$gen\ncs_harness.exe" || exit /b 1
+clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r2_native.obj" "$gen\r2_native_verify.obj" "$gen\lifted.obj" /Fe"$gen\ncs_harness.exe" || exit /b 1
 "@ | Set-Content -Encoding ascii $bat
 & $env:ComSpec /c "`"$bat`"" 2>&1 | Tee-Object "$gen\build.log" | Select-Object -Last 30
 if ($LASTEXITCODE) { throw "harness build failed ($gen\build.log)" }
@@ -51,4 +55,32 @@ $ox = $LASTEXITCODE
 "harness exit $hx, word_oracle exit $ox (report: $out\report.txt)"
 $mx = 0
 if ($Mutate) { python "$here\mutate.py" $Oracle $out (Join-Path $gen 'mut'); $mx = $LASTEXITCODE }
-exit ($hx -bor $ox -bor $mx)
+$vx = 0
+if ($Verify) {
+    # the live checker (R2_NATIVE_VERIFY=1) on the same frames: its summary lands in gen\r2native_verify.txt at exit
+    $vlog = Join-Path $gen 'r2native_verify.txt'
+    $vdir = Join-Path $gen 'vfy'
+    New-Item -ItemType Directory -Force $vdir | Out-Null
+    $env:R2_NATIVE_VERIFY = '1'
+    foreach ($c in '0', '1') {
+        $env:NCS_HARNESS_CORRUPT = $c
+        Get-ChildItem $vdir -File | Remove-Item -Force
+        if (Test-Path $vlog) { Remove-Item -Force $vlog }
+        & $env:ComSpec /c "`"$gen\ncs_harness.exe`" `"$vdir`" >nul 2>nul"
+        $lines = if (Test-Path $vlog) { Get-Content $vlog } else { @() }
+        $ok = 0; $gate = 0; $trunc = 0; $fail = 0; $nopred = 0; $runs = 0
+        foreach ($l in $lines) {
+            if ($l -match '^\[r2nv-verify\] bucket .*runs (\d+), judged \d+: ok (\d+) \(gate closed (\d+)\), TRUNC (\d+), FAIL (\d+); no predictor (\d+)') {
+                $runs += [int]$Matches[1]; $ok += [int]$Matches[2]; $gate += [int]$Matches[3]; $trunc += [int]$Matches[4]
+                $fail += [int]$Matches[5]; $nopred += [int]$Matches[6]
+            }
+        }
+        $lines | Where-Object { $_ -like '*total*' -or $_ -like '*first FAIL*' } | Select-Object -First 4
+        if ($c -eq '0') { $good = $runs -gt 0 -and $fail -eq 0 -and $nopred -eq 0 }
+        else { $good = $runs -gt 0 -and $fail -gt 0 -and $ok -eq $gate }   # every run that draws must FAIL on the broken word
+        "live verify (corrupt=$c): runs $runs, ok $ok (gate closed $gate), TRUNC $trunc, FAIL $fail, no predictor $nopred -> $(if ($good) { 'PASS' } else { 'FAILED' })"
+        if (-not $good) { $vx = 1 }
+    }
+    Remove-Item Env:R2_NATIVE_VERIFY, Env:NCS_HARNESS_CORRUPT -ErrorAction SilentlyContinue
+}
+exit ($hx -bor $ox -bor $mx -bor $vx)

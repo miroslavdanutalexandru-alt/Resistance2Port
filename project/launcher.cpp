@@ -1256,6 +1256,13 @@ static void register_testing_options()
                "of the scene drew and writes the result to logs\\r2native_shadow.log (costs a short stutter each "
                "time). Changes nothing on screen. Off: the normal renderer, nothing changed.",
                "R2_NATIVE", { {"Off", ""}, {"Markers", "1"}, {"Self-check  (writes a log)", "shadow"} }, 0);
+    // r2_native_verify.cpp: live per-draw check of the native prediction against the game's own GPU commands (tmp NATIVE_RE.md §9.16)
+    add_option(SEC_PC, "native_verify", "Native renderer live check  (writes a log)",
+               "For developers. Compares, for every tagged part of the scene and every draw, the GPU commands the "
+               "native renderer predicts with the ones the game really writes, during normal play. Writes one line per "
+               "part to logs\\r2native_verify.txt (every 30 seconds and at exit). Changes nothing on screen; costs some "
+               "speed while on. Off: nothing checked, nothing written.",
+               "R2_NATIVE_VERIFY", { {"Off", ""}, {"On  (writes a log)", "1"} }, 0);
     // cpu_profile.inc port_pgo_start; build_cpu.bat pgo-gen
     add_option(SEC_PC, "t_pgo_train", "PGO training run  (record a speed profile)",
                "Plays the special measuring build build_pgo_gen\\Resistance2.exe instead of the normal game, which "

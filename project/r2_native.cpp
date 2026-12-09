@@ -46,6 +46,13 @@ int g_r2nv_on = 0;
 static int g_r2nv_shadow = 0;   /* R2_NATIVE=shadow: also write the S2a ncs_f<frame>.txt word-oracle records */
 static int g_r2nv_emit = 0;     /* + R2_NATIVE_EMIT=1: also hand the records to the RSX side (r2nv_push_run, r2_native_rec.h) */
 static int g_r2nv_record = 0;   /* + R2_NATIVE_RECORD=<dir>: records for every run, own seq (the RSX keeps the capture frame's) */
+static int g_r2nv_mark = 0;     /* R2_NATIVE set: the NATV begin / end markers are written */
+extern "C" int g_r2nv_vfy;
+int g_r2nv_vfy = 0;             /* R2_NATIVE_VERIFY=1: every predicted run is checked live (r2_native_verify.cpp) */
+extern "C" void r2nv_vfy_begin(uint32_t bucket, uint32_t emitter);
+extern "C" void r2nv_vfy_pred(int ok, uint32_t draws, const char* body, size_t len);
+extern "C" void r2nv_vfy_put0(uint32_t ctx, uint32_t cur0);
+extern "C" void r2nv_vfy_end(uint32_t bucket, uint32_t ctx, uint32_t cur1);
 static std::atomic<uint32_t> g_rec_seq{0};
 
 namespace {
@@ -100,10 +107,14 @@ struct Init {
     Init()
     {
         const char* e = getenv("R2_NATIVE");
-        if (!e || !*e || *e == '0' || !_stricmp(e, "off")) return;
+        const bool nat = e && *e && *e != '0' && _stricmp(e, "off");
+        if (const char* v = getenv("R2_NATIVE_VERIFY")) g_r2nv_vfy = *v && *v != '0';
+        if (!nat && !g_r2nv_vfy) return;
         memset(g_buckets, 1, sizeof g_buckets);
         if (const char* b = getenv("R2_NATIVE_BUCKETS")) if (*b) parse_buckets(b);
         g_r2nv_on = 1;
+        if (!nat) return;   /* R2_NATIVE_VERIFY alone: predictors + live check, no markers in the guest FIFO */
+        g_r2nv_mark = 1;
         g_r2nv_shadow = !_stricmp(e, "shadow");
         if (const char* m = getenv("R2_NATIVE_EMIT")) g_r2nv_emit = g_r2nv_shadow && *m && *m != '0';
         if (const char* r = getenv("R2_NATIVE_RECORD")) if (g_r2nv_shadow && *r) g_r2nv_record = g_r2nv_emit = 1;
@@ -392,7 +403,8 @@ void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, 
             }
         }
     }
-    if (g_r2nv_emit) r2nv_push_run(seq_rec, nd.data(), (uint32_t)nd.size());
+    if (g_r2nv_emit && seq_rec) r2nv_push_run(seq_rec, nd.data(), (uint32_t)nd.size());
+    if (g_r2nv_vfy) r2nv_vfy_pred(1, draws, body.data(), body.size());
     if (!seq || !g_ncs.f) return;
     fprintf(g_ncs.f, "run seq %u bucket 0x%02X emitter 0x%08X draws %u\n%s", seq, bucket & 0xFF, emitter, draws, body.c_str());
     fflush(g_ncs.f);
@@ -944,7 +956,8 @@ void s2_run(ppu_context* ctx, uint32_t kind, uint32_t bucket, uint32_t opd, uint
             }
         }
     }
-    if (g_r2nv_emit) r2nv_push_run(seq_rec, nd.data(), (uint32_t)nd.size());
+    if (g_r2nv_emit && seq_rec) r2nv_push_run(seq_rec, nd.data(), (uint32_t)nd.size());
+    if (g_r2nv_vfy) r2nv_vfy_pred(ok, s.draws, s.body.data(), s.body.size());
     if (!seq || !g_ncs.f) return;
     fprintf(g_ncs.f, "run seq %u bucket 0x%02X emitter 0x%08X draws %u%s\n%s", seq, bucket & 0xFF, emitter, s.draws,
             ok ? "" : " unsupported", s.body.c_str());
@@ -968,20 +981,25 @@ extern "C" void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint
         uint32_t fd_frame = 0;
         const uint32_t fseq = g_r2fd_on ? r2fd_cur_seq(&fd_frame) : 0;
         const uint32_t seq = g_r2nv_record ? 0x80000000u | (g_rec_seq++ & 0x7FFFFFFFu) : fseq;
-        if (g_r2nv_shadow && seq) {
-            if (emitter == 0x0066B024u && (b == 2 || b == 4)) ncs_bucket2(ctx, bucket, opd, fseq, fd_frame, seq);
-            else if (emitter == 0x00670A78u) s2_run(ctx, 0x13, bucket, opd, fseq, fd_frame, seq);
-            else if (emitter == 0x0066E324u) s2_run(ctx, 0x14, bucket, opd, fseq, fd_frame, seq);
-            else if (emitter == 0x00671B88u) s2_run(ctx, 0x34, bucket, opd, fseq, fd_frame, seq);
-            else if (emitter == 0x0066D830u) s2_run(ctx, 0x35, bucket, opd, fseq, fd_frame, seq);
-            else if (emitter == 0x00668E18u) s3_run(ctx, 0x45, bucket, opd, fseq, fd_frame, seq);
-            else if (emitter == 0x0066F764u) s3_run(ctx, 0x46, bucket, opd, fseq, fd_frame, seq);
-            else if (emitter == 0x0066CD88u) s3_run(ctx, 0x47, bucket, opd, fseq, fd_frame, seq);
+        if (g_r2nv_vfy) r2nv_vfy_begin(bucket, emitter);
+        if ((g_r2nv_shadow && seq) || g_r2nv_vfy) {
+            /* fseq 0 (no capture frame): no ncs_f record; seq 0: nothing handed to the RSX side */
+            const uint32_t ps = g_r2nv_shadow ? fseq : 0, pr = g_r2nv_shadow ? seq : 0;
+            if (emitter == 0x0066B024u && (b == 2 || b == 4)) ncs_bucket2(ctx, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x00670A78u) s2_run(ctx, 0x13, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x0066E324u) s2_run(ctx, 0x14, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x00671B88u) s2_run(ctx, 0x34, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x0066D830u) s2_run(ctx, 0x35, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x00668E18u) s3_run(ctx, 0x45, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x0066F764u) s3_run(ctx, 0x46, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x0066CD88u) s3_run(ctx, 0x47, bucket, opd, ps, fd_frame, pr);
         }
         const uint32_t w[6] = { 0x40000000u | 5u << 18 | 0x0100u, 0x4E415456u, 1u << 31 | (seq ? 1u << 30 : 0u) | bucket << 16 | run,
                                 emitter, seq, fd_frame };
-        if (emit(r30, w, 6)) { g_open_bucket = bucket; g_open_run = run; }
+        if (g_r2nv_mark && emit(r30, w, 6)) { g_open_bucket = bucket; g_open_run = run; }
+        if (g_r2nv_vfy) { const uint32_t c = ctx_ea(r30); r2nv_vfy_put0(c, c ? ld32(c + 8) : 0); }
     } else {
+        if (g_r2nv_vfy) { const uint32_t c = ctx_ea(r30); r2nv_vfy_end(bucket, c, c ? ld32(c + 8) : 0); }
         if (g_open_bucket != bucket) return;
         g_open_bucket = ~0u;
         const uint32_t w[3] = { 0x40000000u | 2u << 18 | 0x0100u, 0x4E415456u, bucket << 16 | g_open_run };
