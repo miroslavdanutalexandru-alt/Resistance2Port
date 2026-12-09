@@ -949,6 +949,7 @@ Graphics work runs on the GPU and game logic runs on the CPU. At startup the gam
 | `RSX_RECORD_RING_MB` | 16 | Size of the record ring (2-256 MB). |
 | `RSX_RECORD_SPIN_US` | 250 | How long the record thread spins for new commands before it sleeps. |
 | `RSX_RECORD_STATS` | 0 | With `RSX_RECORD_THREAD` set, prints a `[rec]` line every 5 s: packets, fallbacks, drains by reason, ring stalls and record-thread busy %. `0` = off. |
+| `RSX_RECORD_SPLIT` | 0 (follows `R2_RSX_PROF`) | Diagnostic. With the record thread on, adds `[rec-split]` lines to `[rec]`: the record thread's replay time per command kind (pipeline, push descriptors full/delta, descriptor sets, vertex/index binds, push constants, draws, dynamic state, render passes, barriers, queries, copies), pushes by descriptors written, and identical pipeline/index/vertex re-binds. Times every replayed command, so it costs a little record-thread time. `0` = off. |
 
 Vertex fetch (vertex shader) and tiled-surface detile (compute) are always on the GPU.
 This port is free and always will be: no paid builds, no early access and no perks. It is a fan project made in my spare time.
