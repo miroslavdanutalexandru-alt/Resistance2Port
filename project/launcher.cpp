@@ -558,6 +558,14 @@ static void register_testing_options()
                "half steps, and a texture without detail levels drawn smaller than its size always used its "
                "close-up filter. On: the PS3's bias steps and filters. Off: the old rounding.",
                "RSX_LOD_EXACT", { {"On  (accurate, default)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKHelpers.cpp: RSX_QUERY_INPASS
+    add_option(SEC_PC, "t_query_inpass", "Fewer render pass breaks at visibility tests  (GPU speed)",
+               "Strict rendering also ended the GPU's render pass at every visibility (occlusion) test, "
+               "hundreds of times per frame in busy scenes, which costs most at high resolution scale. That is "
+               "a workaround for one mobile driver, not an accuracy setting. On: tests run inside the open pass "
+               "(as RPCS3); each test is closed and resumed at a pass end, as the GPU rules require. Same "
+               "picture, same visibility counts. Off: the old pass breaks.",
+               "RSX_QUERY_INPASS", on_off0, 0);
     add_option(SEC_PC, "t_reflex_auto", "Skip Reflex wait when the game already waits  (frame rate)",
                "With frame generation / Reflex on, the game paused 6-8 ms at the start of every frame for Reflex, "
                "even in frames where it then also waited for the graphics side. On: that pause is skipped while "

@@ -496,14 +496,16 @@ void s2_reg(S2& s, uint32_t m, uint32_t v, uint32_t& cw, std::vector<uint32_t>& 
 }
 
 /* Words the guest makes the RSX execute (the 006B7E4C CALL block up to its RETURN, or the 7-word 006B7EBC packet).
-   Anything but plain method headers (jumps, calls, a packet running past the end) makes the rest unpredicted. */
-void s2_words(S2& s, uint32_t ea, uint32_t max, bool until_return)
+   Anything but plain method headers (jumps, calls, a packet running past the end) makes the rest unpredicted.
+   rd(i): word i of the block (guest memory, or a copy the model made: 0x57 overlay, r2_native_overlay.cpp) */
+template <class Rd>
+void s2_words_rd(S2& s, Rd rd, uint32_t max, bool until_return)
 {
     std::vector<uint32_t> vpw;
     bool vp_on = false;
     uint32_t i = 0;
     while (i < max) {
-        const uint32_t h = ld32(ea + 4 * i);
+        const uint32_t h = rd(i);
         if ((h & 0xFFFF0003u) == 0x00020000u) { if (!until_return) s.unp = true; break; }   /* RETURN */
         /* JUMP / old JUMP / CALL, bits 16-17 / 31, another subchannel: not followed */
         if ((h & 3) || (h & 0xA003E000u)) { s.unp = true; break; }
@@ -512,7 +514,7 @@ void s2_words(S2& s, uint32_t ea, uint32_t max, bool until_return)
         i++;
         if (i + cnt > max) { s.unp = true; break; }
         uint32_t cw = 0;
-        for (uint32_t j = 0; j < cnt; j++) s2_reg(s, ni ? m0 : m0 + 4 * j, ld32(ea + 4 * (i + j)), cw, vpw, vp_on);
+        for (uint32_t j = 0; j < cnt; j++) s2_reg(s, ni ? m0 : m0 + 4 * j, rd(i + j), cw, vpw, vp_on);
         if (cw & 3) s.unp = true;   /* a partial constant: the other components are the RSX's, not tracked */
         s.cload += cw / 4;
         i += cnt;
@@ -524,6 +526,10 @@ void s2_words(S2& s, uint32_t ea, uint32_t max, bool until_return)
             for (int b = 3; b >= 0; b--) { hsh ^= (v >> (8 * b)) & 0xFF; hsh *= 16777619u; }
         s.st.vpw_n = (uint32_t)vpw.size() / 4; s.st.vpw_h = hsh; s.st.has_vpw = true;
     }
+}
+void s2_words(S2& s, uint32_t ea, uint32_t max, bool until_return)
+{
+    s2_words_rd(s, [ea](uint32_t i) { return ld32(ea + 4 * i); }, max, until_return);
 }
 
 /* 006B7E4C(p): CALL the prebuilt block p (its entry becomes the context's +0x60, the packet cache resets) */
@@ -987,6 +993,7 @@ void s2_run(ppu_context* ctx, uint32_t kind, uint32_t bucket, uint32_t opd, uint
 #include "r2_native_sky.cpp"     /* NATIVE_RE §13: sky 0x1A-0x1F (shadow token model) */
 #include "r2_native_fixed.cpp"   /* NATIVE_RE §13: bucket 9, instanced fixed geometry */
 #include "r2_native_decal.cpp"   /* NATIVE_RE §13: decals 0x38 (0061C7B8) */
+#include "r2_native_overlay.cpp" /* NATIVE_RE §18: screen-texture overlay 0x57 / 0x58 (006A028C) */
 
 /* 005A6458, before / after a record-run callback cb(records, n) (kind 2; R_24 bucket, R_7 the callback's OPD). The
    begin hook runs after r2fd_cb, so the FIFO-diff callback seq is known. */
@@ -1024,6 +1031,7 @@ extern "C" void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint
             else if (emitter == 0x0065A480u || emitter == 0x0065AD24u || emitter == 0x0065A858u || emitter == 0x0065B15Cu) sky_run(ctx, bucket, opd, ps, fd_frame, pr);
             else if (emitter == 0x00658E08u) fixed_run(ctx, bucket, opd, ps, fd_frame, pr);
             else if (emitter == 0x0061C7B8u) decal_run(ctx, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x006A028Cu) ovl_run(ctx, bucket, opd, ps, fd_frame, pr);   /* 0x57 / 0x58 (§18) */
         }
         const uint32_t w[6] = { 0x40000000u | 5u << 18 | 0x0100u, 0x4E415456u, 1u << 31 | (seq ? 1u << 30 : 0u) | bucket << 16 | run,
                                 emitter, seq, fd_frame };
