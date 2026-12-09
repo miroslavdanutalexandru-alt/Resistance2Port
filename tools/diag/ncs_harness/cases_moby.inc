@@ -346,7 +346,7 @@ static bool moby_cases()
         W32(MT - 0x7F0C, CNTB);
         for (uint32_t i = 0; i < 0x80; i++) W8(CNTB + i, i % 4);
         W32(MT - 0x7F68, fbits(0.05f));
-        for (uint32_t i = 0; i < 0x80; i++) W32(MFPH + 0x4DC + 4 * i, fpobj(8 + i % 5, (i % 5) == 4 ? 0 : 4 + i % 9));
+        for (uint32_t i = 0; i < 0x80; i++) W32(MFPH + 0x4DC + 4 * i, fpobj(8 + i % 5, (i % 5) == 4 ? 0 : i ? 4 + i % 9 : 11));   /* i 0: the 0069F128 phase-B fp, lim 11: slots 6-10 live, 11 not */
         W32(MFPH + 0x4EC, fpobj(13, 11));
         static const uint32_t ids[3] = {9, 33, 60};
         for (uint32_t i = 0; i < 4; i++) W32(MVPT + 0x210 + 4 * i, vpobj(20 + i, 3 + i, 1 + i % 3, ids));
