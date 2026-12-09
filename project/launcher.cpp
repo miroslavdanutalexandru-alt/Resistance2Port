@@ -420,6 +420,15 @@ static void register_testing_options()
                "so both could change it at once and corrupt it. On: every change to the pool takes its lock. "
                "Off: the old behaviour (as RPCS3).",
                "RSX_TEXPOOL_LOCK", on_off0, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp caustic_bias R2_CAUSTIC_BIAS (draws sampling the 256x256 caustic texture go into the DLSS bias mask)
+    add_option(SEC_PC, "t_caustic_bias", "DLSS: underwater caustics flicker test  (test switch)",
+               "Test switch for the flickering light pattern under water (medical bay). The pattern is re-drawn every "
+               "frame; if DLSS blending it with earlier frames is the cause, On fixes it: draws that use the caustic "
+               "texture also go into DLSS's effect mask (PORT_DLSS_BIAS_MASK, on by default), so DLSS uses the current "
+               "frame there (the caustic projector passes, R2_CAUSTIC_BIAS_VALUE 1.0; opaque surfaces only with "
+               "R2_CAUSTIC_BIAS_OPAQUE > 0, off by default since characters drawn over them later would keep the "
+               "mark). Off: the old behaviour (default until tested).",
+               "R2_CAUSTIC_BIAS", { {"Off  (old behaviour)", ""}, {"On  (test)", "1"} }, 0, {}, "rpcs3");
     // vkutils/device.cpp + memory.cpp RSX_MEM_PRIORITY (VK_EXT_memory_priority: render targets in high-priority VRAM blocks)
     add_option(SEC_PC, "t_mem_priority", "Fewer hitches when video memory is full",
                "When the game needs more video memory than the graphics card has (8 GB cards at high render scales), "
