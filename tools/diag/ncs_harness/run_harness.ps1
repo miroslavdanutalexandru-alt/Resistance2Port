@@ -1,9 +1,10 @@
 # Offline NCS harness (NATIVE_RE 9.13): extract the lifted emitters, build ncs_harness.exe, run it, check with word_oracle.py.
 # Nothing here boots the game or touches the build tree; outputs go to tools\diag\ncs_harness\gen\ and out\.
-# usage: run_harness.ps1 [-Oracle <word_oracle.py>] [-NoExtract]
+# usage: run_harness.ps1 [-Oracle <word_oracle.py>] [-NoExtract] [-Mutate]  (-Mutate: mutate.py, every emitted field broken once per frame must fail the oracle)
 param(
     [string]$Oracle = "",
-    [switch]$NoExtract
+    [switch]$NoExtract,
+    [switch]$Mutate
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -18,7 +19,7 @@ if (-not $Oracle) {
 }
 if (-not $Oracle) { throw 'word_oracle.py not found (pass -Oracle)' }
 if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
-    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 00670A78 0066E324 00671B88 0066D830 00693C00 00675F70 00679760 0067BB94 00677A6C 0067B5C4 00674D98 00675228 006773B4 0067AFC0 0067472C 00678F18 0067AA3C
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 00670A78 0066E324 00671B88 0066D830 00693C00 00668E18 0066F764 0066CD88 0066B024 006703D0 0066DD88 006688AC 00675F70 00679760 0067BB94 00677A6C 0067B5C4 00674D98 00675228 006773B4 0067AFC0 0067472C 00678F18 0067AA3C
     if ($LASTEXITCODE) { throw 'extract failed' }
 }
 $inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
@@ -48,4 +49,6 @@ if ($src.Contains("(0x1840, 0x1860)")) {
 python $Oracle $out --out "$out\report.txt"
 $ox = $LASTEXITCODE
 "harness exit $hx, word_oracle exit $ox (report: $out\report.txt)"
-exit ($hx -bor $ox)
+$mx = 0
+if ($Mutate) { python "$here\mutate.py" $Oracle $out (Join-Path $gen 'mut'); $mx = $LASTEXITCODE }
+exit ($hx -bor $ox -bor $mx)
