@@ -116,8 +116,12 @@ static void misc_recs(uint32_t k, uint32_t put0, uint32_t put1, int depth = 0)
         const uint32_t w = R32(a);
         if ((w & 3) == 2 && depth < 4) {
             uint32_t e = w & ~3u;
-            for (uint32_t i = 0; i < 0x4000 && (R32(e) & 0xFFFF0003u) != 0x00020000u; i++)
-                e += (R32(e) & 0xE0000003u) ? 4 : 4 + 4 * ((R32(e) >> 18) & 0x7FF);
+            /* jump / call / other subchannel: 4 bytes (s2_words_rd's test); every method header, 0x40000000
+               non-incrementing included, skips its data words */
+            for (uint32_t i = 0; i < 0x4000 && (R32(e) & 0xFFFF0003u) != 0x00020000u; i++) {
+                const uint32_t h = R32(e);
+                e += ((h & 3) || (h & 0xA003E000u)) ? 4 : 4 + 4 * ((h >> 18) & 0x7FF);
+            }
             misc_recs(k, w & ~3u, e, depth + 1);
             if (j == 0xFFFFFFFFu) return;
         }
