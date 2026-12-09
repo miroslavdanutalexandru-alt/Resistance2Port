@@ -61648,7 +61648,7 @@ index 81f65b3..ff20511 100644
  		{
  			return commands;
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp b/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp
-index 6d9d8cd..4664eee 100644
+index 6d9d8cd..da87f5a 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp
 +++ b/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp
 @@ -8,12 +8,61 @@
@@ -61732,7 +61732,17 @@ index 6d9d8cd..4664eee 100644
  		if (mapped)
  		{
  			unmap(true);
-@@ -111,6 +163,7 @@ namespace vk
+@@ -101,6 +153,9 @@ namespace vk
+ 		// Create new heap. All sizes are aligned up by 64M, upto 1GiB
+ 		const usz size_limit = (m_flags & heap_pool_fixed_size) ? initial_size : 1024 * 0x100000;
+ 		usz aligned_new_size = utils::align(m_size + size, 64 * 0x100000);
++		// R2PORT: a grow (DMA sync, new VkDeviceMemory, heap_changed) is permanent; log each one so a run shows whether a
++		// ring outgrows its start-up size during play (candidate for pre-sizing)
++		rsx_log.warning("[heap-grow] '%s' %u MB -> %u MB (request %u KB)", m_name, m_size >> 20, std::min(aligned_new_size, size_limit) >> 20, size >> 10);
+ 
+ 		if (aligned_new_size >= size_limit)
+ 		{
+@@ -111,6 +166,7 @@ namespace vk
  
  		// Wait for DMA activity to end
  		g_fxo->get<rsx::dma_manager>().sync();
@@ -61740,7 +61750,7 @@ index 6d9d8cd..4664eee 100644
  
  		if (mapped)
  		{
-@@ -125,6 +178,10 @@ namespace vk
+@@ -125,6 +181,10 @@ namespace vk
  		{
  			const int max_usage = memory_map.device_bar_total_bytes <= (256 * 0x100000) ? 75 : 90;
  			m_prefer_writethrough = can_allocate_heap(memory_map.device_bar, aligned_new_size, max_usage);
