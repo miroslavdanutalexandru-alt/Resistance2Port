@@ -922,6 +922,21 @@ namespace
 				dx(r2prof::zc_read_ready) / fr, dx(r2prof::zc_read_wait) / fr, dx(r2prof::zc_read_wait_ns) / ms,
 				dx(r2prof::zc_read_wait_ns) / 1000.0 / zrw, dx(r2prof::zc_read_update) / fr, dx(r2prof::zc_read_forced) / fr,
 				dx(r2prof::rep_zpass) / fr, dx(r2prof::rep_stats) / fr, dx(r2prof::rep_other) / fr);
+			// Invisible-draw census (Gemini q106, VKDraw.cpp r2inv_census): draws with no visible effect, counts only.
+			// zero: BEGIN_END without elements; scissor: skipped already (invalid scissor); noop: no colour/depth/stencil
+			// write, no query; alpha0: SRC_ALPHA blend with alpha 0 needs the fragment program, not counted (blendid: the
+			// exact state-only 0*src+1*dst subset); offscreen: outside the clip volume from exact vertex bounds (approx:
+			// sampled bounds), of 'checked' draws the test could decide. a/b = all/shadow (depth-only target).
+			bp("[r2rsx-prof]   invisible draws /f: zero=%.1f scissor=%.1f noop=%.1f alpha0=n/a offscreen(main/shadow)=%.1f/%.1f | "
+				"blendid %.1f/%.1f, never %.1f/%.1f, viewport0 %.1f/%.1f, offscreen approx %.1f/%.1f, checked %.1f/%.1f of executed %.1f/%.1f, "
+				"zero shadow %.1f, scissor shadow %.1f, noop shadow %.1f, other skips %.1f/%.1f | census %.3f ms/f\n",
+				dx(r2prof::inv_zero) / fr, dx(r2prof::inv_scissor) / fr, dx(r2prof::inv_noop) / fr,
+				(dx(r2prof::inv_off) - dx(r2prof::inv_off_sh)) / fr, dx(r2prof::inv_off_sh) / fr,
+				dx(r2prof::inv_blendid) / fr, dx(r2prof::inv_blendid_sh) / fr, dx(r2prof::inv_never) / fr, dx(r2prof::inv_never_sh) / fr,
+				dx(r2prof::inv_vp0) / fr, dx(r2prof::inv_vp0_sh) / fr, dx(r2prof::inv_off_ap) / fr, dx(r2prof::inv_off_ap_sh) / fr,
+				dx(r2prof::inv_chk) / fr, dx(r2prof::inv_chk_sh) / fr, dx(r2prof::inv_exec) / fr, dx(r2prof::inv_exec_sh) / fr,
+				dx(r2prof::inv_zero_sh) / fr, dx(r2prof::inv_scissor_sh) / fr, dx(r2prof::inv_noop_sh) / fr,
+				dx(r2prof::inv_skip) / fr, dx(r2prof::inv_skip_sh) / fr, dx(r2prof::inv_ns) / ms);
 			// Round-7: draw window split and lock-phase internals
 			{
 				const double drw = std::max(dr, 1.0);
