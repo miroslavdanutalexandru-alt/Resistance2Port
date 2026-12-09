@@ -283,6 +283,7 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     else if (emitter == 0x0069C6C4u) func_0069C6C4(&g);
     else if (emitter == 0x0069C200u) func_0069C200(&g);
     else if (emitter == 0x0069CAECu) func_0069CAEC(&g);
+    else if (emitter == 0x0069FAECu) func_0069FAEC(&g);
     else if (emitter == 0x00668E18u) func_00668E18(&g);
     else if (emitter == 0x0066F764u) func_0066F764(&g);
     else if (emitter == 0x0066CD88u) func_0066CD88(&g);

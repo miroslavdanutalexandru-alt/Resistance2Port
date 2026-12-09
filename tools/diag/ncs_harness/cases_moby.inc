@@ -320,5 +320,120 @@ static bool moby_cases()
         ok &= moby_expect(k, "unk=seg", 0) && moby_expect(k, "1738=", 0);
         k++;
     }
+    /* moby 0x16 (0069FAEC, its 0069D4C0 per-instance FP and the 0069F128 handoff, NATIVE_RE 9.15c). Prebuilt blocks
+       6-9 away from RING / ROOM (block(p) for p >= 6 overlaps them); W blocks with stride 0x100 (0x16 reads W+8 .. +0x7B,
+       minst's stride is 0x40): the first 0x20 bytes are minst's, then the u64 key, the c24 / c25 source, the tint */
+    auto m16_block = [&](uint32_t p) {
+        const uint32_t base = MOB + 0x80000 + p * 0x1000;
+        W32(CALLTAB + 8 * p, base); W16(CALLTAB + 8 * p + 4, 0x100);
+        for (uint32_t sel = 0; sel < 16; sel++) {
+            const uint32_t a = base + sel * 0x20;
+            const uint32_t w[7] = {hdr(0x0304, 3), 0x1000u + sel + p * 0x100, 0x2000u + sel, 0x3000u + p,
+                                   hdr(0x0A60, 2), 0x4000u + sel, 0x5000u + p};
+            for (int i = 0; i < 7; i++) W32(a + 4 * i, w[i]);
+        }
+        uint32_t a = base + 0x400;
+        auto put = [&](uint32_t v) { W32(a, v); a += 4; };
+        put(hdr(0x0A78, 2)); put(fbits(1.0f + p)); put(fbits(2.0f));
+        put(hdr(0x1EFC, 5)); put(5 + p); for (int i = 0; i < 4; i++) put(fbits(0.25f * i + p));
+        put(0x00020000u);
+    };
+    auto m16_setup = [&](uint32_t qa, uint32_t a70) {
+        vm_reset(); moby_common(qa, 0, 0x0069FAECu);
+        for (uint32_t p = 6; p < 10; p++) m16_block(p);
+        W8(MQ + 0xC80, a70);
+        const uint32_t CNTB = MOB + 0x1900;
+        W32(MT - 0x7F0C, CNTB);
+        for (uint32_t i = 0; i < 0x80; i++) W8(CNTB + i, i % 4);
+        W32(MT - 0x7F68, fbits(0.05f));
+        for (uint32_t i = 0; i < 0x80; i++) W32(MFPH + 0x4DC + 4 * i, fpobj(8 + i % 5, (i % 5) == 4 ? 0 : 4 + i % 9));
+        W32(MFPH + 0x4EC, fpobj(13, 11));
+        static const uint32_t ids[3] = {9, 33, 60};
+        for (uint32_t i = 0; i < 4; i++) W32(MVPT + 0x210 + 4 * i, vpobj(20 + i, 3 + i, 1 + i % 3, ids));
+        for (uint32_t m = 0; m < 8; m++) {
+            const uint32_t a = MAT + m * 0x80;
+            W32(a + 0x20, fbits(0.5f + 0.125f * m)); W32(a + 0x24, fbits(1.0f - 0.0625f * m)); W32(a + 0x28, fbits(0.25f * m));
+            if (m == 3 || m == 6) W8(a + 0x13, R32(a + 0x10) & 0xFF | 0x10);
+        }
+    };
+    auto m16_mesh = [&](uint32_t kk, uint32_t mat, uint32_t nb, uint32_t slot, uint32_t cnt0) {
+        const uint32_t m = mmesh(kk, mat, nb, 0, slot, cnt0);
+        for (uint32_t w = 0; w < 4; w++) W32(m + 0x30 + 4 * w, fbits(0.25f * w + kk));
+        return m;
+    };
+    /* W: minst k, key (u64 at +8), tint scale */
+    auto m16_w = [&](uint32_t k2, uint32_t wi, bool loc, uint32_t key, float sc) {
+        const uint32_t w0 = minst(k2, loc, true, (k2 & 1) != 0, 0xFFFFFFFFu), w = MOB + 0x90000 + wi * 0x100;
+        for (uint32_t i = 0; i < 0x20; i += 4) W32(w + i, R32(w0 + i));
+        W32(w + 8, 0x1234u); W32(w + 0xC, key);
+        for (uint32_t i = 0; i < 20; i++) W32(w + 0x20 + 4 * i, fbits(0.03125f * i + key));
+        W32(w + 0x70, fbits(sc)); W32(w + 0x74, fbits(sc * 0.5f)); W32(w + 0x78, fbits(1.0f));
+        return w;
+    };
+    auto m16_recs = [&](const std::vector<std::array<uint32_t, 4>>& v) {   /* (f, mesh | lod, W, p4) */
+        for (size_t i = 0; i < v.size(); i++) {
+            const uint32_t r = RECS + (uint32_t)i * 0x10;
+            W16(r, 0x55); W16(r + 2, v[i][0] << 12 | 0x123); W32(r + 4, v[i][1]); W32(r + 8, v[i][2]);
+            W32(r + 0xC, 0xDEAD0000u | v[i][3]);
+        }
+    };
+    /* loop 1 (blocks 8 / 9) -> loop 2 (blocks 7 / 6) -> handoff phase A -> phase B: packets (same / new sel, the cache
+       reset by a CALL), p4&8 (3 W slots), material / key / fp changes and none, a tint change under the threshold (no
+       c20), mat+0x13&0x10 (no W scale), locations, CPU bone path */
+    {
+        m16_setup(0x1000, 0);
+        const uint32_t M0 = m16_mesh(0, 1, 0, 0, 0x24), M1 = m16_mesh(1, 2, 3, 1, 0x30), M2 = m16_mesh(2, 3, 0, 2, 0x60);
+        const uint32_t M3 = m16_mesh(3, 6, 2, 3, 0x2A), M4 = m16_mesh(4, 2, 0, 0, 0x105);
+        const uint32_t W0 = m16_w(0, 0, false, 1, 1.0f), W1 = m16_w(1, 1, true, 2, 1.5f), W2 = m16_w(2, 2, true, 3, 1.53f);
+        const uint32_t W2b = m16_w(3, 3, false, 3, 1.52f), W3 = m16_w(4, 4, false, 4, 0.75f);
+        m16_recs({{0, M0 | 0, W0, 0x01}, {0, M1 | 1, W1, 0x09}, {2, M1 | 0, W1, 0x09}, {1, M4 | 2, W2, 0x09},
+                  {0, M2 | 2, W2, 0x12}, {4, M0 | 0, W2b, 0x12}, {6, M3 | 3, W0, 0x20}, {6, M3 | 1, W3, 0x2B},
+                  {8, M0 | 1, W1, 0x00}, {8, M1 | 0, W1, 0x00}, {0xA, M1 | 0, W0, 0x05}, {0xA, M4 | 2, W2, 0x05},
+                  {0xC, M2 | 1, W2, 0x00}, {0xC, M2 | 0, W2b, 0x00}, {4, M3 | 2, W1, 0x00}, {6, M0 | 0, W3, 0x00}});
+        ok &= run(k++, 0x0069FAECu, 0x16, 16);
+    }
+    /* the handoff at record 0 (f&8: loop 2 at once), 0A70 = 0, phase B at once after one record, an fp without patch
+       slots; SPU bone path */
+    {
+        m16_setup(9, 1);
+        g_mqa0 = 9; g_after = moby_spu_fill;
+        const uint32_t M0 = m16_mesh(0, 5, 4, 0, 0x24), M1 = m16_mesh(1, 6, 0, 1, 0x30), M2 = m16_mesh(2, 5, 3, 2, 0x21);
+        const uint32_t W0 = m16_w(0, 0, false, 7, 2.0f), W1 = m16_w(1, 1, true, 8, 0.5f);
+        W32(MFPH + 0x4EC, fpobj(12, 0));
+        m16_recs({{8, M0 | 0, W0, 0}, {0xC, M1 | 1, W1, 0}, {0xC, M2 | 0, W1, 0}, {0xE, M0 | 2, W0, 0}, {0xE, M0 | 1, W0, 0}});
+        ok &= run(k++, 0x0069FAECu, 0x16, 5);
+    }
+    {   /* loop 1 / loop 2 only (no handoff), fp-only changes (same material and key, p4 change), TRUNC mid-run */
+        m16_setup(0x1000, 0);
+        const uint32_t M0 = m16_mesh(0, 1, 2, 0, 0x24), M1 = m16_mesh(1, 4, 0, 1, 0x30);
+        const uint32_t W0 = m16_w(0, 0, false, 5, 1.0f), W1 = m16_w(1, 1, true, 6, 1.25f);
+        m16_recs({{0, M0 | 0, W0, 0x03}, {0, M0 | 1, W0, 0x04}, {2, M1 | 1, W1, 0x0C}, {4, M1 | 0, W1, 0x0C},
+                  {6, M0 | 2, W0, 0x31}, {4, M0 | 0, W1, 0x7F}});
+        trunc_room(0x300);
+        ok &= run(k++, 0x0069FAECu, 0x16, 6);
+    }
+    {   /* the same without TRUNC */
+        m16_setup(0x1000, 0);
+        const uint32_t M0 = m16_mesh(0, 1, 2, 0, 0x24), M1 = m16_mesh(1, 4, 0, 1, 0x30);
+        const uint32_t W0 = m16_w(0, 0, false, 5, 1.0f), W1 = m16_w(1, 1, true, 6, 1.25f);
+        m16_recs({{0, M0 | 0, W0, 0x03}, {0, M0 | 1, W0, 0x04}, {2, M1 | 1, W1, 0x0C}, {4, M1 | 0, W1, 0x0C},
+                  {6, M0 | 2, W0, 0x31}, {4, M0 | 0, W1, 0x7F}});
+        ok &= run(k++, 0x0069FAECu, 0x16, 6);
+    }
+    /* c20 sources: record 0's tint within the threshold of 1.0 (material 4 x W (1, 0.5, 1) = (1, 1, 1.01): only the
+       prologue's c20 = 1), material 5 (sent), material 7 = 5 with z + 0.2 (the z term alone over the threshold), then the
+       handoff with material 4 again (no tint against its fresh 1.0 tracker: only its c20 = 1 reset) */
+    {
+        m16_setup(0x1000, 0);
+        const uint32_t m4 = MAT + 4 * 0x80, m5 = MAT + 5 * 0x80, m7 = MAT + 7 * 0x80;
+        W32(m4 + 0x20, fbits(1.0f)); W32(m4 + 0x24, fbits(2.0f)); W32(m4 + 0x28, fbits(1.01f));
+        W32(m7 + 0x20, R32(m5 + 0x20)); W32(m7 + 0x24, R32(m5 + 0x24)); W32(m7 + 0x28, fbits(1.25f + 0.2f));
+        const uint32_t M0 = m16_mesh(0, 4, 0, 0, 0x24), M1 = m16_mesh(1, 5, 0, 1, 0x30), M2 = m16_mesh(2, 7, 0, 2, 0x21);
+        const uint32_t W0 = m16_w(0, 0, false, 5, 1.0f);
+        m16_recs({{0, M0 | 0, W0, 0x03}, {0, M1 | 1, W0, 0x03}, {0, M2 | 1, W0, 0x03}, {8, M0 | 2, W0, 0x03}});
+        ok &= run(k, 0x0069FAECu, 0x16, 4);
+        ok &= moby_expect(k, "c20=3F800000,3F800000,3F800000,3F800000", 2);
+        k++;
+    }
     return ok;
 }

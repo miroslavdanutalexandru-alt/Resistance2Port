@@ -261,6 +261,8 @@ void mob_run(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, uint
         m.room0 = m30_room(m);
         m.used = 0x800;   /* the callback prologue */
         s.va_cfg = ld32(T - 0x7F1C);
+        s.tocp = ld32(r2 - 0x6DC0);   /* 006B7E4C / 006B7EBC (0x16) */
+        s.pcache = ld32(ld32(s.tocp - 0x7FF4));
         for (uint32_t u = 0; u < 15; u++) s.tex[u] = ld32(s.gctx + 0x1C + 4 * u);
         s.vp_cur = ld32(s.gctx + 0x60); s.fp_cur = ld32(s.gctx + 0x5C); s.va_mask = ld16(s.gctx + 0x18);
         body(s, m, recs, n);
@@ -358,6 +360,144 @@ void m06_body(S2& s, M30& m, uint32_t recs, uint32_t n)
     }
 }
 
+/* 0069D4C0 (dec22.c:368-550), the per-instance FP of 0x16 / 0x24 / 0x36 / 0x49: fp = [[T-0x7F24] + 0x4DC + 4*(p5*0x20 + p4)];
+   when the material index, the u64 [W+8] or fp changed: patch slots 1.. (n = byte [[T-0x7F0C] + p4]) from mat+0x30 and
+   slots 6.. (5, or 3 when p4&8) from W+0x20, 00A931B4; on a material change tex 0-3, c21 = ([mat+0x68], 0, 0, 0) and
+   183C (own tracker); on a [W+8] change c24 / c25 = W+0x50 .. W+0x6F */
+struct MobD4 { uint32_t mi = 0xFFFFFFFFu, fp = 0, b183c = 0xFFFFFFFFu; uint64_t ik = ~0ull; };
+inline uint64_t mob_ld64(uint32_t ea) { return (uint64_t)ld32(ea) << 32 | ld32(ea + 4); }
+void mob_d4c0(S2& s, MobD4& d, uint32_t T, uint32_t W, uint32_t mat, uint32_t mi, uint32_t p4, uint32_t p5)
+{
+    const uint32_t fp = ld32(ld32(T - 0x7F24) + 0x4DC + 4 * ((p5 & 0x7FFFFFFu) * 0x20 + p4));
+    const uint64_t ik = mob_ld64(W + 8);
+    const bool mc = mi != d.mi, ic = ik != d.ik;
+    if (!mc && !ic && fp == d.fp) return;
+    d.fp = fp; d.ik = ik;
+    s2_patch(s, fp, 1, ld8(ld32(T - 0x7F0C) + p4), 0x1C, mat + 0x30);
+    s2_patch(s, fp, 6, (p4 & 8) ? 3u : 5u, 0x30, W + 0x20);
+    s2_fp(s, fp);
+    if (mc) {
+        d.mi = mi;
+        for (uint32_t u = 0; u < 4; u++) s2_tex(s, u, ld32(mat + 4 * u));
+        s2_c(s, 21, ld32(mat + 0x68), 0, 0, 0);
+        const uint32_t v = ((ld8(mat + 0x13) ^ 2u) >> 1) & 1;
+        if (v != d.b183c) { s.st.reg[0x183C] = v; d.b183c = v; }
+    }
+    if (ic) { s2_c_ea(s, 24, W + 0x50); s2_c_ea(s, 25, W + 0x60); }
+}
+
+/* the c20 tint: mat+0x20..0x28, times W+0x70..0x78 unless mat[0x13]&0x10 (fmuls); re-sent as (tint, 1.0) when the largest
+   |previous - tint| (fsubs, fsel max: a NaN difference picks the other operand) exceeds f32 [T-0x7F68] */
+struct MobTint { float x = 1.0f, y = 1.0f, z = 1.0f; };
+void mob_tint(S2& s, MobTint& t, uint32_t T, uint32_t mat, uint32_t W)
+{
+    float x = bitsf(ld32(mat + 0x20)), y = bitsf(ld32(mat + 0x24)), z = bitsf(ld32(mat + 0x28));
+    if (!(ld8(mat + 0x13) & 0x10)) { x *= bitsf(ld32(W + 0x70)); y *= bitsf(ld32(W + 0x74)); z *= bitsf(ld32(W + 0x78)); }
+    auto ab = [](float v) { return (double)(v < 0.0f ? -v : v); };
+    const double ax = ab(t.x - x), ay = ab(t.y - y), az = ab(t.z - z);
+    const double m1 = (ax - ay >= 0.0) ? ax : ay, m2 = (m1 - az >= 0.0) ? m1 : az;
+    if (m2 > (double)bitsf(ld32(T - 0x7F68))) {
+        t.x = x; t.y = y; t.z = z;
+        s2_c(s, 20, fbits(x), fbits(y), fbits(z), 0x3F800000u);
+    }
+}
+
+/* 0069F128 (dec22.c:594-953), 0x16's f&8 handoff for the remaining records: c20 = 1 (fresh tint / location trackers).
+   Phase A until an f change with f&4: on f changes formats (0x64, 0x60, 7) / (0x6C, 0x68, 0x1F) by f&2, VP [[T-0x7F18] +
+   0x218 / 0x21C], fp = [[T-0x7F24] + 0x4EC] (00A931B4); on a material change (pointer, first != 0) patch slots 1-3 from
+   mat+0x30, tex 0 / 2, 183C (always sent); on a [W+8] change slots 6-10 from W+0x20; either: 00A92F98. Phase B: VP + 0x210
+   / 0x214, fp + 0x4DC, material change without patches, [W+8] tracker restarted (-1): patches + 00A92F98. No c16 / packets. */
+void m16_f128(S2& s, M30& m, uint32_t recs, uint32_t n)
+{
+    const uint32_t T = m.T, vpt = ld32(T - 0x7F18), mats = ld32(ld32(T - 0x7F20)), fps = ld32(T - 0x7F24);
+    s2_c(s, 20, 0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+    MobTint t;
+    MobTrk k;
+    uint32_t pf = 0xFFFFFFFFu, pm = 0, fp = 0, i = 0;
+    uint64_t pik = ~0ull;
+    auto rec_fmt = [&](uint32_t f, uint32_t va, uint32_t vb, uint32_t fpo) {
+        if (f & 2) s2_formats(s, 0x6C, 0x68, 0x1F); else s2_formats(s, 0x64, 0x60, 7);
+        s2_vp(s, ld32(vpt + ((f & 2) ? vb : va)));
+        fp = ld32(fps + fpo);
+        s2_fp(s, fp);
+    };
+    for (; i < n; i++) {
+        const uint32_t rec = recs + i * 0x10, f = ld16(rec + 2) >> 12, W = ld32(rec + 8);
+        if ((f & 0xE) != pf) {
+            if (f & 4) break;
+            rec_fmt(f, 0x218, 0x21C, 0x4EC);
+        }
+        mob_loc(s, k, ld32(W));
+        const uint32_t mat = ld16((ld32(rec + 4) & ~0xFu) + 8) * 0x80 + mats;
+        const bool mc = mat != pm;
+        if (mc) {
+            s2_patch(s, fp, 1, 3, 0x1C, mat + 0x30);
+            s2_tex(s, 0, ld32(mat)); s2_tex(s, 2, ld32(mat + 8));
+            s.st.reg[0x183C] = ((ld8(mat + 0x13) ^ 2u) >> 1) & 1;
+            pm = mat;
+        }
+        const uint64_t ik = mob_ld64(W + 8);
+        const bool ic = ik != pik;
+        if (ic) { s2_patch(s, fp, 6, 5, 0x30, W + 0x20); pik = ik; }
+        if (mc || ic) s2_fp_ring(s, fp);
+        mob_tint(s, t, T, mat, W);
+        mob_leaf_rec(s, m, rec);
+        pf = f & 0xE;
+    }
+    pik = ~0ull;
+    for (; i < n; i++) {
+        const uint32_t rec = recs + i * 0x10, f = ld16(rec + 2) >> 12, W = ld32(rec + 8);
+        if ((f & 0xE) != pf) rec_fmt(f, 0x210, 0x214, 0x4DC);
+        mob_loc(s, k, ld32(W));
+        const uint32_t mat = ld16((ld32(rec + 4) & ~0xFu) + 8) * 0x80 + mats;
+        if (mat != pm) {
+            s2_tex(s, 0, ld32(mat)); s2_tex(s, 2, ld32(mat + 8));
+            s.st.reg[0x183C] = ((ld8(mat + 0x13) ^ 2u) >> 1) & 1;
+            pm = mat;
+        }
+        const uint64_t ik = mob_ld64(W + 8);
+        if (ik != pik) { s2_patch(s, fp, 6, 5, 0x30, W + 0x20); s2_fp_ring(s, fp); pik = ik; }
+        mob_tint(s, t, T, mat, W);
+        mob_leaf_rec(s, m, rec);
+        pf = f & 0xE;
+    }
+}
+
+/* 0x16 / 0x17, 0069FAEC (dec21.c:248-508): 0A70 = (byte [[T-0x7F50]]+0xC80 == 0), 0064D8F0(1,1) (tex 5 / 6, untracked),
+   c20 = 1. f = u16(rec+2) >> 12; on an f&0xE change: loop 1 (until f&0xC) formats (0x64, 0x60) / (0x6C, 0x68) by f&2, mask
+   -1, and the prebuilt block 8 / 9 (006B7E4C); loop 2 the same with blocks 6 / 7, or with f&8 the 0069F128 handoff for
+   the rest. Per record: 00ADEEC0, the 006B7EBC packet (rec[0xF] >> 3), the c20 tint, c16 = mesh+0x30, 0069D4C0 (p4 =
+   rec[0xF]), the leaf. The per-record FIFO room check (< 0x8000: epilogue) is a guest-side prefix (word_oracle TRUNC). */
+void m16_body(S2& s, M30& m, uint32_t recs, uint32_t n)
+{
+    const uint32_t T = m.T, mats = ld32(ld32(T - 0x7F20));
+    s.st.reg[0x0A70] = ld8(ld32(ld32(T - 0x7F50)) + 0xC80) == 0 ? 1u : 0u;
+    s.unp = true;
+    s2_c(s, 20, 0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+    MobTint t;
+    MobTrk k;
+    MobD4 d;
+    uint32_t pf = 0xFFFFFFFFu;
+    bool p2 = false;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t rec = recs + i * 0x10, f = ld16(rec + 2) >> 12, W = ld32(rec + 8);
+        if ((f & 0xE) != pf) {
+            if (!p2 && (f & 0xC)) p2 = true;
+            if (p2 && (f & 8)) { m16_f128(s, m, rec, n - i); return; }
+            if (f & 2) s2_formats(s, 0x6C, 0x68, 0xFFFFFFFFu); else s2_formats(s, 0x64, 0x60, 0xFFFFFFFFu);
+            s2_call(s, (p2 ? 6u : 8u) + ((f & 2) ? 1u : 0u));
+        }
+        mob_loc(s, k, ld32(W));
+        const uint32_t mesh = ld32(rec + 4) & ~0xFu, mi = ld16(mesh + 8), mat = mi * 0x80 + mats, p4 = ld32(rec + 0xC) & 0xFF;
+        s2_packet(s, p4 >> 3);
+        mob_tint(s, t, T, mat, W);
+        s2_c_ea(s, 16, mesh + 0x30);
+        mob_d4c0(s, d, T, W, mat, mi, p4, 0);
+        mob_leaf_rec(s, m, rec);
+        pf = f & 0xE;
+    }
+}
+
 /* the registration hook (r2_native.cpp r2nv_run). Guppy twins share the callbacks (NCS_MAP_MOBY §A); except 0x31 they are
    r2_native_guppy.cpp's (NATIVE_RE §15), which can reuse the *_body functions here */
 bool mob_dispatch(ppu_context* ctx, uint32_t emitter, uint32_t b, uint32_t bucket, uint32_t opd, uint32_t seq, uint32_t frame, uint32_t seq_rec)
@@ -365,6 +505,7 @@ bool mob_dispatch(ppu_context* ctx, uint32_t emitter, uint32_t b, uint32_t bucke
     if (emitter == 0x0069C6C4u && (b == 0x30 || b == 0x31)) mob_run(ctx, bucket, opd, seq, frame, seq_rec, m30_body);
     else if (emitter == 0x0069C200u && b == 0x48) mob_run(ctx, bucket, opd, seq, frame, seq_rec, m48_body);
     else if (emitter == 0x0069CAECu && b == 0x06) mob_run(ctx, bucket, opd, seq, frame, seq_rec, m06_body);
+    else if (emitter == 0x0069FAECu && b == 0x16) mob_run(ctx, bucket, opd, seq, frame, seq_rec, m16_body);
     else return false;
     return true;
 }
