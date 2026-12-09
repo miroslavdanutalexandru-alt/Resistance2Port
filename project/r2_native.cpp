@@ -17,7 +17,11 @@
  *   R2_NATIVE=shadow      markers + the shadow-mode oracle on the RSX side; with R2_FIFO_DIFF capturing, also the S2a
  *                         word-oracle records <R2_FIFO_DIFF dir>\ncs_f<frame>.txt for the bucket 2/4 tie runs
  *                         (NATIVE_RE §9.8 2a/2b; checked by tools\diag\word_oracle.py), and since slice 2 the
- *                         bucket 0x13 / 0x14 tie runs of 00670A78 (+ its 0066B9D4 handoff) / 0066E324 (§9.11)
+ *                         bucket 0x13 / 0x14 tie runs of 00670A78 (+ its 0066B9D4 handoff) / 0066E324 (§9.11), the
+ *                         0x34 / 0x35 tie runs of 00671B88 (+ 00671000) / 0066D830 (§9.14) and the moby bucket 0x30
+ *                         runs of 0069C6C4 (§9.15), and the
+ *                         shrub / foliage runs (buckets 3 / 5, 0x11, 0x12, 0x20, 0x21, 0x26, 0x2E, 0x32, 0x33, 0x42-0x44;
+ *                         §12, r2_native_shrub.cpp; 0x2A not modelled)
  *   R2_NATIVE_BUCKETS=<list>   optional: only these bucket ids, e.g. "0x11,0x12,0x42-0x4B" (default all)
  *   R2_NATIVE_RECORD=<dir>     shadow: records for every tie run (implies R2_NATIVE_EMIT), keyed by an own seq
  *                         0x80000000 | n that the markers carry (cap = 1) instead of the FIFO-diff seq; the RSX side keeps
@@ -31,11 +35,13 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdarg>
+#include <cmath>
 #include <mutex>
 #include <atomic>
 #include <string>
 #include <vector>
 #include <map>
+#include <set>
 #include <unordered_map>
 #include <array>
 #include "ppu_recomp.h"
@@ -183,7 +189,10 @@ struct NcsState {
     std::map<uint32_t, uint32_t> reg;
     uint32_t vpw_n = 0, vpw_h = 0;  /* the last VP upload of the run: instructions, FNV-1a of its 0B80 words */
     bool has_vpw = false, fp_unp = false;
-    void setc(uint32_t id, const uint32_t* v) { auto& a = c[id]; memcpy(a.data(), v, 16); }
+    /* constants the run wrote with values the model cannot know (moby guppy bones from the SPU): not in c */
+    std::set<uint32_t> cunk;
+    void setc(uint32_t id, const uint32_t* v) { auto& a = c[id]; memcpy(a.data(), v, 16); cunk.erase(id); }
+    void unkc(uint32_t id) { c.erase(id); cunk.insert(id); }
 };
 
 /* 006B6F5C(gctx, tab, n, mask): 1740+4*i = fmt for the masked entries, then 1740+4*i = 2 for ((old | 7) & ~new) */
@@ -618,16 +627,9 @@ uint32_t s2_1e98(uint32_t rep_base, uint32_t rep_n, uint32_t idx)
     return (0x2000000u - (((r - 1) >> 7) & 0x1000000u)) | ((r << 4) + 0x1000u);
 }
 
-/* 00664B54 for one mesh: a deferred-patch draw, or 181C/1820 + DRAW_INDEX_ARRAY. Tokens + record. */
-void s2_draw(S2& s, uint32_t mesh, uint32_t lod, uint32_t inst)
+/* One guest draw: the tokens of the run state now + DRAW_INDEX_ARRAY base..cnt (256-index words), and its record */
+void s2_emit(S2& s, uint32_t base, uint32_t cnt, bool deferred)
 {
-    const uint32_t off = ld16(mesh + 0x10 + 4 * lod), cnt = ld16(mesh + 0x12 + 4 * lod);
-    const bool deferred = ld32(inst + 0xB4) != 0 && s.pl_cur < s.pl_end;
-    if (deferred) { s.pl_cur += 8; s.st.reg.erase(0x181C); s.st.reg.erase(0x1820); }
-    else {
-        s.st.reg[0x181C] = ld32(inst + 0xDC) & 0x1FFFFFFFu;
-        s.st.reg[0x1820] = (ld32(inst + 0xDC) >> 31) | 0x10u;
-    }
     std::string d;
     char hb[32];
     snprintf(hb, sizeof hb, "d %u", s.draws);
@@ -635,7 +637,6 @@ void s2_draw(S2& s, uint32_t mesh, uint32_t lod, uint32_t inst)
     for (const auto& [m, v] : s.st.reg) tok(d, "%04X=%08X", m, v);
     if (s.st.has_vpw) tok(d, "vpw=%X:%08X", s.st.vpw_n, s.st.vpw_h);
     for (const auto& [id, v] : s.st.c) tok_c(d, id, v.data());
-    const uint32_t base = ld32(mesh) + off;
     if (deferred) tok(d, "draw=05:I:?");
     else {
         std::string r = "draw=05:I:";
@@ -662,7 +663,7 @@ void s2_draw(S2& s, uint32_t mesh, uint32_t lod, uint32_t inst)
                   (has(0x1690, r.r1690) ? R2NV_D_HAS1690 : 0u) |
                   (has(0x181C, r.r181c) && has(0x1820, r.r1820) ? R2NV_D_HAS181C : 0u) |
                   (has(0x1834, r.r1834) ? R2NV_D_HAS1834 : 0u) | (has(0x183C, r.r183c) ? R2NV_D_HAS183C : 0u) |
-                  (has(0x1E98, dummy) ? R2NV_D_COND : 0u);
+                  (has(0x1E98, dummy) ? R2NV_D_COND : 0u) | (s.st.cunk.empty() ? 0u : R2NV_D_CINC);
         r.first = base & 0xFFFFFFu;
         r.count = cnt;
         for (const auto& [id, v] : s.st.c) {
@@ -676,6 +677,19 @@ void s2_draw(S2& s, uint32_t mesh, uint32_t lod, uint32_t inst)
         if (s.fph && !s.st.reg.count(0x08E4)) { r.flags |= R2NV_D_FPH; r.fp_len = s.fph_len; r.fp_hash = s.fph_hash; }
     }
     s.draws++;
+}
+
+/* 00664B54 for one mesh: a deferred-patch draw, or 181C/1820 + DRAW_INDEX_ARRAY */
+void s2_draw(S2& s, uint32_t mesh, uint32_t lod, uint32_t inst)
+{
+    const uint32_t off = ld16(mesh + 0x10 + 4 * lod), cnt = ld16(mesh + 0x12 + 4 * lod);
+    const bool deferred = ld32(inst + 0xB4) != 0 && s.pl_cur < s.pl_end;
+    if (deferred) { s.pl_cur += 8; s.st.reg.erase(0x181C); s.st.reg.erase(0x1820); }
+    else {
+        s.st.reg[0x181C] = ld32(inst + 0xDC) & 0x1FFFFFFFu;
+        s.st.reg[0x1820] = (ld32(inst + 0xDC) >> 31) | 0x10u;
+    }
+    s2_emit(s, ld32(mesh) + off, cnt, deferred);
 }
 
 /* the leaves: the first mesh, then one per set mask bit (mesh += 0x40); 1738 per mesh, 1690 by formula */
@@ -964,7 +978,10 @@ void s2_run(ppu_context* ctx, uint32_t kind, uint32_t bucket, uint32_t opd, uint
     fflush(g_ncs.f);
 }
 
+#include "r2_native_moby.cpp"
 #include "r2_native_shadow.inc"   /* slice 3: tie shadow buckets 0x45 / 0x46 / 0x47 (s3_run) */
+#include "r2_native_ties.inc"     /* remaining ties 0x22 / 0x23 / 0x27 (t_run) */
+#include "r2_native_shrub.cpp"
 
 } // namespace
 
@@ -990,9 +1007,17 @@ extern "C" void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint
             else if (emitter == 0x0066E324u) s2_run(ctx, 0x14, bucket, opd, ps, fd_frame, pr);
             else if (emitter == 0x00671B88u) s2_run(ctx, 0x34, bucket, opd, ps, fd_frame, pr);
             else if (emitter == 0x0066D830u) s2_run(ctx, 0x35, bucket, opd, ps, fd_frame, pr);
+            else if (mob_dispatch(ctx, emitter, b, bucket, opd, ps, fd_frame, pr)) {}
+            else if (emitter == 0x00675F70u || emitter == 0x00679760u || emitter == 0x0067BB94u || emitter == 0x00677A6Cu ||
+                     emitter == 0x0067B5C4u || emitter == 0x00674D98u || emitter == 0x00675228u || emitter == 0x006773B4u ||
+                     emitter == 0x0067AFC0u || emitter == 0x0067472Cu || emitter == 0x00678F18u || emitter == 0x0067AA3Cu)
+                sh_run(ctx, emitter, bucket, opd, ps, fd_frame, pr);   /* shrubs (§12, r2_native_shrub.cpp) */
             else if (emitter == 0x00668E18u) s3_run(ctx, 0x45, bucket, opd, ps, fd_frame, pr);
             else if (emitter == 0x0066F764u) s3_run(ctx, 0x46, bucket, opd, ps, fd_frame, pr);
             else if (emitter == 0x0066CD88u) s3_run(ctx, 0x47, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x006703D0u) t_run(ctx, 0x22, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x0066DD88u) t_run(ctx, 0x23, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x006688ACu) t_run(ctx, 0x27, bucket, opd, ps, fd_frame, pr);
         }
         const uint32_t w[6] = { 0x40000000u | 5u << 18 | 0x0100u, 0x4E415456u, 1u << 31 | (seq ? 1u << 30 : 0u) | bucket << 16 | run,
                                 emitter, seq, fd_frame };

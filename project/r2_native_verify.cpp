@@ -148,9 +148,17 @@ void packets(Walker& w, const uint8_t* p, uint32_t n, uint32_t base, int depth, 
                 if (stop_jump && is_jump(v)) { *stop_jump = 0x80000000u | i; return; }
                 const uint32_t ea = gcm_io_offset_to_ea(jump_off(v));
                 std::vector<uint8_t> t;
-                uint32_t k = FOLLOW_MAX;
-                bool ok = false;
-                while (ea && k >= 64 && !(ok = rd(ea, t, k))) k >>= 1;
+                /* the readable prefix up to FOLLOW_MAX, page by page: a segment that ends at the top of its mapping
+                   (the moby segment ring under SEGTOP) must still be read whole */
+                uint32_t k = ea ? 0x1000 - (ea & 0xFFF) : 0;
+                if (k > FOLLOW_MAX) k = FOLLOW_MAX;
+                bool ok = k && readable(ea, k);
+                while (ok && k < FOLLOW_MAX) {
+                    const uint32_t s = FOLLOW_MAX - k < 0x1000 ? FOLLOW_MAX - k : 0x1000;
+                    if (!readable(ea + k, s)) break;
+                    k += s;
+                }
+                ok = ok && rd(ea, t, k);
                 if (ok) packets(w, t.data(), k / 4, 0x80000000u | (base + 4 * i), 1, r, nullptr);
                 else r.unfollowed++;
             }
@@ -200,7 +208,7 @@ WalkRes walk(Walker& w, uint32_t cur0, uint32_t cur1)
 
 /* ---- predicted side: word_oracle.py parse_tokens ---- */
 struct NDraw {
-    bool present = false, unp = false, has_draw = false, deferred = false, empty = false, has_vpw = false;
+    bool present = false, unp = false, unk = false, has_draw = false, deferred = false, empty = false, has_vpw = false;
     std::map<uint32_t, uint32_t> regs;
     std::map<uint32_t, std::pair<uint8_t, std::array<uint32_t, 4>>> consts;   /* mask of checked components */
     uint32_t prim = 0;
@@ -215,6 +223,7 @@ bool parse_tok(NDraw& d, const char* s, size_t len)
     std::string t(s, len);
     const char* c = t.c_str();
     char* e = nullptr;
+    if (!strncmp(c, "unk=", 4)) { d.unk = true; return true; }   /* moby unk=seg (NATIVE_RE 9.15): consts + 1738/181C/1820 unknown */
     if (!strncmp(c, "unp=", 4)) { d.unp = true; return true; }
     if (!strncmp(c, "vpw=", 4)) { d.vpw_n = strtoul(c + 4, &e, 16); if (*e != ':') return false; d.vpw_h = strtoul(e + 1, &e, 16); d.has_vpw = true; return !*e; }
     if (!strncmp(c, "clr=", 4)) { d.clr.push_back(strtoul(c + 4, &e, 16)); return !*e; }
@@ -258,7 +267,7 @@ bool parse_tok(NDraw& d, const char* s, size_t len)
     return !*e;
 }
 
-bool parse_body(const std::string& body, std::vector<NDraw>& out)
+bool parse_body(const std::string& body, std::vector<NDraw>& out, std::string& bad)
 {
     size_t p = 0;
     while (p < body.size()) {
@@ -281,7 +290,7 @@ bool parse_body(const std::string& body, std::vector<NDraw>& out)
             NDraw& d = out[k];
             d = NDraw();
             d.present = true;
-            while (next(s, l)) if (!parse_tok(d, body.c_str() + s, l)) return false;
+            while (next(s, l)) if (!parse_tok(d, body.c_str() + s, l)) { bad = body.substr(s, l < 48 ? l : 48); return false; }
         }
         p = nl + 1;
     }
@@ -344,6 +353,7 @@ std::string check_draw(const NDraw& nd, const FifoDraw& fd, const FifoDraw* f0, 
         auto cover = [&](uint32_t m) -> bool {   /* false = fail written to b */
             if (skip_cover(m) || nd.regs.count(m)) return true;
             if (nd.deferred && (m == INDEX_ADDR || m == INDEX_DMA)) return true;
+            if (nd.unk && (m == 0x1738 || m == 0x181C || m == 0x1820)) return true;
             if (nd.has_vpw && m >= VP_BASE && m < VP_END) return true;
             auto a = f0->regs.find(m), c = fd.regs.find(m);
             const bool ha = a != f0->regs.end(), hc = c != fd.regs.end();
@@ -361,7 +371,7 @@ std::string check_draw(const NDraw& nd, const FifoDraw& fd, const FifoDraw* f0, 
             for (int i = 0; i < 4; i++) {
                 const bool ha = a != f0->consts.end() && (a->second.set >> i & 1), hd = d != fd.consts.end() && (d->second.set >> i & 1);
                 if (ha == hd && (!ha || a->second.c[i].v == d->second.c[i].v)) continue;
-                if (n != nd.consts.end() && (n->second.first >> i & 1)) continue;
+                if (nd.unk || (n != nd.consts.end() && (n->second.first >> i & 1))) continue;
                 snprintf(b, sizeof b, "cover: c[%u].%c changes inside the run but the descriptor has no token for it", c, "xyzw"[i]);
                 return false;
             }
@@ -377,7 +387,7 @@ std::string check_draw(const NDraw& nd, const FifoDraw& fd, const FifoDraw* f0, 
 struct Stat {
     uint64_t runs = 0, nopred = 0, unsup = 0, ok = 0, gate = 0, trunc = 0, fail = 0, lost = 0, wrapped = 0;
     uint64_t draws = 0, deferred = 0, inh = 0, unpred = 0, unfollowed = 0, badtok = 0;
-    std::string first;
+    std::string first, firstbad;
 };
 std::mutex g_mu;
 std::map<uint64_t, Stat> g_stat;   /* bucket << 32 | emitter */
@@ -412,12 +422,13 @@ std::string summary_locked(const char* why)
         snprintf(b, sizeof b,
                  "[r2nv-verify] bucket 0x%02X emitter %08X: runs %llu, judged %llu: ok %llu (gate closed %llu), TRUNC %llu, FAIL %llu; "
                  "no predictor %llu, unsupported %llu, lost %llu, wrapped %llu; draws %llu (+%llu deferred), inherited %llu, UNPREDICTED cover %llu, "
-                 "unfollowed JUMP/CALL %llu, bad tokens %llu%s%s\n",
+                 "unfollowed JUMP/CALL %llu, bad tokens %llu%s%s%s%s\n",
                  (unsigned)(k >> 32), (unsigned)k, (unsigned long long)s.runs, (unsigned long long)(s.ok + s.trunc + s.fail),
                  (unsigned long long)s.ok, (unsigned long long)s.gate, (unsigned long long)s.trunc, (unsigned long long)s.fail,
                  (unsigned long long)s.nopred, (unsigned long long)s.unsup, (unsigned long long)s.lost, (unsigned long long)s.wrapped,
                  (unsigned long long)s.draws, (unsigned long long)s.deferred, (unsigned long long)s.inh, (unsigned long long)s.unpred, (unsigned long long)s.unfollowed,
-                 (unsigned long long)s.badtok, s.first.empty() ? "" : "; first FAIL: ", s.first.c_str());
+                 (unsigned long long)s.badtok, s.firstbad.empty() ? "" : " (first: ", s.firstbad.empty() ? "" : (s.firstbad + ")").c_str(),
+                 s.first.empty() ? "" : "; first FAIL: ", s.first.c_str());
         out += b;
         t.runs += s.runs; t.ok += s.ok; t.trunc += s.trunc; t.fail += s.fail; t.draws += s.draws; t.nopred += s.nopred;
     }
@@ -439,22 +450,30 @@ void write_file(const std::string& text)
     }
 }
 
-void on_exit_once()
+void on_exit_once(int tries)
 {
     if (!g_r2nv_vfy || InterlockedExchange(&g_exit_done, 1)) return;
     std::string s;
-    { std::lock_guard<std::mutex> lk(g_mu); s = summary_locked("exit"); }
+    /* never block here: at DLL_PROCESS_DETACH the render thread may have been killed inside judge() holding g_mu.
+       Lock-free fallback: the last periodic snapshot already on disk stays as the summary. */
+    {
+        std::unique_lock<std::mutex> lk(g_mu, std::try_to_lock);
+        while (!lk.owns_lock() && --tries > 0) { Sleep(1); lk.try_lock(); }
+        if (!lk.owns_lock()) { InterlockedExchange(&g_exit_done, 0); return; }   /* the TLS callback may try once more */
+        s = summary_locked("exit");
+    }
     write_file(s);
     HANDLE e = GetStdHandle(STD_ERROR_HANDLE);
     if (e && e != INVALID_HANDLE_VALUE) { DWORD wr; WriteFile(e, s.data(), (DWORD)s.size(), &wr, nullptr); }
 }
-void __cdecl atexit_cb() { on_exit_once(); }
-void NTAPI tls_cb(PVOID, DWORD reason, PVOID) { if (reason == DLL_PROCESS_DETACH) on_exit_once(); }
+void __cdecl atexit_cb() { on_exit_once(500); }   /* other threads still run: wait up to ~0.5 s for a judge() in progress */
+void NTAPI tls_cb(PVOID, DWORD reason, PVOID) { if (reason == DLL_PROCESS_DETACH) on_exit_once(1); }
 
 void judge(Stat& st, uint32_t cur1)
 {
     std::vector<NDraw> nd;
-    if (!parse_body(g_p.body, nd)) { st.badtok++; return; }
+    std::string bad;
+    if (!parse_body(g_p.body, nd, bad)) { st.badtok++; if (st.firstbad.empty()) st.firstbad = bad.empty() ? "(draw index)" : bad; return; }
     Walker w;
     const WalkRes r = walk(w, g_p.cur0, cur1);
     st.unfollowed += r.unfollowed;
