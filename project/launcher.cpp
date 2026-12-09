@@ -767,6 +767,13 @@ static void register_testing_options()
                "out (about 300 full searches a frame). On: 4,096 slots in pairs, and larger shader lookup tables. Same "
                "pipelines, same picture; about 5 MB more memory. Off: the old sizes.",
                "RSX_PIPE_MEMO_BIG", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKCompute.cpp r2_cs_prewarm_begin (RSX_CS_PREWARM): texture-path compute programs built on a worker at start-up
+    add_option(SEC_PC, "t_cs_prewarm", "Prepare texture converters at start-up  (smoothness)",
+               "The renderer converts some textures and depth buffers on the graphics card with small helper programs. "
+               "Each one was prepared the first time it was needed, in the middle of a frame, which added up to about "
+               "12-29 ms to that frame (for example at the first explosion). On: all of them are prepared in the "
+               "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
+               "RSX_CS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
     // RSXOffload.cpp: Offloader idle poll only after real jobs; 30 us below 8 logical CPUs (R2_OFFLOAD_SPINFIX, from R3 #33)
     add_option(SEC_PC, "t_offload_spin", "Less idle spinning on 4-core CPUs  (performance)",
                "A renderer helper thread kept a CPU core busy while it waited for work: 200 microseconds after each "
