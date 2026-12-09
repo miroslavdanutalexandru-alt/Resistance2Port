@@ -947,6 +947,12 @@ static void register_testing_options()
                "The renderer now counts shader reloads; when none happened since the last draw, the last answer is reused "
                "without the compare. Same result. Off: compare on every draw, as before.",
                "RSX_AA_VP_GEN_MEMO", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // RSXGraphEngine.cpp prefetch_fragment_program (RSX_FP_ANALYSIS_CACHE, port of R3 8ab7ebe): per-address cache of analysed fragment programs, word-compare validated
+    add_option(SEC_PC, "t_fpancache", "Remember analysed pixel shaders  (performance)",
+               "Every time the game switched to another pixel shader, the renderer read the whole shader again to find its "
+               "length and the textures it uses. It now remembers that for the 64 most recently used shaders and only checks "
+               "that the shader is unchanged. Same result, same picture. Off: read the whole shader on every switch, as before.",
+               "RSX_FP_ANALYSIS_CACHE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp hook_pre_resolve: the camera vote's matrix extractions shared with a helper thread, also with object motion off (R2_VOTE_OFFLOAD)
     add_option(SEC_PC, "t_voteoffload", "Camera-motion maths on a helper thread  (performance, test)",
                "With DLSS / FSR / XeSS on, once a frame the renderer works out how the camera moved from the shapes it "

@@ -5338,7 +5338,7 @@ index 1945869..6e009dd 100644
  		// wpos equation is now as follows (ignoring pixel center offset):
  		// wpos.y = (frag_coord / resolution_scale) * ((window_origin!=top)?-1.: 1.) + ((window_origin!=top)? window_height : 0)
 diff --git a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
-index af17bac..a0817b9 100644
+index af17bac..33e6ad9 100644
 --- a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 +++ b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 @@ -1,4 +1,5 @@
@@ -5347,7 +5347,7 @@ index af17bac..a0817b9 100644
  #include "RSXGraphEngine.h"
  
  #include "Emu/RSX/Common/surface_store.h"
-@@ -9,17 +10,152 @@
+@@ -9,17 +10,231 @@
  #include "Emu/RSX/RSXThread.h"
  #include "Emu/RSX/rsx_methods.h"
  #include "Emu/system_config.h"
@@ -5430,24 +5430,23 @@ index af17bac..a0817b9 100644
 +			g_r3_fp_snap.assign(static_cast<const u8*>(base), static_cast<const u8*>(base) + total);
 +		}
 +
-+		// True if the program at `base` still has the snapshot's leading words and instruction words (constant slots skipped)
-+		bool r3_fp_same_ucode(const void* base)
++		// True if `live` still has the snapshot's leading words and instruction words (constant slots skipped)
++		bool r3_fp_words_match(const u8* live, const u8* snap, u32 start, usz size)
 +		{
-+			if (base != g_r3_fp_snap_ptr || g_r3_fp_snap.empty())
++			// Identical bytes (constants too) are the common case: one memcmp, no per-instruction decode
++			if (std::memcmp(live, snap, size) == 0)
++			{
++				return true;
++			}
++
++			if (start && std::memcmp(live, snap, start) != 0)
 +			{
 +				return false;
 +			}
 +
-+			const u8* live = static_cast<const u8*>(base);
-+			const u8* snap = g_r3_fp_snap.data();
-+			if (g_r3_fp_snap_start && std::memcmp(live, snap, g_r3_fp_snap_start) != 0)
-+			{
-+				return false;
-+			}
-+
-+			const usz count = (g_r3_fp_snap.size() - g_r3_fp_snap_start) / 16;
-+			const u8* l = live + g_r3_fp_snap_start;
-+			const u8* r = snap + g_r3_fp_snap_start;
++			const usz count = (size - start) / 16;
++			const u8* l = live + start;
++			const u8* r = snap + start;
 +			// RSX_FP_FLOWCTRL_20173: flow-control instructions have no constant slot to skip (RPCS3 #20173)
 +			const bool fc_fix = program_hash_util::fragment_program_utils::flowctrl_fix_20173();
 +			for (usz i = 0; i < count; i++)
@@ -5463,6 +5462,86 @@ index af17bac..a0817b9 100644
 +				}
 +			}
 +			return true;
++		}
++
++		bool r3_fp_same_ucode(const void* base)
++		{
++			if (base != g_r3_fp_snap_ptr || g_r3_fp_snap.empty())
++			{
++				return false;
++			}
++
++			return r3_fp_words_match(static_cast<const u8*>(base), g_r3_fp_snap.data(), g_r3_fp_snap_start, g_r3_fp_snap.size());
++		}
++
++		// R2PORT (port of R3 8ab7ebe): RSX_FP_ANALYSIS_CACHE (default 1, 0 = off). Every switch to a fragment program at
++		// another address re-walks the ucode to its END bit (analyse_fragment_program); R2_FP_REBIND only catches re-sends
++		// of the bound program. The analysis reads only the leading words and the instruction words (constant slots are
++		// skipped, see has_constant_slot), so a program whose address holds the same words analyses to the same metadata:
++		// a small per-address cache returns it after the same word compare R2_FP_REBIND uses (exact; any guest/SPU/DMA
++		// rewrite of an instruction word misses and re-analyses). rsx::thread only.
++		bool fp_analysis_cache_on()
++		{
++			static const bool on = []
++			{
++				const char* v = std::getenv("RSX_FP_ANALYSIS_CACHE");
++				return !(v && v[0] == '0');
++			}();
++			return on;
++		}
++
++		struct fp_analysis_entry
++		{
++			const void* ptr = nullptr;
++			program_hash_util::fragment_program_utils::fragment_program_metadata md{};
++			std::vector<u8> words;
++			u64 used = 0;
++		};
++		constexpr usz fp_analysis_ways = 64;
++		fp_analysis_entry g_fp_analysis[fp_analysis_ways];
++		u64 g_fp_analysis_clock = 0;
++
++		bool fp_analysis_lookup(const void* ptr, program_hash_util::fragment_program_utils::fragment_program_metadata& md)
++		{
++			for (auto& e : g_fp_analysis)
++			{
++				if (e.ptr == ptr)
++				{
++					if (!r3_fp_words_match(static_cast<const u8*>(ptr), e.words.data(), e.md.program_start_offset, e.words.size()))
++					{
++						return false;
++					}
++
++					e.used = ++g_fp_analysis_clock;
++					md = e.md;
++					return true;
++				}
++			}
++			return false;
++		}
++
++		void fp_analysis_store(const void* ptr, const program_hash_util::fragment_program_utils::fragment_program_metadata& md)
++		{
++			fp_analysis_entry* slot = &g_fp_analysis[0];
++			for (auto& e : g_fp_analysis)
++			{
++				if (e.ptr == ptr)
++				{
++					slot = &e;
++					break;
++				}
++
++				if (e.used < slot->used)
++				{
++					slot = &e;
++				}
++			}
++
++			const usz total = static_cast<usz>(md.program_start_offset) + md.program_ucode_length;
++			slot->ptr = ptr;
++			slot->md = md;
++			slot->words.assign(static_cast<const u8*>(ptr), static_cast<const u8*>(ptr) + total);
++			slot->used = ++g_fp_analysis_clock;
 +		}
 +
 +		// R2PORT: the vertex program equivalent. The transform program words (base..base+count, every instruction the
@@ -5500,7 +5579,7 @@ index af17bac..a0817b9 100644
  	static bool evaluate_programmable_blending_state(rsx::context* ctx, u32& fragment_ctrl)
  	{
  		const bool is_blend_config_dirty = ctx->graphics_state.test(rsx::blend_config_dirty);
-@@ -303,6 +439,12 @@ namespace rsx
+@@ -303,6 +518,12 @@ namespace rsx
  					{
  						depth_buffer_unused = false;
  					}
@@ -5513,7 +5592,7 @@ index af17bac..a0817b9 100644
  				}
  			}
  
-@@ -316,6 +458,50 @@ namespace rsx
+@@ -316,6 +537,50 @@ namespace rsx
  			fmt::throw_exception("Unknown framebuffer context 0x%x", static_cast<u32>(context));
  		}
  
@@ -5564,10 +5643,26 @@ index af17bac..a0817b9 100644
  		// Swizzled render does tight packing of bytes
  		bool packed_render = false;
  		u32 minimum_color_pitch = 64u;
-@@ -1000,12 +1186,37 @@ namespace rsx
- 		auto data_ptr = vm::base(rsx::get_address(m_ctx, program_offset, program_location));
- 		m_ctx->program.fp_metadata = program_hash_util::fragment_program_utils::analyse_fragment_program(data_ptr);
+@@ -998,7 +1263,44 @@ namespace rsx
+ 		const auto prev_textures_reference_mask = m_ctx->program.fp_metadata.referenced_textures_mask;
  
+ 		auto data_ptr = vm::base(rsx::get_address(m_ctx, program_offset, program_location));
+-		m_ctx->program.fp_metadata = program_hash_util::fragment_program_utils::analyse_fragment_program(data_ptr);
++		if (!fp_analysis_cache_on())
++		{
++			m_ctx->program.fp_metadata = program_hash_util::fragment_program_utils::analyse_fragment_program(data_ptr);
++		}
++		else if (fp_analysis_lookup(data_ptr, m_ctx->program.fp_metadata))
++		{
++			if (r2prof::enabled) r2prof::addx(r2prof::fpa_hits);
++		}
++		else
++		{
++			m_ctx->program.fp_metadata = program_hash_util::fragment_program_utils::analyse_fragment_program(data_ptr);
++			fp_analysis_store(data_ptr, m_ctx->program.fp_metadata);
++			if (r2prof::enabled) r2prof::addx(r2prof::fpa_runs);
++		}
++
 +		// R2PORT: RSX_NULL_FS. The guest program's facts are kept for the per-draw re-check; the snapshot (R2_FP_REBIND)
 +		// and the DMA overlap check keep using the guest ucode.
 +		void* const guest_ptr = data_ptr;
@@ -5591,10 +5686,10 @@ index af17bac..a0817b9 100644
 +			data_ptr = const_cast<u32*>(s_null_program);
 +			m_ctx->program.fp_metadata = program_hash_util::fragment_program_utils::analyse_fragment_program(data_ptr);
 +		}
-+
+ 
  		m_ctx->program.fragment_program.data = (static_cast<u8*>(data_ptr) + m_ctx->program.fp_metadata.program_start_offset);
  		m_ctx->program.fragment_program.offset = program_offset + m_ctx->program.fp_metadata.program_start_offset;
- 		m_ctx->program.fragment_program.ucode_length = m_ctx->program.fp_metadata.program_ucode_length;
+@@ -1006,6 +1308,7 @@ namespace rsx
  		m_ctx->program.fragment_program.total_length = m_ctx->program.fp_metadata.program_ucode_length + m_ctx->program.fp_metadata.program_start_offset;
  		m_ctx->program.fragment_program.texture_state.import(m_ctx->program.fp_texture_state, m_ctx->program.fp_metadata.referenced_textures_mask);
  		m_ctx->program.fragment_program.valid = true;
@@ -5602,7 +5697,7 @@ index af17bac..a0817b9 100644
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.fragment_textures_dirty & m_ctx->program.fp_metadata.referenced_textures_mask)
-@@ -1037,6 +1248,7 @@ namespace rsx
+@@ -1037,6 +1340,7 @@ namespace rsx
  		const u32 transform_program_start = REGS(m_ctx)->transform_program_start();
  		m_ctx->program.vertex_program.data.reserve(512 * 4);
  		m_ctx->program.vertex_program.jump_table.clear();
@@ -5610,7 +5705,7 @@ index af17bac..a0817b9 100644
  
  		m_ctx->program.vp_metadata = program_hash_util::vertex_program_utils::analyse_vertex_program
  		(
-@@ -1046,6 +1258,8 @@ namespace rsx
+@@ -1046,6 +1350,8 @@ namespace rsx
  		);
  
  		m_ctx->program.vertex_program.texture_state.import(m_ctx->program.vp_texture_state, m_ctx->program.vp_metadata.referenced_textures_mask);
@@ -5619,7 +5714,7 @@ index af17bac..a0817b9 100644
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.vertex_textures_dirty & m_ctx->program.vp_metadata.referenced_textures_mask)
-@@ -1056,7 +1270,69 @@ namespace rsx
+@@ -1056,7 +1362,69 @@ namespace rsx
  
  	void graph_engine::analyse_current_rsx_pipeline()
  	{
@@ -5690,7 +5785,7 @@ index af17bac..a0817b9 100644
  
  		if (u32 export_ctrl = get_fragment_program_export_config();
  			(m_ctx->program.fragment_program.ctrl & fs_export_config_mask) != export_ctrl)
-@@ -1069,8 +1345,78 @@ namespace rsx
+@@ -1069,8 +1437,78 @@ namespace rsx
  			m_ctx->graphics_state.set(rsx::pipeline_state::fragment_program_state_dirty);
  		}
  
@@ -5769,7 +5864,7 @@ index af17bac..a0817b9 100644
  	}
  
  	void graph_engine::get_current_vertex_program(const std::array<std::unique_ptr<rsx::sampled_image_descriptor_base>, rsx::limits::vertex_textures_count>& sampler_descriptors)
-@@ -1148,6 +1494,10 @@ namespace rsx
+@@ -1148,6 +1586,10 @@ namespace rsx
  		m_ctx->program.fragment_program.ctrl &= fs_export_config_mask;
  		m_ctx->program.fragment_program.ctrl |= REGS(m_ctx)->shader_control() & (CELL_GCM_SHADER_CONTROL_32_BITS_EXPORTS | CELL_GCM_SHADER_CONTROL_DEPTH_EXPORT | RSX_SHADER_CONTROL_USES_KIL);
  		m_ctx->program.fragment_program.texcoord_control_mask = REGS(m_ctx)->texcoord_control_mask();
@@ -5780,7 +5875,7 @@ index af17bac..a0817b9 100644
  		m_ctx->program.fragment_program.two_sided_lighting = REGS(m_ctx)->two_side_light_en();
  		m_ctx->program.fragment_program.mrt_buffers_count = rsx::utility::get_mrt_buffers_count(REGS(m_ctx)->surface_color_target());
  
-@@ -1350,7 +1700,7 @@ namespace rsx
+@@ -1350,7 +1792,7 @@ namespace rsx
  
  				if (sampler_descriptors[i]->is_cyclic_reference &&
  					m_ctx->fb.layout.zeta_address != 0 &&
@@ -5789,7 +5884,7 @@ index af17bac..a0817b9 100644
  					g_cfg.video.shader_precision != gpu_preset_level::low)
  				{
  					m_ctx->graphics_state |= rsx::zeta_address_is_cyclic;
-@@ -1447,7 +1797,9 @@ namespace rsx
+@@ -1447,7 +1889,9 @@ namespace rsx
  			return false;
  		}
  
@@ -64763,10 +64858,10 @@ index 0000000..62af424
 +}
 diff --git a/rpcs3/Emu/RSX/port_prof.h b/rpcs3/Emu/RSX/port_prof.h
 new file mode 100644
-index 0000000..2894e06
+index 0000000..2c27c75
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_prof.h
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,314 @@
 +#pragma once
 +
 +// R2PORT: R2_RSX_PROF=1 counters for the Resistance 2 port. The bridge (r2rsx_bridge.cpp) sets
@@ -64915,6 +65010,8 @@ index 0000000..2894e06
 +		// its texture-cache on_frame_end / surface-cache trim, frame_context_cleanup (any caller)
 +		pr_total_ns, pr_aa_ns, pr_pds_ns, pr_src_ns, pr_acq_ns, pr_submit_ns, pr_qp_ns, pr_adv_ns, pr_tc_end_ns, pr_sc_trim_ns,
 +		pr_cleanup_ns,
++		// R2PORT RSX_FP_ANALYSIS_CACHE (RSXGraphEngine prefetch_fragment_program): analyses answered by the cache / run
++		fpa_hits, fpa_runs,
 +		x_count
 +	};
 +	static_assert(x_count <= 208);

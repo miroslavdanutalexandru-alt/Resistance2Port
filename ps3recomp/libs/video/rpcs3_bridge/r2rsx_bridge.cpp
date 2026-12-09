@@ -854,6 +854,8 @@ namespace
 				dx(r2prof::zc_fence_waits) / fr, dx(r2prof::prog_lookup_ns) / 1000.0 / dr, dx(r2prof::prog_memo_hits) / fr, dx(r2prof::prog_fp_rebind) / fr,
 				dx(r2prof::prog_vp_rebind) / fr,
 				dx(r2prof::prog_vp_ucode) / fr, dx(r2prof::prog_fp_ucode) / fr, dx(r2prof::prog_vp_state) / fr, dx(r2prof::prog_fp_state) / fr);
+			bp("[r2rsx-prof]   FP analyses /f: cached %.1f, run %.1f (RSX_FP_ANALYSIS_CACHE)\n",
+				dx(r2prof::fpa_hits) / fr, dx(r2prof::fpa_runs) / fr);
 
 			// Round-4: fb-bind lock phase, texture cache, VirtualProtect, flip, program split
 			bp("[r2rsx-prof]   fb-bind locks us/rebind: discard %.1f + orphan %.1f + color %.1f + depth %.1f, worst %.0f us, slow (>20us) %.1f/f | "
