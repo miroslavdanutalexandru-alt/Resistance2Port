@@ -43,6 +43,10 @@ def main():
         if judge(k, name, '\n'.join(lines) + '\n'):
             sys.exit('baseline frame %s does not pass the oracle' % k)
         dl = [i for i, l in enumerate(lines) if l.startswith('d ')]
+        # TRUNC (the callback stopped early): only the draws present in the FIFO are judged, mutate within those
+        t = re.search(r'\| (\d+)/(\d+) \|.*TRUNC', open(os.path.join(scratch, 'r.txt')).read())
+        if t:
+            dl = dl[:int(t.group(2))]
         last = {}
         prev = {}
         for i in dl:
