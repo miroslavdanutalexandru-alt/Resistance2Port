@@ -12,6 +12,11 @@
 #include "ppu_recomp.h"
 #include "r2_native_rec.h"
 
+void px_run_begin();
+void px_push(const r2nv_ndraw* d, uint32_t n);
+bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late, const char* outdir, bool corrupt);
+bool px_summary(const char* outdir, bool corrupt);
+
 /* ------------------------------------------------------------------ guest memory: 4 GB reserved, committed on touch */
 extern "C" {
 uint8_t* vm_base = nullptr;
@@ -67,7 +72,8 @@ static char g_dir[512];
 uint32_t r2fd_cur_seq(uint32_t* frame) { *frame = g_frame; return 1; }
 const char* r2fd_dir(void) { return g_dir; }
 static uint32_t g_nrec = 0;
-void r2nv_push_run(uint32_t, const struct r2nv_ndraw*, uint32_t n) { g_nrec += n; }
+static int g_px = 0, g_pxbad = 0;   /* -Pixels (NCS_HARNESS_PIXELS=1, =2 negative control): pixel_replay.cpp */
+void r2nv_push_run(uint32_t, const struct r2nv_ndraw* d, uint32_t n) { g_nrec += n; if (g_px) px_push(d, n); }
 void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd, uint32_t r30);
 }
 
@@ -143,15 +149,18 @@ static uint32_t vpobj(uint32_t k, uint32_t ni, uint32_t nc, const uint32_t* ids)
 }
 
 /* prebuilt block p (006B7E4C CALL target, 006B7EBC packets) */
-static void block(uint32_t p)
+static void block(uint32_t p, bool shrub = false)
 {
     const uint32_t base = BLK + p * 0x1000;
     W32(CALLTAB + 8 * p, base); W16(CALLTAB + 8 * p + 4, 0x100);
     for (uint32_t sel = 0; sel < 16; sel++) {
         const uint32_t a = base + sel * 0x20;
+        /* shrub packets leave 0304-030C to the callbacks (their prologue / blend writes stay observable) */
         const uint32_t w[7] = {hdr(0x0304, 3), 0x1000u + sel + p * 0x100, 0x2000u + sel, 0x3000u + p,
                                hdr(0x0A60, 2), 0x4000u + sel, 0x5000u + p};
-        for (int i = 0; i < 7; i++) W32(a + 4 * i, w[i]);
+        const uint32_t ws[7] = {hdr(0x0A60, 2), 0x1000u + sel + p * 0x100, 0x2000u + sel, hdr(0x0A6C, 1), 0x0200u + (sel & 7),
+                                hdr(0x0A64, 1), 0x4000u + sel};
+        for (int i = 0; i < 7; i++) W32(a + 4 * i, shrub ? ws[i] : w[i]);
     }
     uint32_t a = base + 0x400;
     auto put = [&](uint32_t v) { W32(a, v); a += 4; };
@@ -256,6 +265,8 @@ static void recs(const std::vector<Rec>& v)
     }
 }
 
+static void (*g_after)() = nullptr;
+
 /* ------------------------------------------------------------------ output for word_oracle.py */
 static std::string g_bin;
 static void put32(std::string& s, uint32_t v) { s.append((const char*)&v, 4); }
@@ -272,12 +283,17 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     ppu_context ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.gpr[1] = STACK; ctx.gpr[2] = R2; ctx.gpr[3] = RECS; ctx.gpr[4] = n; ctx.gpr[13] = 0x0E000000;
+    if (g_px) px_run_begin();
     r2nv_run(&ctx, 1, bucket, OPD, 0);
     const uint32_t put0 = R32(GCTX + 8);
     ppu_context g = ctx;
     if (emitter == 0x00670A78u) func_00670A78(&g);
     else if (emitter == 0x00671B88u) func_00671B88(&g);
     else if (emitter == 0x0066D830u) func_0066D830(&g);
+    else if (emitter == 0x0069C6C4u) func_0069C6C4(&g);
+    else if (emitter == 0x0069C200u) func_0069C200(&g);
+    else if (emitter == 0x0069CAECu) func_0069CAEC(&g);
+    else if (emitter == 0x0069FAECu) func_0069FAEC(&g);
     else if (emitter == 0x00668E18u) func_00668E18(&g);
     else if (emitter == 0x0066F764u) func_0066F764(&g);
     else if (emitter == 0x0066CD88u) func_0066CD88(&g);
@@ -285,8 +301,21 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     else if (emitter == 0x006703D0u) func_006703D0(&g);
     else if (emitter == 0x0066DD88u) func_0066DD88(&g);
     else if (emitter == 0x006688ACu) func_006688AC(&g);
+    else if (emitter == 0x00675F70u) func_00675F70(&g);
+    else if (emitter == 0x00679760u) func_00679760(&g);
+    else if (emitter == 0x0067BB94u) func_0067BB94(&g);
+    else if (emitter == 0x00677A6Cu) func_00677A6C(&g);
+    else if (emitter == 0x0067B5C4u) func_0067B5C4(&g);
+    else if (emitter == 0x00674D98u) func_00674D98(&g);
+    else if (emitter == 0x00675228u) func_00675228(&g);
+    else if (emitter == 0x006773B4u) func_006773B4(&g);
+    else if (emitter == 0x0067AFC0u) func_0067AFC0(&g);
+    else if (emitter == 0x0067472Cu) func_0067472C(&g);
+    else if (emitter == 0x00678F18u) func_00678F18(&g);
+    else if (emitter == 0x0067AA3Cu) func_0067AA3C(&g);
     else func_0066E324(&g);
     while (g_trampoline_fn) { auto f = g_trampoline_fn; g_trampoline_fn = nullptr; f(&g); }
+    if (g_after) { g_after(); g_after = nullptr; }
     const uint32_t put1 = R32(GCTX + 8);
     if (put1 < put0 || put1 > FIFO_END) { fprintf(stderr, "harness: frame %u: bad put %08X\n", k, put1); return false; }
     std::string data((const char*)vm_base + put0, put1 - put0), late = data;
@@ -300,6 +329,7 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
                                 0x0B000000u | ndef * 0x30, hdr(0x1808, 1), 0, 0x40000000u | hdr(0x0100, 3), 0, 0, 0};
         for (uint32_t i = 0; i < 13; i++) { const uint32_t be = _byteswap_ulong(w[i]); memcpy(&late[ea - put0 + 4 * i], &be, 4); }
     }
+    if (g_px && !px_frame(k, put0, put1, late, g_dir, g_px == 2)) g_pxbad++;
     g_bin.clear();
     const uint32_t hd[5] = {0x44463252u, 1, k, 0, 0};
     g_bin.append((const char*)hd, 20);
@@ -340,6 +370,8 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     return true;
 }
 
+#include "cases_moby.inc"
+#include "cases_shrub.inc"
 /* ------------------------------------------------------------------ slice 3 (tie shadow buckets 0x45 / 0x46 / 0x47) */
 /* the c20.w fade constants (K, lo, hi), the epilogue's c5 source, and per mesh the fade distance u16 +0x20 and the
    alpha-test byte +0x2D; per instance the fade offset +0xFC (interior, clamped high / low, and 0/0 through d = 0) */
@@ -379,6 +411,7 @@ int main(int argc, char** argv)
 {
     if (argc < 2) { fprintf(stderr, "usage: ncs_harness <out dir>\n"); return 2; }
     snprintf(g_dir, sizeof g_dir, "%s", argv[1]);
+    if (const char* p = getenv("NCS_HARNESS_PIXELS")) g_px = atoi(p);
     vm_base = (uint8_t*)VirtualAlloc(nullptr, VM_SIZE, MEM_RESERVE, PAGE_NOACCESS);
     if (!vm_base) { fprintf(stderr, "reserve failed\n"); return 1; }
     AddVectoredExceptionHandler(1, commit_on_touch);
@@ -517,13 +550,14 @@ int main(int argc, char** argv)
               {0xC, B, 0, 1, 3, 0, 0}, {0xD, C, 2, 0, 0, 1, 1}, {0xE, D, 0, 2, 9, 2, 0}, {0xF, C, 1, 3, 1, 0, 0}});
         ok &= run(k++, 0x00671B88u, 0x34, 11);
     }
-    /* 0x34 starting in the handoff, phase 2 straight away */
+    /* 0x34 starting in the handoff: phase 1 without flags&2 (FP +0x46C), then phase 2 */
     {
         vm_reset(); common(0x00671B88u, false);
         const uint32_t A = mesh(0, 1, 2, 4, 0x24), B = mesh(1, 2, 3, 0xFFFF, 0x140);
         inst(0, false, 0xFFFF); inst(1, false, 2);
-        recs({{0xC, A, 0, 0, 0, 1, 1}, {0xD, B, 1, 1, 1, 0, 0}, {0xE, B, 0, 0, 2, 0, 0}, {0xF, A, 0, 1, 0, 0, 1}});
-        ok &= run(k++, 0x00671B88u, 0x34, 4);
+        recs({{0x8, A, 0, 0, 0, 1, 1}, {0x9, B, 1, 1, 1, 0, 0}, {0xC, A, 0, 0, 0, 1, 1}, {0xD, B, 1, 1, 1, 0, 0},
+              {0xE, B, 0, 0, 2, 0, 0}, {0xF, A, 0, 1, 0, 0, 1}});
+        ok &= run(k++, 0x00671B88u, 0x34, 6);
     }
     /* 0x35: alpha-test 0x14 (formats once, sel & 0x1F always, FP +0x80 with fallback, 006686E0 for every record) */
     {
@@ -538,7 +572,10 @@ int main(int argc, char** argv)
               {0, C, 0, 2, 7, 0x1F, 0}, {0, C, 2, 1, 0, 0x02, 0}});
         ok &= run(k++, 0x0066D830u, 0x35, 6);
     }
-#include "ncs_harness_ties.inc"   /* native-re2: tie buckets 2/4 (+ 0x22/0x23/0x27), frames 40+ */
+    ok &= moby_cases();
+#include "ncs_harness_ties.inc"   /* native-re2: tie buckets 2/4 (+ 0x22/0x23/0x27, TRUNC), frames 40-53 */
+    ok &= shrub_cases();
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
+    if (g_px && !px_summary(g_dir, g_px == 2)) ok = false;
     return ok && !g_bad ? 0 : 1;
 }
