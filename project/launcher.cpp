@@ -859,12 +859,12 @@ static void register_testing_options()
                "draw to fill a time counter that is only shown in diagnostic logs. On: the clock is only read when "
                "those logs are on. Same picture; slightly less work per frame. Off: read on every draw (old).",
                "RSX_AA_QUIET_TIMERS", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
-    // VKR2Upscaler.cpp jd_has / ps_add: cached jittered-content lookups in the DLSS/FSR draw hooks (R2_AA_HOOK_FAST)
+    // VKR2Upscaler.cpp jd_has / ps_add: cached jittered-content lookups in the DLSS/FSR draw hooks (R2_AA_HOOK_FAST, default on since perf-r2-pushdelta)
     add_option(SEC_PC, "t_aahookfast", "Cheaper DLSS/FSR work per draw  (performance, test)",
                "With DLSS / FSR / XeSS on, every draw asks whether the images it reads or tests against hold jittered "
                "content. These answers are now remembered for the rest of the frame instead of being looked up again on "
                "every draw. Same answers, same picture. Only matters with an upscaler on. Off: looked up every draw, as before.",
-               "R2_AA_HOOK_FAST", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+               "R2_AA_HOOK_FAST", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // VKR2Upscaler.cpp hook_pre_resolve: the camera vote's matrix extractions shared with a helper thread, also with object motion off (R2_VOTE_OFFLOAD)
     add_option(SEC_PC, "t_voteoffload", "Camera-motion maths on a helper thread  (performance, test)",
                "With DLSS / FSR / XeSS on, once a frame the renderer works out how the camera moved from the shapes it "
