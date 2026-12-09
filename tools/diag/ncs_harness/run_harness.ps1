@@ -1,10 +1,14 @@
 # Offline NCS harness (NATIVE_RE 9.13): extract the lifted emitters, build ncs_harness.exe, run it, check with word_oracle.py.
 # Nothing here boots the game or touches the build tree; outputs go to tools\diag\ncs_harness\gen\ and out\.
-# usage: run_harness.ps1 [-Oracle <word_oracle.py>] [-NoExtract] [-Mutate]  (-Mutate: mutate.py, every emitted field broken once per frame must fail the oracle)
+# usage: run_harness.ps1 [-Oracle <word_oracle.py>] [-NoExtract] [-Mutate] [-Pixels [-PixelsNegative]]  (-Mutate: mutate.py, every emitted field broken once per frame must fail the oracle;
+#   -Pixels: R2_NATIVE_EMIT=1, pixel_replay.cpp renders the guest stream and the native records per frame and diffs (out\pixels.txt);
+#   -PixelsNegative: the same with record 0 of every frame corrupted, every frame with a native draw must show a diff)
 param(
     [string]$Oracle = "",
     [switch]$NoExtract,
-    [switch]$Mutate
+    [switch]$Mutate,
+    [switch]$Pixels,
+    [switch]$PixelsNegative
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -31,12 +35,14 @@ cd /d "$gen"
 clang-cl $flags $inc /c "$gen\lifted.cpp" /Fo"$gen\lifted.obj" || exit /b 1
 clang-cl $flags $inc /c "$root\project\r2_native.cpp" /Fo"$gen\r2_native.obj" || exit /b 1
 clang-cl $flags $inc /c "$here\ncs_harness.cpp" /Fo"$gen\ncs_harness.obj" || exit /b 1
-clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r2_native.obj" "$gen\lifted.obj" /Fe"$gen\ncs_harness.exe" || exit /b 1
+clang-cl $flags $inc /c "$here\pixel_replay.cpp" /Fo"$gen\pixel_replay.obj" || exit /b 1
+clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r2_native.obj" "$gen\lifted.obj" "$gen\pixel_replay.obj" /Fe"$gen\ncs_harness.exe" || exit /b 1
 "@ | Set-Content -Encoding ascii $bat
 & $env:ComSpec /c "`"$bat`"" 2>&1 | Tee-Object "$gen\build.log" | Select-Object -Last 30
 if ($LASTEXITCODE) { throw "harness build failed ($gen\build.log)" }
 $env:R2_NATIVE = 'shadow'
-Remove-Item Env:R2_NATIVE_EMIT, Env:R2_NATIVE_RECORD, Env:R2_NATIVE_BUCKETS -ErrorAction SilentlyContinue
+Remove-Item Env:R2_NATIVE_EMIT, Env:R2_NATIVE_RECORD, Env:R2_NATIVE_BUCKETS, Env:NCS_HARNESS_PIXELS -ErrorAction SilentlyContinue
+if ($Pixels -or $PixelsNegative) { $env:R2_NATIVE_EMIT = '1'; $env:NCS_HARNESS_PIXELS = $(if ($PixelsNegative) { '2' } else { '1' }) }
 & "$gen\ncs_harness.exe" $out
 $hx = $LASTEXITCODE
 # word_oracle.py before the TEXTURE_CONTROL3 units 8-15 fix: UNP_SET 0x1840-0x185F -> 0x1840-0x187F (local copy)

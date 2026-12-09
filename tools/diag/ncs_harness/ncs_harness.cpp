@@ -12,6 +12,11 @@
 #include "ppu_recomp.h"
 #include "r2_native_rec.h"
 
+void px_run_begin();
+void px_push(const r2nv_ndraw* d, uint32_t n);
+bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late, const char* outdir, bool corrupt);
+bool px_summary(const char* outdir, bool corrupt);
+
 /* ------------------------------------------------------------------ guest memory: 4 GB reserved, committed on touch */
 extern "C" {
 uint8_t* vm_base = nullptr;
@@ -67,7 +72,8 @@ static char g_dir[512];
 uint32_t r2fd_cur_seq(uint32_t* frame) { *frame = g_frame; return 1; }
 const char* r2fd_dir(void) { return g_dir; }
 static uint32_t g_nrec = 0;
-void r2nv_push_run(uint32_t, const struct r2nv_ndraw*, uint32_t n) { g_nrec += n; }
+static int g_px = 0, g_pxbad = 0;   /* -Pixels (NCS_HARNESS_PIXELS=1, =2 negative control): pixel_replay.cpp */
+void r2nv_push_run(uint32_t, const struct r2nv_ndraw* d, uint32_t n) { g_nrec += n; if (g_px) px_push(d, n); }
 void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd, uint32_t r30);
 }
 
@@ -274,6 +280,7 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     ppu_context ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.gpr[1] = STACK; ctx.gpr[2] = R2; ctx.gpr[3] = RECS; ctx.gpr[4] = n; ctx.gpr[13] = 0x0E000000;
+    if (g_px) px_run_begin();
     r2nv_run(&ctx, 1, bucket, OPD, 0);
     const uint32_t put0 = R32(GCTX + 8);
     ppu_context g = ctx;
@@ -305,6 +312,7 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
                                 0x0B000000u | ndef * 0x30, hdr(0x1808, 1), 0, 0x40000000u | hdr(0x0100, 3), 0, 0, 0};
         for (uint32_t i = 0; i < 13; i++) { const uint32_t be = _byteswap_ulong(w[i]); memcpy(&late[ea - put0 + 4 * i], &be, 4); }
     }
+    if (g_px && !px_frame(k, put0, put1, late, g_dir, g_px == 2)) g_pxbad++;
     g_bin.clear();
     const uint32_t hd[5] = {0x44463252u, 1, k, 0, 0};
     g_bin.append((const char*)hd, 20);
@@ -385,6 +393,7 @@ int main(int argc, char** argv)
 {
     if (argc < 2) { fprintf(stderr, "usage: ncs_harness <out dir>\n"); return 2; }
     snprintf(g_dir, sizeof g_dir, "%s", argv[1]);
+    if (const char* p = getenv("NCS_HARNESS_PIXELS")) g_px = atoi(p);
     vm_base = (uint8_t*)VirtualAlloc(nullptr, VM_SIZE, MEM_RESERVE, PAGE_NOACCESS);
     if (!vm_base) { fprintf(stderr, "reserve failed\n"); return 1; }
     AddVectoredExceptionHandler(1, commit_on_touch);
@@ -548,5 +557,6 @@ int main(int argc, char** argv)
     ok &= moby_cases();
 #include "ncs_harness_ties.inc"   /* native-re2: tie buckets 2/4 (+ 0x22/0x23/0x27, TRUNC), frames 40-53 */
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
+    if (g_px && !px_summary(g_dir, g_px == 2)) ok = false;
     return ok && !g_bad ? 0 : 1;
 }

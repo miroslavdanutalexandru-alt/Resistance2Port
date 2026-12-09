@@ -31370,10 +31370,10 @@ index 0000000..e50602a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Native.cpp b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 new file mode 100644
-index 0000000..15d2364
+index 0000000..c18495e
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
-@@ -0,0 +1,1498 @@
+@@ -0,0 +1,1530 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +//
 +// R2_NATIVE: native renderer, Sprint 1 (tmp NATIVE_RE.md §6.1 / §9 / §10). Inert unless R2_NATIVE is set.
@@ -31520,7 +31520,8 @@ index 0000000..15d2364
 +		bool layout_ok = false;
 +		u32 k0 = 0, cov = 0;    // the current backend draw's guest draws
 +		u32 drawn = 0, skipped = 0, w_mis = 0, i_mis = 0, c_mis = 0, c_own = 0, cond = 0;
-+		std::string why, wfirst;
++		u32 fallback = 0;       // guest draws whose record is incomplete: RPCS3's own draw replayed into the private targets
++		std::string why, wfirst, fbwhy;
 +	} g_nat;
 +
 +	constexpr u64 nat_ibuf_size = 8ull << 20;
@@ -32182,8 +32183,8 @@ index 0000000..15d2364
 +		vk::r2nv_emit_on = false;
 +		n.rec.clear(); n.tc0.clear();
 +		n.k0 = n.cov = 0;
-+		n.drawn = n.skipped = n.w_mis = n.i_mis = n.c_mis = n.c_own = n.cond = 0;
-+		n.why.clear(); n.wfirst.clear();
++		n.drawn = n.skipped = n.w_mis = n.i_mis = n.c_mis = n.c_own = n.cond = n.fallback = 0;
++		n.why.clear(); n.wfirst.clear(); n.fbwhy.clear();
 +	}
 +}
 +
@@ -32292,25 +32293,95 @@ index 0000000..15d2364
 +	char t[160];
 +	auto skip = [&](const char* why) { nat_note(n.skipped, cov, n.why, why); };
 +
-+	if (k0 + cov > n.rec.size()) return skip("guest draw beyond the records");
-+	for (u32 k = k0; k + 1 < k0 + cov; k++)
-+		if (n.rec[k].count) return skip("guest draws merged into one backend draw");
-+	const u32 k = k0 + cov - 1;
-+	const r2nv_ndraw& r = n.rec[k];
-+	if (r.flags & R2NV_D_DEFERRED) return skip("deferred index range (00664B54)");
-+	if (!(r.flags & R2NV_D_HAS181C)) return skip("index array unknown");
-+	if (r.flags & R2NV_D_COVF) return skip("more constants than R2NV_MAX_C");
-+	if (r.flags & R2NV_D_CINC) return skip("constants the model cannot know (SPU guppy bones)");
++	// the environment: the private targets must stand for the bound ones (else nothing can be drawn into them)
 +	if (REGS(m_ctx)->current_draw_clause.pass_count() != 1) return skip("multi-pass draw");
-+	if (!d.indexed || d.instances != 1) return skip("not a plain indexed draw");
 +	const bool cond = !!(cmd.flags & vk::command_buffer::cb_has_conditional_render);
 +	if (m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING) return skip("programmable blending");
 +	if (vk::g_r2_pre_end_hook) return skip("R2_FX_MASK_BATCH draws pending in the pass");
 +	if (!m_draw_fbo || m_fbo_images.size() != n.orig.size() || !std::equal(m_fbo_images.begin(), m_fbo_images.end(), n.orig.begin()))
 +		return skip("bound targets changed");
-+	if (REGS(m_ctx)->current_draw_clause.primitive != rsx::primitive_type::triangles) return skip("primitive is not triangles");
++
++	// one draw into the private targets: RPCS3's pass ends, the private targets' pass with the same render pass, back to
++	// RPCS3's pass. Pipeline, descriptor sets and dynamic state persist across the passes; the index binding is forgotten.
++	// Conditional rendering begun inside RPCS3's pass ends with it and is begun again (same predicate) around the draw.
++	auto in_private = [&](auto&& draw)
++	{
++		VkConditionalRenderingBeginInfoEXT cri{};
++		cri.sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT;
++		if (cond)
++		{
++			cri.buffer = m_r2_cr_use_batch ? m_r2_cr_batch_buffer->value : m_cond_render_buffer->value;
++			cri.offset = m_r2_cr_use_batch ? m_r2_cr_offset : 0;
++			_vkCmdEndConditionalRenderingEXT(cmd);
++			n.cond++;
++		}
++		if (vk::is_renderpass_open(cmd)) vk::end_renderpass_raw(cmd);
++		if (cmd.flags & vk::command_buffer::cb_has_open_query)
++		{
++			// keep the private draw out of the guest's occlusion query (it reopens at the next draw)
++			emergency_query_cleanup(&cmd);
++			cmd.flags |= vk::command_buffer::cb_load_occluson_task;
++		}
++		nat_barrier(cmd);
++		for (usz i = 0; i < n.img.size(); i++) n.img[i]->change_layout(cmd, n.orig[i]->current_layout);
++		const VkRenderPass pass = get_render_pass();
++		const u32 fw = m_draw_fbo->width(), fh = m_draw_fbo->height();
++		if (!n.fb || n.fb_pass != pass || n.fb->width() != fw || n.fb->height() != fh)
++		{
++			if (n.fb) vk::get_resource_manager()->dispose(n.fb);
++			std::vector<std::unique_ptr<vk::image_view>> views;
++			for (auto& img : n.img)
++			{
++				const VkImageSubresourceRange range = { img->aspect(), 0, 1, 0, 1 };
++				views.push_back(std::make_unique<vk::image_view>(*m_device, img.get(), img->format(), VK_IMAGE_VIEW_TYPE_2D, vk::default_component_map, range));
++			}
++			n.fb = std::make_unique<vk::framebuffer>(*m_device, pass, fw, fh, std::move(views));
++			n.fb_pass = pass;
++		}
++		vk::begin_renderpass(cmd, pass, n.fb->value, { positionu{ 0u, 0u }, sizeu{ fw, fh } });
++		if (cond) _vkCmdBeginConditionalRenderingEXT(cmd, &cri);
++		draw();
++		if (cond) _vkCmdEndConditionalRenderingEXT(cmd);
++		vk::end_renderpass_raw(cmd);
++		nat_barrier(cmd);
++		cmd.r2_forget_index_buffer();
++		begin_render_pass();
++		if (cond) _vkCmdBeginConditionalRenderingEXT(cmd, &cri);
++	};
++	// an incomplete record (or no record for this backend draw): RPCS3's own backend draw (its index ring range, its
++	// vertex env entry: the RSX path's constants) replayed into the private targets, so the private copy never lacks the
++	// draw's geometry; counted apart from the native draws ("fallback")
++	auto fallback = [&](const char* why)
++	{
++		nat_note(n.fallback, cov, n.fbwhy, why);
++		in_private([&]
++		{
++			if (d.indexed)
++			{
++				vkCmdBindIndexBuffer(cmd, d.ibuf, d.ioff, d.itype);
++				for (const auto& rr : d.ranges) vkCmdDrawIndexed(cmd, rr.second, d.instances, rr.first, 0, d.first_instance);
++			}
++			else
++			{
++				for (const auto& rr : d.ranges) vkCmdDraw(cmd, rr.second, d.instances, rr.first, d.first_instance);
++			}
++		});
++	};
++
++	if (k0 + cov > n.rec.size()) return fallback("guest draw beyond the records");
++	for (u32 k = k0; k + 1 < k0 + cov; k++)
++		if (n.rec[k].count) return fallback("guest draws merged into one backend draw");
++	const u32 k = k0 + cov - 1;
++	const r2nv_ndraw& r = n.rec[k];
++	if (r.flags & R2NV_D_DEFERRED) return fallback("deferred index range (00664B54)");
++	if (!(r.flags & R2NV_D_HAS181C)) return fallback("index array unknown");
++	if (r.flags & R2NV_D_COVF) return fallback("more constants than R2NV_MAX_C");
++	if (r.flags & R2NV_D_CINC) return fallback("constants the model cannot know (SPU guppy bones)");
++	if (r.flags & R2NV_D_WOVF) return fallback("more register words than R2NV_MAX_W");
++	if (!d.indexed || d.instances != 1) return fallback("not a plain indexed draw");
++	if (REGS(m_ctx)->current_draw_clause.primitive != rsx::primitive_type::triangles) return fallback("primitive is not triangles");
 +	if (m_ctx->draw_state.input_assembly.restart_index_enabled && vk::emulate_primitive_restart(rsx::primitive_type::triangles))
-+		return skip("emulated primitive restart");
++		return fallback("emulated primitive restart");
 +
 +	// the record's words against the registers this draw was issued with
 +	const auto& rg = REGS(m_ctx)->registers;
@@ -32330,7 +32401,6 @@ index 0000000..15d2364
 +	if (r.flags & R2NV_D_HAS1834) word(0x1834, r.r1834);
 +	if (r.flags & R2NV_D_HAS183C) word(0x183C, r.r183c);
 +	// v2: every register word the run wrote (1E9C / 1EFC are load pointers RPCS3 advances as it loads)
-+	if (r.flags & R2NV_D_WOVF) return skip("more register words than R2NV_MAX_W");
 +	for (u32 j = 0; j < r.nw && j < R2NV_MAX_W; j++)
 +		if (r.wm[j] != 0x1E9C && r.wm[j] != 0x1EFC) word(r.wm[j], r.wv[j]);
 +	if (r.flags & R2NV_D_FPH)
@@ -32355,7 +32425,7 @@ index 0000000..15d2364
 +
 +	// native transform constants: the run's inherited ones with the record's over them, packed as RPCS3 packs them
 +	const auto& tc = REGS(m_ctx)->transform_constants;
-+	if (n.tc0.size() != sizeof(tc)) return skip("no constant snapshot");
++	if (n.tc0.size() != sizeof(tc)) return fallback("no constant snapshot");
 +	std::vector<u8> ntc(n.tc0);
 +	for (u32 j = 0; j < r.nc && j < R2NV_MAX_C; j++)
 +	{
@@ -32380,7 +32450,7 @@ index 0000000..15d2364
 +	{
 +		for (u16 id : m_vertex_prog->constant_ids)
 +		{
-+			if (id >= tc.size()) return skip("constant id out of range");
++			if (id >= tc.size()) return fallback("constant id out of range");
 +			pack.insert(pack.end(), &ntc[usz{id} * 16], &ntc[usz{id} * 16] + 16);
 +			rpack.insert(rpack.end(), reinterpret_cast<const u8*>(tc[id]), reinterpret_cast<const u8*>(tc[id]) + 16);
 +		}
@@ -32399,7 +32469,7 @@ index 0000000..15d2364
 +	const u32 isz = u16i ? 2 : 4;
 +	if (!r.count) { n.drawn += cov; return; } // nothing to draw (RPCS3 drew the covered draws' empty ranges as nothing too)
 +	const u32 addr = rsx::get_address(m_ctx, r.r181c, r.r1820 & 0xF);
-+	if (!addr) return skip("index array address");
++	if (!addr) return fallback("index array address");
 +	const auto* src = vm::_ptr<const std::byte>(addr + r.first * isz);
 +	std::vector<std::byte> idx(usz{r.count} * isz);
 +	const auto [imin, imax, icount] = write_index_array_data_to_buffer(idx, std::span<const std::byte>(src, idx.size()),
@@ -32428,7 +32498,7 @@ index 0000000..15d2364
 +	}
 +	if (!icount) { n.drawn += cov; return; }
 +	const u64 ioff = utils::align<u64>(n.ibuf_used, 64);
-+	if (ioff + nbytes > nat_ibuf_size) return skip("native index buffer full");
++	if (ioff + nbytes > nat_ibuf_size) return fallback("native index buffer full");
 +	std::memcpy(n.ibuf->map(ioff, nbytes), idx.data(), nbytes);
 +	n.ibuf->unmap();
 +	n.ibuf_used = ioff + nbytes;
@@ -32459,51 +32529,12 @@ index 0000000..15d2364
 +		}
 +	}
 +
-+	// the draw: RPCS3's pass ends, the private targets' pass with the same render pass, back to RPCS3's pass. Pipeline,
-+	// descriptor sets and dynamic state persist across the passes; the index binding is forgotten. Conditional
-+	// rendering begun inside RPCS3's pass ends with it and is begun again (same predicate) around the native draw.
-+	VkConditionalRenderingBeginInfoEXT cri{};
-+	cri.sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT;
-+	if (cond)
++	// the native draw
++	in_private([&]
 +	{
-+		cri.buffer = m_r2_cr_use_batch ? m_r2_cr_batch_buffer->value : m_cond_render_buffer->value;
-+		cri.offset = m_r2_cr_use_batch ? m_r2_cr_offset : 0;
-+		_vkCmdEndConditionalRenderingEXT(cmd);
-+		n.cond++;
-+	}
-+	if (vk::is_renderpass_open(cmd)) vk::end_renderpass_raw(cmd);
-+	if (cmd.flags & vk::command_buffer::cb_has_open_query)
-+	{
-+		// keep the native draw out of the guest's occlusion query (it reopens at the next draw)
-+		emergency_query_cleanup(&cmd);
-+		cmd.flags |= vk::command_buffer::cb_load_occluson_task;
-+	}
-+	nat_barrier(cmd);
-+	for (usz i = 0; i < n.img.size(); i++) n.img[i]->change_layout(cmd, n.orig[i]->current_layout);
-+	const VkRenderPass pass = get_render_pass();
-+	const u32 fw = m_draw_fbo->width(), fh = m_draw_fbo->height();
-+	if (!n.fb || n.fb_pass != pass || n.fb->width() != fw || n.fb->height() != fh)
-+	{
-+		if (n.fb) vk::get_resource_manager()->dispose(n.fb);
-+		std::vector<std::unique_ptr<vk::image_view>> views;
-+		for (auto& img : n.img)
-+		{
-+			const VkImageSubresourceRange range = { img->aspect(), 0, 1, 0, 1 };
-+			views.push_back(std::make_unique<vk::image_view>(*m_device, img.get(), img->format(), VK_IMAGE_VIEW_TYPE_2D, vk::default_component_map, range));
-+		}
-+		n.fb = std::make_unique<vk::framebuffer>(*m_device, pass, fw, fh, std::move(views));
-+		n.fb_pass = pass;
-+	}
-+	vk::begin_renderpass(cmd, pass, n.fb->value, { positionu{ 0u, 0u }, sizeu{ fw, fh } });
-+	if (cond) _vkCmdBeginConditionalRenderingEXT(cmd, &cri);
-+	vkCmdBindIndexBuffer(cmd, n.ibuf->value, ioff, u16i ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
-+	vkCmdDrawIndexed(cmd, icount, 1, 0, 0, first_instance);
-+	if (cond) _vkCmdEndConditionalRenderingEXT(cmd);
-+	vk::end_renderpass_raw(cmd);
-+	nat_barrier(cmd);
-+	cmd.r2_forget_index_buffer();
-+	begin_render_pass();
-+	if (cond) _vkCmdBeginConditionalRenderingEXT(cmd, &cri);
++		vkCmdBindIndexBuffer(cmd, n.ibuf->value, ioff, u16i ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
++		vkCmdDrawIndexed(cmd, icount, 1, 0, 0, first_instance);
++	});
 +	n.drawn += cov;
 +}
 +
@@ -32632,10 +32663,11 @@ index 0000000..15d2364
 +	if (nat)
 +	{
 +		// R2_NATIVE_EMIT: "differ" above is native vs RSX
-+		std::snprintf(tmp, sizeof(tmp), " native %u/%u skipped %u words %u indices %u constants %u own-constants %u conditional %u", g_nat.drawn, guest,
-+			g_nat.skipped, g_nat.w_mis, g_nat.i_mis, g_nat.c_mis, g_nat.c_own, g_nat.cond);
++		std::snprintf(tmp, sizeof(tmp), " native %u/%u skipped %u fallback %u words %u indices %u constants %u own-constants %u conditional %u", g_nat.drawn,
++			guest, g_nat.skipped, g_nat.fallback, g_nat.w_mis, g_nat.i_mis, g_nat.c_mis, g_nat.c_own, g_nat.cond);
 +		natline = tmp;
 +		if (!g_nat.why.empty()) natline += " why \"" + g_nat.why + "\"";
++		if (!g_nat.fbwhy.empty()) natline += " fbwhy \"" + g_nat.fbwhy + "\"";
 +		if (!g_nat.wfirst.empty()) natline += " first \"" + g_nat.wfirst + "\"";
 +		line += touched ? " NATIVE-DIFF" : " NATIVE-MATCH";
 +		line += natline;
