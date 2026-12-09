@@ -58587,10 +58587,10 @@ index ac91c2e..0036915 100644
 +	}
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKTextureCache.cpp b/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
-index 0ecf55d..04a16bf 100644
+index 0ecf55d..53f23c7 100644
 --- a/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
-@@ -6,6 +6,10 @@
+@@ -6,6 +6,25 @@
  #include "vkutils/data_heap.h"
  
  #include "util/asm.hpp"
@@ -58598,10 +58598,40 @@ index 0ecf55d..04a16bf 100644
 +#include "Emu/RSX/port_texdiag.h" // R2PORT: [texcache]
 +#include "VKR2Gfx.h" // R2PORT
 +#include "../../../../../../include/ps3emu/port_hitch.h" // R2PORT: [hitch] logger
++#include <cstdlib>
++
++namespace
++{
++	// PORTFIX RSX_TEXPOOL_LOCK (default 1, 0 = old): every change to the cached image pool (m_cached_images /
++	// m_cached_memory_size) takes m_cached_pool_lock. The pool is refilled from the Vulkan driver-manager thread
++	// (~cached_image_reference_t, when a GPU batch completes) while handle_memory_pressure / clear / on_frame_end
++	// run on the RSX thread; upstream cleared the deque there without the lock, which could corrupt it
++	// (crash in std::deque::_Growmap on "Vulkan Driver Manager").
++	bool texpool_lock()
++	{
++		static const bool on = [] { const char* e = std::getenv("RSX_TEXPOOL_LOCK"); return !(e && e[0] == '0'); }();
++		return on;
++	}
++}
  
  namespace vk
  {
-@@ -1046,11 +1050,22 @@ namespace vk
+@@ -407,6 +426,14 @@ namespace vk
+ 		}
+ 		baseclass::clear();
+ 
++		if (texpool_lock())
++		{
++			std::lock_guard lock(m_cached_pool_lock);
++			m_cached_images.clear();
++			m_cached_memory_size = 0;
++			return;
++		}
++
+ 		m_cached_images.clear();
+ 		m_cached_memory_size = 0;
+ 	}
+@@ -1046,11 +1073,22 @@ namespace vk
  			fmt::throw_exception("Unreachable");
  		}
  
@@ -58625,7 +58655,7 @@ index 0ecf55d..04a16bf 100644
  
  		vk::viewable_image* image = nullptr;
  		if (region.exists())
-@@ -1067,7 +1082,8 @@ namespace vk
+@@ -1067,7 +1105,8 @@ namespace vk
  				reusable = (image && image->sharing_mode() == VK_SHARING_MODE_CONCURRENT);
  			}
  
@@ -58635,7 +58665,7 @@ index 0ecf55d..04a16bf 100644
  			{
  				// Incompatible view/type
  				region.destroy();
-@@ -1111,7 +1127,7 @@ namespace vk
+@@ -1111,7 +1150,7 @@ namespace vk
  		if (!image)
  		{
  			const bool is_cubemap = type == rsx::texture_dimension_extended::texture_dimension_cubemap;
@@ -58644,7 +58674,7 @@ index 0ecf55d..04a16bf 100644
  			VkImageCreateFlags create_flags = is_cubemap ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
  			VkSharingMode sharing_mode = (flags & texture_create_flags::shareable) ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
  			rsx::simple_array<VkFormat> mutable_format_list;
-@@ -1138,7 +1154,7 @@ namespace vk
+@@ -1138,7 +1177,7 @@ namespace vk
  				}
  			}
  
@@ -58653,7 +58683,7 @@ index 0ecf55d..04a16bf 100644
  			{
  				image = found.release();
  			}
-@@ -1159,7 +1175,7 @@ namespace vk
+@@ -1159,7 +1198,7 @@ namespace vk
  				image = new vk::viewable_image(*m_device,
  					m_memory_types.device_local, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
  					image_type, create_format,
@@ -58662,7 +58692,7 @@ index 0ecf55d..04a16bf 100644
  					VK_IMAGE_TILING_OPTIMAL, usage_flags, create_flags,
  					VMM_ALLOCATION_POOL_TEXTURE_CACHE, rsx::classify_format(gcm_format));
  			}
-@@ -1175,6 +1191,7 @@ namespace vk
+@@ -1175,6 +1214,7 @@ namespace vk
  		region.set_context(context);
  		region.set_swizzled(swizzled);
  		region.set_dirty(false);
@@ -58670,7 +58700,7 @@ index 0ecf55d..04a16bf 100644
  
  		image->native_component_map = apply_component_mapping_flags(gcm_format, swizzle_flags, rsx::default_remap_vector);
  
-@@ -1197,7 +1214,7 @@ namespace vk
+@@ -1197,7 +1237,7 @@ namespace vk
  			fmt::throw_exception("Unexpected upload context 0x%x", u32(context));
  		}
  
@@ -58679,7 +58709,7 @@ index 0ecf55d..04a16bf 100644
  		return &region;
  	}
  
-@@ -1209,7 +1226,12 @@ namespace vk
+@@ -1209,7 +1249,12 @@ namespace vk
  		bool memory_load)
  	{
  		auto& region = *find_cached_texture(rsx_range, { .gcm_format = RSX_GCM_FORMAT_IGNORED }, true, false, false);
@@ -58693,7 +58723,7 @@ index 0ecf55d..04a16bf 100644
  
  		// Prepare section
  		region.reset(rsx_range);
-@@ -1224,13 +1246,16 @@ namespace vk
+@@ -1224,13 +1269,16 @@ namespace vk
  		}
  
  		no_access_range = region.get_min_max(no_access_range, rsx::section_bounds::locked_range);
@@ -58711,7 +58741,7 @@ index 0ecf55d..04a16bf 100644
  		if (context != rsx::texture_upload_context::shader_read)
  		{
  			if (vk::is_renderpass_open(cmd))
-@@ -1257,8 +1282,32 @@ namespace vk
+@@ -1257,8 +1305,32 @@ namespace vk
  			}
  		}
  
@@ -58744,7 +58774,7 @@ index 0ecf55d..04a16bf 100644
  
  		auto image = section->get_raw_texture();
  		image->set_debug_name(fmt::format("Raw Texture @0x%x", rsx_range.start));
-@@ -1276,14 +1325,19 @@ namespace vk
+@@ -1276,14 +1348,19 @@ namespace vk
  		if (context == rsx::texture_upload_context::shader_read && upload_async)
  		{
  			upload_command_flags |= upload_contents_async;
@@ -58766,7 +58796,7 @@ index 0ecf55d..04a16bf 100644
  		{
  			if (mipmaps > 1)
  			{
-@@ -1302,14 +1356,28 @@ namespace vk
+@@ -1302,14 +1379,28 @@ namespace vk
  				upload_command_flags |= source_is_gpu_resident;
  				heap_align = width * bpp;
  
@@ -58797,7 +58827,7 @@ index 0ecf55d..04a16bf 100644
  
  		vk::leave_uninterruptible();
  
-@@ -1503,6 +1571,7 @@ namespace vk
+@@ -1503,6 +1594,7 @@ namespace vk
  	void texture_cache::destroy()
  	{
  		clear();
@@ -58805,7 +58835,7 @@ index 0ecf55d..04a16bf 100644
  	}
  
  	bool texture_cache::is_depth_texture(u32 rsx_address, u32 rsx_size)
-@@ -1565,6 +1634,7 @@ namespace vk
+@@ -1565,9 +1657,28 @@ namespace vk
  			rsx_log.warning("Unable to remove temporary resources because we're already in the texture cache!");
  			return any_released;
  		}
@@ -58813,6 +58843,59 @@ index 0ecf55d..04a16bf 100644
  
  		// Nuke temporary resources. They will still be visible to the GPU.
  		auto gc = vk::get_resource_manager();
++		if (texpool_lock())
++		{
++			// Take the pool out under the lock; hand it to the garbage collector after releasing it, so the pool
++			// lock is never held while the resource manager's lock is taken.
++			std::deque<cached_image_t> released;
++			{
++				std::lock_guard pool_lock(m_cached_pool_lock);
++				released.swap(m_cached_images);
++				m_cached_memory_size = 0;
++			}
++			any_released |= !released.empty();
++			for (auto& img : released)
++			{
++				gc->dispose(img.data);
++			}
++		}
++		else
++		{
+ 		any_released |= !m_cached_images.empty();
+ 		for (auto& img : m_cached_images)
+ 		{
+@@ -1575,6 +1686,7 @@ namespace vk
+ 		}
+ 		m_cached_images.clear();
+ 		m_cached_memory_size = 0;
++		}
+ 
+ 		any_released |= !m_temporary_subresource_cache.empty();
+ 		for (auto& e : m_temporary_subresource_cache)
+@@ -1596,7 +1708,22 @@ namespace vk
+ 			purge_unreleased_sections();
+ 		}
+ 
+-		if (m_cached_images.size() > max_cached_image_pool_size ||
++		if (texpool_lock())
++		{
++			std::lock_guard lock(m_cached_pool_lock);
++			if (m_cached_images.size() > max_cached_image_pool_size ||
++				m_cached_memory_size > 256 * 0x100000)
++			{
++				const auto new_size = m_cached_images.size() / 2;
++				for (usz i = new_size; i < m_cached_images.size(); ++i)
++				{
++					m_cached_memory_size -= m_cached_images[i].data->memory->size();
++				}
++
++				m_cached_images.resize(new_size);
++			}
++		}
++		else if (m_cached_images.size() > max_cached_image_pool_size ||
+ 			m_cached_memory_size > 256 * 0x100000)
+ 		{
+ 			std::lock_guard lock(m_cached_pool_lock);
 diff --git a/rpcs3/Emu/RSX/VK/VKTextureCache.h b/rpcs3/Emu/RSX/VK/VKTextureCache.h
 index 597de75..2cf9023 100644
 --- a/rpcs3/Emu/RSX/VK/VKTextureCache.h

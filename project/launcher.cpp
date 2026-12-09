@@ -412,6 +412,14 @@ static void register_testing_options()
                "renderer. On: the renderer lets the helper thread finish its queue before handing over the label, "
                "as it already does for every other GPU submit. Off: the old behaviour (as RPCS3).",
                "RSX_HOSTLABEL_SYNC", on_off0, 0, {}, "rpcs3");
+    // VKTextureCache.cpp texpool_lock RSX_TEXPOOL_LOCK (cached image pool changed only under m_cached_pool_lock)
+    add_option(SEC_PC, "t_texpool_lock", "Crash fix: texture pool when video memory is full",
+               "The game could crash (in the \"Vulkan Driver Manager\" thread) when video memory ran low. The renderer "
+               "keeps a pool of spare texture images that the GPU helper thread refills whenever the GPU finishes a "
+               "frame, while the renderer empties it when video memory is short; emptying it skipped the pool's lock, "
+               "so both could change it at once and corrupt it. On: every change to the pool takes its lock. "
+               "Off: the old behaviour (as RPCS3).",
+               "RSX_TEXPOOL_LOCK", on_off0, 0, {}, "rpcs3");
     // vkutils/device.cpp + memory.cpp RSX_MEM_PRIORITY (VK_EXT_memory_priority: render targets in high-priority VRAM blocks)
     add_option(SEC_PC, "t_mem_priority", "Fewer hitches when video memory is full",
                "When the game needs more video memory than the graphics card has (8 GB cards at high render scales), "
