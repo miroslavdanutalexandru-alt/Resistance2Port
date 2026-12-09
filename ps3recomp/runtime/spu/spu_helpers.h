@@ -1197,8 +1197,27 @@ SPU__X8_SLOW __m256 spu__xf8_fix(__m256 a, __m256 b, __m256 c, __m256 r, int op,
                        : spu__fa_lane(A[l], B[l] ^ (op ? 0x80000000u : 0u));
     return _mm256_castsi256_ps(_mm256_loadu_si256((const __m256i*)R));
 }
+#if defined(SPU_XF8_OPCHECK)
 #define SPU__XF8_2(r, a, b, op) do { if (spu__xf8_rare(a, b, b, r)) r = spu__xf8_fix(a, b, b, r, op, 0, 0); } while (0)
 #define SPU__XF8_3(r, a, b, c, np, nc) do { if (spu__xf8_rare(a, b, c, r)) r = spu__xf8_fix(a, b, c, r, 3, np, nc); } while (0)
+#else
+/* Resistance port: check the result only. With the switch on, spu__xf8_in
+ * leaves an exponent-255 operand as it is, which x86 reads as Inf/NaN, and
+ * every add/mul/fused op with an Inf or NaN operand gives Inf or NaN in that
+ * lane (Inf*0 = NaN, DAZ zeroes included); the kernels' output step leaves it
+ * there or clamps it to +-FLT_MAX, so |r| >= FLT_MAX flags the lane just as
+ * the operand test did. An ordinary operand of magnitude FLT_MAX with an
+ * ordinary result needs no redo: the native op is the SPU's (truncated)
+ * result. With the switch off the redo is a no-op either way. Saves the three
+ * operand ANDs and maxes per op. SPU_XF8_OPCHECK restores the old test. */
+SPU__X8_INLINE int spu__xf8_big(__m256 r) {
+    const __m256i m = _mm256_and_si256(_mm256_castps_si256(r), _mm256_set1_epi32(0x7FFFFFFF));
+    const __m256i bad = _mm256_cmpgt_epi32(m, _mm256_set1_epi32(0x7F7FFFFE));
+    return __builtin_expect(!_mm256_testz_si256(bad, bad), 0);
+}
+#define SPU__XF8_2(r, a, b, op) do { if (spu__xf8_big(r)) r = spu__xf8_fix(a, b, b, r, op, 0, 0); } while (0)
+#define SPU__XF8_3(r, a, b, c, np, nc) do { if (spu__xf8_big(r)) r = spu__xf8_fix(a, b, c, r, 3, np, nc); } while (0)
+#endif
 #endif
 #if defined(__FMA__)
 #define SPU__XF_FMADD(x, y, z)  _mm_fmadd_ps(x, y, z)
@@ -1462,7 +1481,7 @@ static inline __attribute__((always_inline)) u128 spu_cuflt(u128 a, int i8) { u1
  * exponent-0 estimate is a zero operand, and a result whose exponent would
  * drop below 1 underflows -- both give +0, the only zero the SPU produces.
  * Exponent 255 is ordinary extended range, so 1/0 stays at the top of it. */
-static inline __attribute__((always_inline)) u128 spu_fi(u128 a, u128 b) {
+static inline __attribute__((always_inline)) u128 spu_fi_ref(u128 a, u128 b) {
     u128 r;
     for (int i = 0; i < 4; i++) {
         const uint32_t est = b._u32[i];
@@ -1483,6 +1502,30 @@ static inline __attribute__((always_inline)) u128 spu_fi(u128 a, u128 b) {
     }
     return r;
 }
+#if defined(SPU_X86V) && !defined(SPU_FI_SCALAR)
+/* Resistance port: fi on all four lanes at once, in 32 bits (the loop above,
+ * kept as spu_fi_ref and checked by tests/test_spu_x86.c). With H = 2^13 + base
+ * and P = step * y (< 2^29), m = H*2^19 - P, and only floor(m / 2^8) is ever
+ * used: H*2^11 - ceil(P / 2^8). m < 2^32 exactly when that is < 2^24; then the
+ * fraction is its low 23 bits and the exponent drops by one, else it is the
+ * value shifted right once. A resulting exponent <= 0 (zero estimate or
+ * underflow) gives +0. */
+static inline __attribute__((always_inline)) u128 spu_fi(u128 a, u128 b) {
+    const __m128i est = spu__xl(b);
+    const __m128i e = _mm_and_si128(_mm_srli_epi32(est, 23), _mm_set1_epi32(0xFF));
+    const __m128i h = _mm_or_si128(_mm_and_si128(_mm_srli_epi32(est, 10), _mm_set1_epi32(0x1FFF)), _mm_set1_epi32(0x2000));
+    const __m128i p = _mm_mullo_epi32(_mm_and_si128(est, _mm_set1_epi32(0x3FF)), _mm_and_si128(spu__xl(a), _mm_set1_epi32(0x7FFFF)));
+    const __m128i m8 = _mm_sub_epi32(_mm_slli_epi32(h, 11), _mm_srli_epi32(_mm_add_epi32(p, _mm_set1_epi32(255)), 8));
+    const __m128i lo = _mm_cmpgt_epi32(_mm_set1_epi32(1 << 24), m8);
+    const __m128i frac = _mm_and_si128(_mm_blendv_epi8(_mm_srli_epi32(m8, 1), m8, lo), _mm_set1_epi32(0x7FFFFF));
+    const __m128i ex = _mm_add_epi32(e, lo);
+    const __m128i zero = _mm_cmpgt_epi32(_mm_set1_epi32(1), ex);
+    const __m128i r = _mm_or_si128(_mm_and_si128(est, _mm_set1_epi32((int)0x80000000u)), _mm_or_si128(_mm_slli_epi32(ex, 23), frac));
+    return spu__xs(_mm_andnot_si128(zero, r));
+}
+#else
+static inline __attribute__((always_inline)) u128 spu_fi(u128 a, u128 b) { return spu_fi_ref(a, b); }
+#endif
 
 /* ---- double precision: IEEE, round to nearest (see the header of this section) ---- */
 static inline __attribute__((always_inline)) uint64_t spu__dw_get(u128 r, int i) { return ((uint64_t)r._u32[2*i] << 32) | r._u32[2*i+1]; }
