@@ -5271,18 +5271,175 @@ index 4176076..f4deb21 100644
  		}
  		else
 diff --git a/rpcs3/Emu/RSX/Core/RSXDrawCommands.cpp b/rpcs3/Emu/RSX/Core/RSXDrawCommands.cpp
-index 1945869..6e009dd 100644
+index 1945869..2f32349 100644
 --- a/rpcs3/Emu/RSX/Core/RSXDrawCommands.cpp
 +++ b/rpcs3/Emu/RSX/Core/RSXDrawCommands.cpp
-@@ -8,6 +8,7 @@
+@@ -8,12 +8,164 @@
  #include "Emu/RSX/Program/GLSLCommon.h"
  #include "Emu/RSX/rsx_methods.h"
  #include "Emu/RSX/RSXThread.h"
 +#include "Emu/RSX/port_avnb.h" // R3PORT: RSX_AV_NEIGHBOUR_LAZY
++
++#include "Emu/RSX/port_prof.h" // R2PORT: RSX_VTX_LAYOUT_MEMO counters
  
  #include "Emu/Memory/vm.h"
  
-@@ -239,8 +240,9 @@ namespace rsx
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++
+ namespace rsx
+ {
++	// R2PORT: RSX_VTX_LAYOUT_MEMO (0 = off, default; 1 = on; 2 = validate). emit_geometry redoes the interleaved-block
++	// grouping below at every draw (sub-draw 0 always counts as "vertex arrays changed"). The grouping only reads the 16
++	// vertex array OFFSET / FORMAT registers, the attribute input mask ANDed with the program's referenced inputs, the
++	// frequency divider mask and the register-attribute sizes. When all of them equal those of the previous analysis into
++	// the same layout object, that object still holds the result (only this function and emit_geometry's vertex-base
++	// rebase write it), so only the per-draw part is redone: the vertex range reset and real_offset_address (the IO map
++	// and VERTEX_DATA_BASE_OFFSET may differ). Immediate non-indexed and inline-array draws always take the full path and
++	// drop the memo. Validate: on a hit the full analysis also runs into a scratch layout and is compared field by
++	// field; a mismatch is counted (and logged once) and the full result is used.
++	namespace
++	{
++		struct r2_vlm_key_t
++		{
++			u32 offset[16];
++			u32 format[16];
++			u32 input_mask;
++			u32 freq_mask;
++			u8 reg_size[16];
++		};
++
++		int r2_vlm_mode()
++		{
++			static const int m = []
++			{
++				const char* e = std::getenv("RSX_VTX_LAYOUT_MEMO");
++				const int v = e && *e ? std::atoi(e) : 0;
++				return v == 1 || v == 2 ? v : 0;
++			}();
++			return m;
++		}
++
++		struct r2_vlm_state_t
++		{
++			r2_vlm_key_t key{};
++			const vertex_input_layout* owner = nullptr;
++			const context* ctx = nullptr;
++			bool logged = false;
++		};
++
++		r2_vlm_state_t s_r2_vlm;            // rsx::thread only
++		vertex_input_layout s_r2_vlm_check; // validate scratch
++
++		bool r2_vlm_same(const vertex_input_layout& a, const vertex_input_layout& b)
++		{
++			if (a.attribute_mask != b.attribute_mask || a.attribute_placement != b.attribute_placement ||
++				a.volatile_blocks != b.volatile_blocks || a.referenced_registers.size() != b.referenced_registers.size() ||
++				a.interleaved_blocks.size() != b.interleaved_blocks.size())
++			{
++				return false;
++			}
++
++			for (usz i = 0; i < a.referenced_registers.size(); ++i)
++			{
++				if (a.referenced_registers[i] != b.referenced_registers[i]) return false;
++			}
++
++			for (usz i = 0; i < a.interleaved_blocks.size(); ++i)
++			{
++				const auto& x = *a.interleaved_blocks[i];
++				const auto& y = *b.interleaved_blocks[i];
++				if (x.interleaved != y.interleaved || x.single_vertex != y.single_vertex || x.base_offset != y.base_offset ||
++					x.real_offset_address != y.real_offset_address || x.memory_location != y.memory_location ||
++					x.attribute_stride != y.attribute_stride || x.vertex_range.second != y.vertex_range.second ||
++					x.locations.size() != y.locations.size())
++				{
++					return false;
++				}
++
++				for (usz j = 0; j < x.locations.size(); ++j)
++				{
++					if (x.locations[j].index != y.locations[j].index || x.locations[j].modulo != y.locations[j].modulo ||
++						x.locations[j].frequency != y.locations[j].frequency)
++					{
++						return false;
++					}
++				}
++			}
++
++			return true;
++		}
++	}
++
+ 	void draw_command_processor::analyse_inputs_interleaved(vertex_input_layout& result, const vertex_program_metadata_t& vp_metadata)
++	{
++		const int mode = r2_vlm_mode();
++		const rsx_state& state = *REGS(m_ctx);
++		const auto& clause = state.current_draw_clause;
++
++		if (!mode || clause.command == rsx::draw_command::inlined_array ||
++			(clause.is_immediate_draw && clause.command != rsx::draw_command::indexed))
++		{
++			s_r2_vlm.owner = nullptr;
++			analyse_inputs_interleaved_full(result, vp_metadata);
++			return;
++		}
++
++		r2_vlm_key_t key;
++		std::memcpy(key.offset, &state.registers[NV4097_SET_VERTEX_DATA_ARRAY_OFFSET], sizeof(key.offset));
++		std::memcpy(key.format, &state.registers[NV4097_SET_VERTEX_DATA_ARRAY_FORMAT], sizeof(key.format));
++		key.input_mask = state.vertex_attrib_input_mask() & vp_metadata.referenced_inputs_mask;
++		key.freq_mask = state.frequency_divider_operation_mask();
++		for (u32 i = 0; i < 16; ++i)
++		{
++			key.reg_size[i] = state.register_vertex_info[i].size;
++		}
++
++		if (s_r2_vlm.owner != &result || s_r2_vlm.ctx != m_ctx || std::memcmp(&key, &s_r2_vlm.key, sizeof(key)) != 0)
++		{
++			analyse_inputs_interleaved_full(result, vp_metadata);
++			s_r2_vlm.key = key;
++			s_r2_vlm.owner = &result;
++			s_r2_vlm.ctx = m_ctx;
++			r2prof::addx(r2prof::vlm_miss);
++			return;
++		}
++
++		for (auto& info : result.interleaved_blocks)
++		{
++			info->vertex_range.second = 0;
++			info->real_offset_address = rsx::get_address(m_ctx, rsx::get_vertex_offset_from_base(state.vertex_data_base_offset(), info->base_offset), info->memory_location);
++		}
++
++		r2prof::addx(r2prof::vlm_hit);
++
++		if (mode == 2)
++		{
++			// The full analysis leaves attribute_placement of inputs outside the mask untouched: start from the same values
++			s_r2_vlm_check.attribute_placement = result.attribute_placement;
++			analyse_inputs_interleaved_full(s_r2_vlm_check, vp_metadata);
++
++			if (!r2_vlm_same(result, s_r2_vlm_check))
++			{
++				r2prof::addx(r2prof::vlm_mismatch);
++				if (!s_r2_vlm.logged)
++				{
++					s_r2_vlm.logged = true;
++					std::fprintf(stderr, "[vtx-layout-memo] MISMATCH: memo %u blocks, full analysis %u blocks (input mask %04x); using the full analysis\n",
++						static_cast<u32>(result.interleaved_blocks.size()), static_cast<u32>(s_r2_vlm_check.interleaved_blocks.size()), key.input_mask);
++				}
++
++				analyse_inputs_interleaved_full(result, vp_metadata);
++			}
++		}
++	}
++
++	void draw_command_processor::analyse_inputs_interleaved_full(vertex_input_layout& result, const vertex_program_metadata_t& vp_metadata)
+ 	{
+ 		const rsx_state& state = *REGS(m_ctx);
+ 		const u32 input_mask = state.vertex_attrib_input_mask() & vp_metadata.referenced_inputs_mask;
+@@ -239,8 +391,9 @@ namespace rsx
  		const u32 first = draw_indexed_clause.min_index();
  		const u32 count = draw_indexed_clause.get_elements_count();
  
@@ -5294,7 +5451,7 @@ index 1945869..6e009dd 100644
  	}
  
  	std::variant<draw_array_command, draw_indexed_array_command, draw_inlined_array>
-@@ -586,7 +588,16 @@ namespace rsx
+@@ -586,7 +739,16 @@ namespace rsx
  				const u32 data_size = range.second * block->attribute_stride;
  				const u32 vertex_base = range.first * block->attribute_stride;
  
@@ -5312,7 +5469,7 @@ index 1945869..6e009dd 100644
  				persistent += data_size;
  			}
  		}
-@@ -766,6 +777,24 @@ namespace rsx
+@@ -766,6 +928,24 @@ namespace rsx
  			}
  		}
  
@@ -5337,6 +5494,18 @@ index 1945869..6e009dd 100644
  		// Generate wpos coefficients
  		// wpos equation is now as follows (ignoring pixel center offset):
  		// wpos.y = (frag_coord / resolution_scale) * ((window_origin!=top)?-1.: 1.) + ((window_origin!=top)? window_height : 0)
+diff --git a/rpcs3/Emu/RSX/Core/RSXDrawCommands.h b/rpcs3/Emu/RSX/Core/RSXDrawCommands.h
+index ded903a..5c95f94 100644
+--- a/rpcs3/Emu/RSX/Core/RSXDrawCommands.h
++++ b/rpcs3/Emu/RSX/Core/RSXDrawCommands.h
+@@ -50,6 +50,7 @@ namespace rsx
+ 
+ 		// Analyze vertex inputs and group all interleaved blocks
+ 		void analyse_inputs_interleaved(vertex_input_layout& layout, const vertex_program_metadata_t& vp_metadata);
++		void analyse_inputs_interleaved_full(vertex_input_layout& layout, const vertex_program_metadata_t& vp_metadata); // R2PORT: RSX_VTX_LAYOUT_MEMO
+ 
+ 		/**
+ 		 * Computes VRAM requirements needed to upload raw vertex streams
 diff --git a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 index af17bac..33e6ad9 100644
 --- a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
@@ -13279,7 +13448,7 @@ index 3cc0855..3b1be32 100644
  	void clear_dma_resources();
  
 diff --git a/rpcs3/Emu/RSX/VK/VKDraw.cpp b/rpcs3/Emu/RSX/VK/VKDraw.cpp
-index 2c736de..07e224a 100644
+index 2c736de..d3b4090 100644
 --- a/rpcs3/Emu/RSX/VK/VKDraw.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKDraw.cpp
 @@ -5,14 +5,224 @@
@@ -14367,7 +14536,7 @@ index 2c736de..07e224a 100644
  		m_program->bind_uniform({ *image_ptr, *vs_sampler_handles[i] },
  			vk::glsl::binding_set_index_vertex,
  			m_vs_binding_table->vtex_location[i]);
-@@ -995,6 +1830,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -995,12 +1830,14 @@ void VKGSRender::emit_geometry(u32 sub_index)
  {
  	auto &draw_call = REGS(m_ctx)->current_draw_clause;
  	m_profiler.start();
@@ -14375,7 +14544,14 @@ index 2c736de..07e224a 100644
  
  	const rsx::flags32_t vertex_state_mask = rsx::vertex_base_changed | rsx::vertex_arrays_changed;
  	const rsx::flags32_t state_flags = (sub_index == 0) ? rsx::vertex_arrays_changed : draw_call.execute_pipeline_dependencies(m_ctx);
-@@ -1026,6 +1862,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+ 
+ 	if (state_flags & rsx::vertex_arrays_changed)
+ 	{
++		r2prof::scope_x r2_va(r2prof::vtx_analyse_ns); // R2PORT: RSX_VTX_LAYOUT_MEMO diag
+ 		RSX(m_ctx)->draw_processor()->analyse_inputs_interleaved(m_vertex_layout, m_ctx->program.vp_metadata);
+ 	}
+ 	else if (state_flags & rsx::vertex_base_changed)
+@@ -1026,6 +1863,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
  	{
  		// No vertex inputs enabled
  		// Execute remainining pipeline barriers with NOP draw
@@ -14383,7 +14559,7 @@ index 2c736de..07e224a 100644
  		do
  		{
  			draw_call.execute_pipeline_dependencies(m_ctx);
-@@ -1037,19 +1874,52 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1037,19 +1875,52 @@ void VKGSRender::emit_geometry(u32 sub_index)
  	}
  
  	// Programs data is dependent on vertex state
@@ -14437,7 +14613,7 @@ index 2c736de..07e224a 100644
  		u32 occlusion_id = m_occlusion_query_manager->allocate_query(*m_current_command_buffer);
  		if (occlusion_id == umax)
  		{
-@@ -1064,27 +1934,42 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1064,27 +1935,42 @@ void VKGSRender::emit_geometry(u32 sub_index)
  				if (auto task = RSX(m_ctx)->zcull().get_current_query_task()) task->result = 1;
  			}
  		}
@@ -14491,7 +14667,7 @@ index 2c736de..07e224a 100644
  
  	VkDescriptorBufferViewEx persistent_buffer = m_persistent_attribute_storage ? *m_persistent_attribute_storage : *null_buffer_view;
  	VkDescriptorBufferViewEx volatile_buffer = m_volatile_attribute_storage ? *m_volatile_attribute_storage : *null_buffer_view;
-@@ -1100,7 +1985,11 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1100,7 +1986,11 @@ void VKGSRender::emit_geometry(u32 sub_index)
  	}
  
  	// Update vertex fetch parameters
@@ -14504,7 +14680,7 @@ index 2c736de..07e224a 100644
  
  	if (update_descriptors)
  	{
-@@ -1128,6 +2017,20 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1128,6 +2018,20 @@ void VKGSRender::emit_geometry(u32 sub_index)
  
  		reload_state = true;
  	});
@@ -14525,7 +14701,7 @@ index 2c736de..07e224a 100644
  
  	if (m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING)
  	{
-@@ -1152,10 +2055,16 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1152,10 +2056,16 @@ void VKGSRender::emit_geometry(u32 sub_index)
  
  	// Bind both pipe and descriptors in one go
  	// FIXME: We only need to rebind the pipeline when reload state is set. Flags?
@@ -14543,7 +14719,7 @@ index 2c736de..07e224a 100644
  		update_draw_state();
  		begin_render_pass();
  
-@@ -1166,18 +2075,42 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1166,18 +2076,42 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			VkConditionalRenderingBeginInfoEXT info{};
  			info.sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT;
  			info.buffer = m_cond_render_buffer->value;
@@ -14586,7 +14762,7 @@ index 2c736de..07e224a 100644
  	if (!upload_info.index_info)
  	{
  		if (draw_call.is_trivial_instanced_draw)
-@@ -1210,15 +2143,30 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1210,15 +2144,30 @@ void VKGSRender::emit_geometry(u32 sub_index)
  		const VkIndexType index_type = std::get<1>(*upload_info.index_info);
  		const VkDeviceSize offset = std::get<0>(*upload_info.index_info);
  
@@ -14620,7 +14796,7 @@ index 2c736de..07e224a 100644
  		}
  		else if (m_device->get_multidraw_support())
  		{
-@@ -1229,7 +2177,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1229,7 +2178,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			m_multidraw_parameters_buffer.resize(allocation_size);
  			auto base_ptr = utils::bless<VkMultiDrawIndexedInfoEXT>(m_multidraw_parameters_buffer.data());
  
@@ -14629,7 +14805,7 @@ index 2c736de..07e224a 100644
  			auto _ptr = base_ptr;
  
  			for (const auto& range : subranges)
-@@ -1246,7 +2194,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1246,7 +2195,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
  		}
  		else
  		{
@@ -14638,7 +14814,7 @@ index 2c736de..07e224a 100644
  			const auto& subranges = draw_call.get_subranges();
  			for (const auto& range : subranges)
  			{
-@@ -1256,6 +2204,70 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1256,6 +2205,70 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			}
  		}
  	}
@@ -14709,7 +14885,7 @@ index 2c736de..07e224a 100644
  
  	m_ctx->stats.draw_exec_time += m_profiler.duration();
  }
-@@ -1292,35 +2304,193 @@ bool VKGSRender::resolve_sampler_state(rsx::flags32_t& invalidated_programs)
+@@ -1292,35 +2305,193 @@ bool VKGSRender::resolve_sampler_state(rsx::flags32_t& invalidated_programs)
  		m_current_frame->flags &= ~frame_context_state::dirty;
  	}
  
@@ -14910,7 +15086,7 @@ index 2c736de..07e224a 100644
  			// We actually need to end the subpass as a minimum. Without this, early-Z optimiazations in following draws will clobber reads from previous draws and cause flickering.
  			// Since we're ending the subpass, might as well restore DCC/HiZ for extra performance
  			ds->change_layout(*m_current_command_buffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-@@ -1339,9 +2509,12 @@ bool VKGSRender::end_draw()
+@@ -1339,9 +2510,12 @@ bool VKGSRender::end_draw()
  		}
  	}
  
@@ -14923,7 +15099,7 @@ index 2c736de..07e224a 100644
  	for (int retry = 0; retry < 3; ++retry)
  	{
  		if (retry > 0 && m_samplers_dirty) [[ unlikely ]]
-@@ -1370,7 +2543,83 @@ bool VKGSRender::end_draw()
+@@ -1370,7 +2544,83 @@ bool VKGSRender::end_draw()
  		}
  	}
  
@@ -15007,7 +15183,7 @@ index 2c736de..07e224a 100644
  	m_ctx->stats.textures_upload_time += m_profiler.duration();
  
  	u32 sub_index = 0;               // RSX subdraw ID
-@@ -1392,6 +2641,7 @@ bool VKGSRender::end_draw()
+@@ -1392,6 +2642,7 @@ bool VKGSRender::end_draw()
  
  		if (draw_call.is_trivial_instanced_draw)
  		{
@@ -15015,7 +15191,7 @@ index 2c736de..07e224a 100644
  			// We already completed. End the draw.
  			draw_call.end();
  		}
-@@ -1400,11 +2650,17 @@ bool VKGSRender::end_draw()
+@@ -1400,11 +2651,17 @@ bool VKGSRender::end_draw()
  
  	if (m_current_command_buffer->flags & vk::command_buffer::cb_has_conditional_render)
  	{
@@ -65030,10 +65206,10 @@ index 0000000..62af424
 +}
 diff --git a/rpcs3/Emu/RSX/port_prof.h b/rpcs3/Emu/RSX/port_prof.h
 new file mode 100644
-index 0000000..31d7093
+index 0000000..7fa93db
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_prof.h
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,335 @@
 +#pragma once
 +
 +// R2PORT: R2_RSX_PROF=1 counters for the Resistance 2 port. The bridge (r2rsx_bridge.cpp) sets
@@ -65200,6 +65376,8 @@ index 0000000..31d7093
 +		fc_s0, fc_s1, fc_s2, fc_s3, fc_s4, fc_s5, fc_s6, fc_s7,
 +		fc_t0, fc_t1, fc_t2, fc_t3, fc_t4, fc_t5, fc_t6, fc_t7,
 +		fc_direct,
++		// R2PORT RSX_VTX_LAYOUT_MEMO: interleaved-block analysis ns (emit_geometry), memo hits / misses / validate mismatches
++		vtx_analyse_ns, vlm_hit, vlm_miss, vlm_mismatch,
 +		x_count
 +	};
 +	static_assert(x_count <= 256);

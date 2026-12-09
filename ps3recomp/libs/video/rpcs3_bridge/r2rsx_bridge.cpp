@@ -946,11 +946,13 @@ namespace
 				const double meth = std::max(dx(r2prof::fifo_methods), 1.0);
 				bp("[r2rsx-prof]   r8 us/draw: decode state %.2f, resolve programs %.2f (texture env load %.2f), write barriers %.2f, "
 					"texture bind %.2f, on_write %.2f | Vulkan recording %.2f = pipeline+descriptors %.2f + dyn state/renderpass %.2f + draw %.2f | "
-					"vertex: index %.2f (%.0f B/draw), layout %.2f, attribute data %.0f B/draw\n",
+					"vertex: index %.2f (%.0f B/draw), layout %.2f, attribute data %.0f B/draw | "
+					"block analysis %.2f us/draw (RSX_VTX_LAYOUT_MEMO hits %.1f/f, misses %.1f/f, validate mismatches %.1f/f)\n",
 					dx(r2prof::dr_decode_ns) / us, dx(r2prof::dr_resolve_ns) / us, dx(r2prof::tex_load_ns) / us, dx(r2prof::dr_barrier_ns) / us,
 					dx(r2prof::tex_bind_ns) / us, dx(r2prof::dr_onwrite_ns) / us, vk_ns / us, dx(r2prof::vk_bind_ns) / us,
 					dx(r2prof::vk_dyn_ns) / us, dx(r2prof::vk_draw_ns) / us, dx(r2prof::vtx_idx_ns) / us, dx(r2prof::vtx_idx_bytes) / dr,
-					dx(r2prof::vtx_layout_ns) / us, dx(r2prof::vtx_data_bytes) / dr);
+					dx(r2prof::vtx_layout_ns) / us, dx(r2prof::vtx_data_bytes) / dr,
+					dx(r2prof::vtx_analyse_ns) / us, dx(r2prof::vlm_hit) / fr, dx(r2prof::vlm_miss) / fr, dx(r2prof::vlm_mismatch) / fr);
 				bp("[r2rsx-prof]   draw split us/draw: draw %.2f = objmv pre_draw %.2f + objmv after_draw %.2f + commands/other %.2f | "
 					"objmv lane joins that found the job unfinished (any site) %.2f us/draw: waited for the helper %.1f/f, run here %.1f/f (RSX_LANE_STEAL)\n",
 					dx(r2prof::vk_draw_ns) / us, dx(r2prof::om_pre_ns) / us, dx(r2prof::om_post_ns) / us,
