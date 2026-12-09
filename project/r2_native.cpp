@@ -395,7 +395,7 @@ void ncs_bucket2(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, 
                 if (g_r2nv_emit) {
                     r2nv_ndraw& r = nd.emplace_back();
                     memset(&r, 0, sizeof r);
-                    r.flags = (deferred ? R2NV_D_DEFERRED : 0u) | (st.has_1690 ? R2NV_D_HAS1690 : 0u) | (st.has_181c ? R2NV_D_HAS181C : 0u) |
+                    r.flags = R2NV_D_HAS1738 | (deferred ? R2NV_D_DEFERRED : 0u) | (st.has_1690 ? R2NV_D_HAS1690 : 0u) | (st.has_181c ? R2NV_D_HAS181C : 0u) |
                               (st.has_1834 ? R2NV_D_HAS1834 : 0u) | (st.has_183c ? R2NV_D_HAS183C : 0u) |
                               (first && !unp.empty() ? R2NV_D_UNP : 0u) | (first && rep ? R2NV_D_CLR : 0u) | (last && rep ? R2NV_D_REP : 0u);
                     r.r1738 = st.r1738; r.r1690 = st.r1690; r.r181c = st.r181c; r.r1820 = st.r1820; r.r1834 = st.r1834; r.r183c = st.r183c;
@@ -658,8 +658,7 @@ void s2_emit(S2& s, uint32_t base, uint32_t cnt, bool deferred)
         memset(&r, 0, sizeof r);
         auto has = [&](uint32_t m, uint32_t& out) { const auto it = s.st.reg.find(m); if (it == s.st.reg.end()) return false; out = it->second; return true; };
         uint32_t dummy = 0;
-        has(0x1738, r.r1738);
-        r.flags = (deferred ? R2NV_D_DEFERRED : 0u) | (unp ? R2NV_D_UNP : 0u) |
+        r.flags = (has(0x1738, r.r1738) ? R2NV_D_HAS1738 : 0u) | (deferred ? R2NV_D_DEFERRED : 0u) | (unp ? R2NV_D_UNP : 0u) |
                   (has(0x1690, r.r1690) ? R2NV_D_HAS1690 : 0u) |
                   (has(0x181C, r.r181c) && has(0x1820, r.r1820) ? R2NV_D_HAS181C : 0u) |
                   (has(0x1834, r.r1834) ? R2NV_D_HAS1834 : 0u) | (has(0x183C, r.r183c) ? R2NV_D_HAS183C : 0u) |
@@ -985,6 +984,10 @@ void s2_run(ppu_context* ctx, uint32_t kind, uint32_t bucket, uint32_t opd, uint
 
 } // namespace
 
+#include "r2_native_sky.cpp"     /* NATIVE_RE §13: sky 0x1A-0x1F (shadow token model) */
+#include "r2_native_fixed.cpp"   /* NATIVE_RE §13: bucket 9, instanced fixed geometry */
+#include "r2_native_decal.cpp"   /* NATIVE_RE §13: decals 0x38 (0061C7B8) */
+
 /* 005A6458, before / after a record-run callback cb(records, n) (kind 2; R_24 bucket, R_7 the callback's OPD). The
    begin hook runs after r2fd_cb, so the FIFO-diff callback seq is known. */
 extern "C" void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd, uint32_t r30)
@@ -1018,6 +1021,9 @@ extern "C" void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint
             else if (emitter == 0x006703D0u) t_run(ctx, 0x22, bucket, opd, ps, fd_frame, pr);
             else if (emitter == 0x0066DD88u) t_run(ctx, 0x23, bucket, opd, ps, fd_frame, pr);
             else if (emitter == 0x006688ACu) t_run(ctx, 0x27, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x0065A480u || emitter == 0x0065AD24u || emitter == 0x0065A858u || emitter == 0x0065B15Cu) sky_run(ctx, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x00658E08u) fixed_run(ctx, bucket, opd, ps, fd_frame, pr);
+            else if (emitter == 0x0061C7B8u) decal_run(ctx, bucket, opd, ps, fd_frame, pr);
         }
         const uint32_t w[6] = { 0x40000000u | 5u << 18 | 0x0100u, 0x4E415456u, 1u << 31 | (seq ? 1u << 30 : 0u) | bucket << 16 | run,
                                 emitter, seq, fd_frame };
