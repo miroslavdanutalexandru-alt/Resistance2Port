@@ -675,12 +675,12 @@ static void register_testing_options()
                "and the reuse turns itself off on any difference. Validate: always does the full lookup and only "
                "reports differences (for testing). Off: the full lookup every time, as before.",
                "R2_TEX_RT_REUSE", { {"Off  (old behaviour)", ""}, {"On  (faster, self-checked)", "1"}, {"Validate (test)", "2"} }, 0);
-    // texture_cache.cpp buffered_section::fast_hash_internal: 4-lane hash (R2_TEX_HASH_FAST)
+    // texture_cache.cpp buffered_section::fast_hash_internal: 4-lane hash (R2_TEX_HASH_FAST, default on since perf-r2-pushdelta)
     add_option(SEC_PC, "t_texhashfast", "Faster small-texture change check  (performance, test)",
                "Small textures (under 4 KB) are checked for changes by reading them through a checksum on every use. "
                "The checksum now runs four streams side by side, about twice as fast. Same detection of changes. "
                "Off: the old one-stream checksum.",
-               "R2_TEX_HASH_FAST", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+               "R2_TEX_HASH_FAST", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // vkutils/data_heap.cpp: Resizable BAR placement of the per-draw heaps (RSX_REBAR_RINGS)
     add_option(SEC_PC, "t_rebar_rings", "Resizable BAR for per-draw data  (performance, test)",
                "With Resizable BAR on (the whole video memory visible to the processor), the vertex, index and constant "
@@ -689,12 +689,12 @@ static void register_testing_options()
                "Each buffer moves only while Windows reports room for it in video memory (with 768 MB or more to spare); "
                "otherwise, and without Resizable BAR, it stays where it was. Off: only the small constant buffers use it (old).",
                "RSX_REBAR_RINGS", { {"Off  (old)", ""}, {"On  (per-draw data)", "1"}, {"On  (also texture uploads)", "2"} }, 0);
-    // VKProgramPipeline.cpp descriptor_table_t::r2_push: push only the changed slots (R2_PUSH_DELTA, needs RSX_VK_PUSH_DESC on)
+    // VKProgramPipeline.cpp descriptor_table_t::r2_push: push only the changed slots (R2_PUSH_DELTA, needs RSX_VK_PUSH_DESC on; default on since perf-r2-pushdelta)
     add_option(SEC_PC, "t_pushdelta", "Send only changed textures per draw  (performance, test)",
                "With Cheaper texture binding per draw On, the renderer handed all of a draw's textures and buffers to "
                "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
                "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
-               "R2_PUSH_DELTA", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+               "R2_PUSH_DELTA", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // VKDraw.cpp r3_rtr_same / R2_TEX_RT_REUSE eligibility, VKProgramPipeline.cpp r2_push (R2_TEXFLICKER_FIX)
     add_option(SEC_PC, "t_texflicker", "Texture flicker fix for the reuse / changed-texture tests",
                "Fixes two of the test switches above. 'Reuse render-target textures between draws' compared leftover "
@@ -725,6 +725,18 @@ static void register_testing_options()
                "working: a train of clicks that sounds like crackle. On: the volume glides down and up smoothly "
                "(one short step only where a loud sound starts suddenly) and nothing clips. Off: the old jumps.",
                "AUDIO_LIMIT_SMOOTH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // cpu_profile.inc PORT_MAIN_PRIO: the main guest thread at the RSX thread's priority (>= 8 logical CPUs)
+    add_option(SEC_PC, "t_mainprio", "Main game thread priority  (performance)",
+               "On processors with 8 or more threads the graphics thread and the game's helper threads already run "
+               "at a raised Windows priority, but the main game thread, which every frame waits on, did not, so "
+               "on 8 to 12 thread processors it could lose its core to the helpers for a moment. On: the main "
+               "thread gets the same raised priority as the graphics thread (never above it), and while it waits "
+               "for a helper it still lets that helper run. Off: normal priority, as before.",
+               "PORT_MAIN_PRIO", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // rsx_null_backend.c / rsx_d3d12_backend.c: SetThreadExecutionState keep-awake request (PORT_KEEP_AWAKE)
+    add_option(SEC_PC, "t_keepawake", "Keep the PC awake while playing",
+               "Windows is told the game is in use, so the PC does not go to sleep and the screen does not turn off during cutscenes or while playing with a controller only. Cleared when the game closes. Off: Windows' own sleep and screen timers apply while the game runs.",
+               "PORT_KEEP_AWAKE", { {"On", ""}, {"Off", "0"} }, 0);
     // VKR2Upscaler.cpp r2_fxq_flush: effect-mask redraws recorded together in one side pass (R2_FX_MASK_BATCH)
     add_option(SEC_PC, "t_fx_mask_batch", "Fewer render passes for effect masks  (performance, test)",
                "For the DLSS effect mask, every smoke, spark or muzzle-flash draw was drawn a second time into the mask "
@@ -732,13 +744,13 @@ static void register_testing_options()
                "render-pass breaks each). On: those mask draws are collected and drawn together just before the next draw "
                "that changes the depth, or when the scene drawing ends. Same mask, same picture. Off: one by one (old).",
                "R2_FX_MASK_BATCH", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
-    // VKGSRender.cpp on_begin_conditional_rendering: occlusion results copied in batches per slot (R2_COND_BATCH)
+    // VKGSRender.cpp on_begin_conditional_rendering: occlusion results copied in batches per slot (R2_COND_BATCH, default on since perf-r2-pushdelta)
     add_option(SEC_PC, "t_cond_batch", "Fewer render passes for hidden-object checks  (performance, test)",
                "Objects the game draws only when an earlier visibility check passed made the renderer stop the "
                "scene drawing, copy that one check result and start again: about 60 times per frame in Igloo. "
                "On: all finished check results are copied together in one stop, and later objects use their copy. "
                "Same results, same picture. Off: one stop per object (old).",
-               "R2_COND_BATCH", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+               "R2_COND_BATCH", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // RSXFIFO.cpp run_FIFO + port_fifo_direct.h: settings-only command packets written straight into the renderer state (R2_FIFO_DIRECT)
     add_option(SEC_PC, "t_fifo_direct", "Direct renderer command path  (performance, test)",
                "Most of the game's graphics command packets only store a setting. On: such a packet is written "
@@ -789,6 +801,14 @@ static void register_testing_options()
                "12-29 ms to that frame (for example at the first explosion). On: all of them are prepared in the "
                "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
                "RSX_CS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKCompute.cpp r2_prewarm_compute (RSX_PASS_PREWARM): SSAO / CACAO, upscaler helper, pre-filter, bloom, FG passes and overlay shaders built on a worker
+    add_option(SEC_PC, "t_pass_prewarm", "Prepare effect passes at start-up  (smoothness)",
+               "Ambient occlusion, the upscaler's helper passes (effect mask, motion blur, stability checks), the downsample "
+               "pre-filter, native bloom, frame generation and the overlay shaders run "
+               "small programs on the graphics card. Each one was prepared the first time it ran, usually on the first "
+               "frame of gameplay, which made that frame tens of milliseconds long. On: they are prepared in the "
+               "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
+               "RSX_PASS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
     // main.cpp R2_MOVIE_LFE -> AUDIO_P1_LFE=game (cellAudio.c): Bink movie LFE kept, as on PS3 (#12)
     add_option(SEC_PC, "t_movie_lfe", "Movie bass channel (LFE) on 5.1 / 7.1  (sound)",
                "Movies on a 5.1 or 7.1 setup played without their bass (LFE) channel: a workaround for Resistance 1, "
@@ -845,12 +865,18 @@ static void register_testing_options()
                "does not sleep out its timer (up to ~0.5 ms per wait). Off: the waits wake on their timer only (old "
                "behaviour).",
                "R2_LABEL_KICK", { {"On  (fix)", ""}, {"Off  (old behaviour)", "0"} }, 0);
-    // VKR2Upscaler.cpp jd_has / ps_add: cached jittered-content lookups in the DLSS/FSR draw hooks (R2_AA_HOOK_FAST)
+    // VKR2Upscaler.cpp om_cpu_scope: objmv CPU-time counter only read when printed (RSX_AA_QUIET_TIMERS)
+    add_option(SEC_PC, "t_quiet_timers", "Fewer clock reads per draw with DLSS/FSR  (performance)",
+               "With DLSS / FSR / XeSS and object motion on, the renderer read the clock twice for every moving-object "
+               "draw to fill a time counter that is only shown in diagnostic logs. On: the clock is only read when "
+               "those logs are on. Same picture; slightly less work per frame. Off: read on every draw (old).",
+               "RSX_AA_QUIET_TIMERS", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp jd_has / ps_add: cached jittered-content lookups in the DLSS/FSR draw hooks (R2_AA_HOOK_FAST, default on since perf-r2-pushdelta)
     add_option(SEC_PC, "t_aahookfast", "Cheaper DLSS/FSR work per draw  (performance, test)",
                "With DLSS / FSR / XeSS on, every draw asks whether the images it reads or tests against hold jittered "
                "content. These answers are now remembered for the rest of the frame instead of being looked up again on "
                "every draw. Same answers, same picture. Only matters with an upscaler on. Off: looked up every draw, as before.",
-               "R2_AA_HOOK_FAST", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+               "R2_AA_HOOK_FAST", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // VKR2Upscaler.cpp hook_pre_resolve: the camera vote's matrix extractions shared with a helper thread, also with object motion off (R2_VOTE_OFFLOAD)
     add_option(SEC_PC, "t_voteoffload", "Camera-motion maths on a helper thread  (performance, test)",
                "With DLSS / FSR / XeSS on, once a frame the renderer works out how the camera moved from the shapes it "
