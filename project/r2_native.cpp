@@ -958,6 +958,7 @@ void s2_run(ppu_context* ctx, uint32_t kind, uint32_t bucket, uint32_t opd, uint
 
 #include "r2_native_sky.cpp"     /* NATIVE_RE §13: sky 0x1A-0x1F (shadow token model) */
 #include "r2_native_fixed.cpp"   /* NATIVE_RE §13: bucket 9, instanced fixed geometry */
+#include "r2_native_decal.cpp"   /* NATIVE_RE §13: decals 0x38 (0061C7B8) */
 
 /* 005A6458, before / after a record-run callback cb(records, n) (kind 2; R_24 bucket, R_7 the callback's OPD). The
    begin hook runs after r2fd_cb, so the FIFO-diff callback seq is known. */
@@ -986,6 +987,7 @@ extern "C" void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint
             else if (emitter == 0x006688ACu) t_run(ctx, 0x27, bucket, opd, fseq, fd_frame, seq);
             else if (emitter == 0x0065A480u || emitter == 0x0065AD24u || emitter == 0x0065A858u || emitter == 0x0065B15Cu) sky_run(ctx, bucket, opd, fseq, fd_frame, seq);
             else if (emitter == 0x00658E08u) fixed_run(ctx, bucket, opd, fseq, fd_frame, seq);
+            else if (emitter == 0x0061C7B8u) decal_run(ctx, bucket, opd, fseq, fd_frame, seq);
         }
         const uint32_t w[6] = { 0x40000000u | 5u << 18 | 0x0100u, 0x4E415456u, 1u << 31 | (seq ? 1u << 30 : 0u) | bucket << 16 | run,
                                 emitter, seq, fd_frame };
