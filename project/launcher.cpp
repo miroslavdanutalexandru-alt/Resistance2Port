@@ -789,6 +789,13 @@ static void register_testing_options()
                "12-29 ms to that frame (for example at the first explosion). On: all of them are prepared in the "
                "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
                "RSX_CS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKCompute.cpp r2_prewarm_compute (RSX_PASS_PREWARM): SSAO / CACAO and upscaler helper passes built on a worker at start-up
+    add_option(SEC_PC, "t_pass_prewarm", "Prepare effect passes at start-up  (smoothness)",
+               "Ambient occlusion and the upscaler's helper passes (effect mask, motion blur, stability checks) run "
+               "small programs on the graphics card. Each one was prepared the first time it ran, usually on the first "
+               "frame of gameplay, which made that frame tens of milliseconds long. On: they are prepared in the "
+               "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
+               "RSX_PASS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
     // main.cpp R2_MOVIE_LFE -> AUDIO_P1_LFE=game (cellAudio.c): Bink movie LFE kept, as on PS3 (#12)
     add_option(SEC_PC, "t_movie_lfe", "Movie bass channel (LFE) on 5.1 / 7.1  (sound)",
                "Movies on a 5.1 or 7.1 setup played without their bass (LFE) channel: a workaround for Resistance 1, "

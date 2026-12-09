@@ -12707,7 +12707,7 @@ index c33ad4c..ff8671b 100644
  		// Access to this method must be externally synchronized.
  		// Offloader is guaranteed to never call this for async flushes.
 diff --git a/rpcs3/Emu/RSX/VK/VKCompute.cpp b/rpcs3/Emu/RSX/VK/VKCompute.cpp
-index b7dd795..0fe094b 100644
+index b7dd795..5d03aa9 100644
 --- a/rpcs3/Emu/RSX/VK/VKCompute.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKCompute.cpp
 @@ -3,11 +3,85 @@
@@ -12796,37 +12796,194 @@ index b7dd795..0fe094b 100644
  	std::vector<glsl::program_input> compute_task::get_inputs()
  	{
  		std::vector<glsl::program_input> result;
-@@ -112,8 +186,17 @@ namespace vk
+@@ -110,32 +184,141 @@ namespace vk
+ 		}
+ 	}
  
++	// R2PORT (RSX_PASS_PREWARM): the build step of load_program, callable from the prewarm worker
++	void compute_task::r2_build_program()
++	{
++		m_shader.create(::glsl::program_domain::glsl_compute_program, m_src);
++		auto handle = m_shader.compile();
++
++		VkComputePipelineCreateInfo create_info
++		{
++			.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
++			.stage = {
++				.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
++				.stage = VK_SHADER_STAGE_COMPUTE_BIT,
++				.module = handle,
++				.pName = "main"
++			},
++		};
++
++		auto compiler = vk::get_pipe_compiler();
++		m_program = compiler->compile(create_info, vk::pipe_compiler::COMPILE_INLINE, {}, get_inputs());
++	}
++
  	void compute_task::load_program(const vk::command_buffer& cmd)
  	{
+-		if (!m_program)
 +		if (g_r2_cs_prewarm.load(std::memory_order_acquire) == 1) [[unlikely]]
-+		{
+ 		{
+-			m_shader.create(::glsl::program_domain::glsl_compute_program, m_src);
+-			auto handle = m_shader.compile();
 +			// R2PORT RSX_CS_PREWARM: the worker may still be writing m_program; the wait counts as cs-compile
 +			const uint64_t r2_t0 = port_hitch_t0();
 +			r2_cs_prewarm_wait();
 +			_InterlockedExchangeAdd64(reinterpret_cast<volatile long long*>(&g_port_texsplit.cs_mono), static_cast<long long>(port_hitch_t0() - r2_t0));
 +		}
+ 
+-			VkComputePipelineCreateInfo create_info
+-			{
+-				.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+-				.stage = {
+-					.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+-					.stage = VK_SHADER_STAGE_COMPUTE_BIT,
+-					.module = handle,
+-					.pName = "main"
+-				},
+-			};
+-
+-			auto compiler = vk::get_pipe_compiler();
+-			m_program = compiler->compile(create_info, vk::pipe_compiler::COMPILE_INLINE, {}, get_inputs());
++		// R2PORT (RSX_PASS_PREWARM): a task the prewarm worker is still building is waited for, not built twice
++		if (r2_warm_state.load(std::memory_order_acquire) == 1)
++		{
++			r2_warm_state.wait(1, std::memory_order_acquire);
++		}
 +
- 		if (!m_program)
- 		{
++		if (!m_program)
++		{
 +			const uint64_t r2_t0 = port_hitch_t0(); // R2PORT: [spike] tex-upload cs-compile (port_hitch.h g_port_texsplit)
- 			m_shader.create(::glsl::program_domain::glsl_compute_program, m_src);
- 			auto handle = m_shader.compile();
- 
-@@ -130,6 +213,7 @@ namespace vk
- 
- 			auto compiler = vk::get_pipe_compiler();
- 			m_program = compiler->compile(create_info, vk::pipe_compiler::COMPILE_INLINE, {}, get_inputs());
++			r2_build_program();
 +			_InterlockedExchangeAdd64(reinterpret_cast<volatile long long*>(&g_port_texsplit.cs_mono), static_cast<long long>(port_hitch_t0() - r2_t0));
  		}
  
  		bind_resources(cmd);
+ 		m_program->bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
+ 	}
+ 
++	// R2PORT (RSX_PASS_PREWARM): see VKCompute.h
++	namespace
++	{
++		std::atomic<u32> g_r2_prewarm_jobs{0};
++	}
++
++	bool r2_pass_prewarm_on()
++	{
++		static const bool on = []
++		{
++			const char* e = std::getenv("RSX_PASS_PREWARM");
++			return !(e && e[0] == '0');
++		}();
++		return on;
++	}
++
++	void r2_prewarm_compute(std::vector<compute_task*> tasks)
++	{
++		// Render thread: claim the tasks not built yet (state 0 -> 1); duplicates and built ones drop out
++		std::vector<compute_task*> todo;
++		for (compute_task* t : tasks)
++		{
++			if (t && !t->m_program && t->r2_warm_state.load(std::memory_order_relaxed) == 0)
++			{
++				t->r2_warm_state.store(1, std::memory_order_relaxed);
++				todo.push_back(t);
++			}
++		}
++
++		if (todo.empty())
++		{
++			return;
++		}
++
++		g_r2_prewarm_jobs.fetch_add(1);
++		const auto finish = [](compute_task* t)
++		{
++			t->r2_warm_state.store(2, std::memory_order_release);
++			t->r2_warm_state.notify_all();
++		};
++
++		try
++		{
++			std::thread([todo, finish]
++			{
++				for (compute_task* t : todo)
++				{
++					try
++					{
++						t->r2_build_program();
++					}
++					catch (...)
++					{
++						t->m_program.reset(); // the render thread builds it at first use, as before
++					}
++
++					finish(t);
++				}
++
++				if (g_r2_prewarm_jobs.fetch_sub(1) == 1)
++				{
++					g_r2_prewarm_jobs.notify_all();
++				}
++			}).detach();
++		}
++		catch (...)
++		{
++			for (compute_task* t : todo)
++			{
++				finish(t);
++			}
++
++			if (g_r2_prewarm_jobs.fetch_sub(1) == 1)
++			{
++				g_r2_prewarm_jobs.notify_all();
++			}
++		}
++	}
++
++	void r2_prewarm_join()
++	{
++		for (u32 n = g_r2_prewarm_jobs.load(); n != 0; n = g_r2_prewarm_jobs.load())
++		{
++			g_r2_prewarm_jobs.wait(n);
++		}
++	}
++
+ 	void compute_task::run(const vk::command_buffer& cmd, u32 invocations_x, u32 invocations_y, u32 invocations_z)
+ 	{
+ 		// CmdDispatch is outside renderpass scope only
 diff --git a/rpcs3/Emu/RSX/VK/VKCompute.h b/rpcs3/Emu/RSX/VK/VKCompute.h
-index 44cc1c6..70ec1bf 100644
+index 44cc1c6..7b7bf18 100644
 --- a/rpcs3/Emu/RSX/VK/VKCompute.h
 +++ b/rpcs3/Emu/RSX/VK/VKCompute.h
-@@ -653,7 +653,7 @@ namespace vk
+@@ -12,6 +12,8 @@
+ #include "util/logs.hpp"
+ 
+ #include <unordered_map>
++#include <atomic>
++#include <vector>
+ 
+ namespace vk
+ {
+@@ -21,6 +23,7 @@ namespace vk
+ 		vk::glsl::shader m_shader;
+ 		std::unique_ptr<vk::glsl::program> m_program;
+ 		std::unique_ptr<vk::buffer> m_param_buffer;
++		std::atomic<u8> r2_warm_state{0}; // R2PORT (RSX_PASS_PREWARM): 1 = building on the prewarm worker, 2 = done
+ 
+ 		bool initialized = false;
+ 		bool unroll_loops = true;
+@@ -41,6 +44,7 @@ namespace vk
+ 		virtual void bind_resources(const vk::command_buffer& /*cmd*/) {}
+ 
+ 		void load_program(const vk::command_buffer& cmd);
++		void r2_build_program(); // R2PORT (RSX_PASS_PREWARM): GLSL -> SPIR-V -> pipeline (was inline in load_program)
+ 
+ 		void run(const vk::command_buffer& cmd, u32 invocations_x, u32 invocations_y, u32 invocations_z);
+ 		void run(const vk::command_buffer& cmd, u32 num_invocations);
+@@ -653,7 +657,7 @@ namespace vk
  			params.image_bpp = config.image_bpp;
  
  			const u32 subtexels_per_invocation = (config.image_bpp < 4) ? (4 / config.image_bpp) : 1;
@@ -12835,10 +12992,18 @@ index 44cc1c6..70ec1bf 100644
  			const u32 invocations_x = utils::aligned_div(virtual_width, optimal_group_size);
  			compute_task::run(cmd, invocations_x, config.image_height, 1);
  		}
-@@ -678,4 +678,8 @@ namespace vk
+@@ -678,4 +682,16 @@ namespace vk
  	}
  
  	void reset_compute_tasks();
++
++	// R2PORT (RSX_PASS_PREWARM, default on; 0 = off): a compute task built its program at its first run(), on the
++	// render thread (a [pipe] "other" stall, up to ~100+ ms on the first gameplay frame). These build them on a
++	// worker thread at boot instead (port passes: SSAO/CACAO, r2aa). Tasks are created on the render thread
++	// (get_compute_task) and passed in; load_program waits for a task that is still building.
++	bool r2_pass_prewarm_on();
++	void r2_prewarm_compute(std::vector<compute_task*> tasks);
++	void r2_prewarm_join(); // before tasks or the pipe compiler are destroyed
 +
 +	// R2PORT RSX_CS_PREWARM: build the texture-path compute programs on a worker at renderer start-up
 +	void r2_cs_prewarm_begin(); // render-creating thread, after the pipe compiler exists
@@ -17149,7 +17314,7 @@ index 941c8c5..4742d68 100644
  
  	struct occlusion_data
 diff --git a/rpcs3/Emu/RSX/VK/VKHelpers.cpp b/rpcs3/Emu/RSX/VK/VKHelpers.cpp
-index 1283f5d..51d37bf 100644
+index 1283f5d..b8c0599 100644
 --- a/rpcs3/Emu/RSX/VK/VKHelpers.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKHelpers.cpp
 @@ -1,4 +1,5 @@
@@ -17179,7 +17344,15 @@ index 1283f5d..51d37bf 100644
  	}
  
  	void destroy_global_resources()
-@@ -91,7 +97,7 @@ namespace vk
+@@ -64,6 +70,7 @@ namespace vk
+ 
+ 		vk::get_upload_heap()->destroy();
+ 
++		r2_prewarm_join(); // R2PORT (RSX_PASS_PREWARM): no worker may still be building a task
+ 		g_compute_tasks.clear();
+ 
+ 		for (const auto& p : g_overlay_passes)
+@@ -91,7 +98,7 @@ namespace vk
  		g_drv_no_primitive_restart = false;
  		g_drv_sanitize_fp_values = false;
  		g_drv_disable_fence_reset = false;
@@ -17280,7 +17453,7 @@ index 2a00549..34f1794 100644
  
  		overlay_pass::run(cmd, viewport, target, views, render_pass);
 diff --git a/rpcs3/Emu/RSX/VK/VKPipelineCompiler.cpp b/rpcs3/Emu/RSX/VK/VKPipelineCompiler.cpp
-index 90e24e0..db4e31c 100644
+index 90e24e0..58a5b5d 100644
 --- a/rpcs3/Emu/RSX/VK/VKPipelineCompiler.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPipelineCompiler.cpp
 @@ -1,14 +1,620 @@
@@ -18482,10 +18655,15 @@ index 90e24e0..db4e31c 100644
  		g_num_pipe_compilers = num_worker_threads;
  
  		// Initialize the workers. At least one inline compiler shall exist (doesn't actually run)
-@@ -353,15 +1209,116 @@ namespace vk
+@@ -351,17 +1207,121 @@ namespace vk
+ 		initialize_pipe_compiler(num_worker_threads, g_pipeline_cache);
+ 	}
  
++	void r2_prewarm_join(); // R2PORT (RSX_PASS_PREWARM): VKCompute.cpp
++
  	void destroy_pipe_compiler()
  	{
++		r2_prewarm_join(); // R2PORT (RSX_PASS_PREWARM): its worker compiles through the pipe compiler
 +		r2_autosave_join(); // R2PORT: R2_PIPE_CACHE_AUTOSAVE reads g_pipeline_cache
 +		r2foz::replay_stop(); // R2PORT: R2_FOSSILIZE replay threads use the pipeline cache
  		g_pipe_compilers.reset();
@@ -27550,10 +27728,10 @@ index 0000000..f040fd4
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..d743fd2
+index 0000000..e60d772
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3430 @@
+@@ -0,0 +1,3439 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -28685,6 +28863,12 @@ index 0000000..d743fd2
 +	return true;
 +}
 +
++// R2PORT (RSX_PASS_PREWARM): build these tasks' programs on the prewarm worker (off: created only, as before)
++static void r2gx_prewarm(std::vector<vk::compute_task*> tasks)
++{
++	if (vk::r2_pass_prewarm_on()) vk::r2_prewarm_compute(std::move(tasks));
++}
++
 +void VKGSRender::r2gx_bind(int phase)
 +{
 +	static const bool tp_once = (r2gx::texpack_init(), true); // textures are uploaded by draws, after the first bind
@@ -28707,14 +28891,17 @@ index 0000000..d743fd2
 +	if (!c.any) return;
 +	// R2PORT: build the SSAO compute pipelines at the first bind (boot), not at the first
 +	// gameplay frame that wants SSAO (a render-thread compile there is a visible hitch)
-+	static const bool ao_prewarm = c.ssao ? (vk::get_compute_task<vk::r2gx_ao_pass>(), vk::get_compute_task<vk::r2gx_ao_apply_pass<true>>(),
-+		vk::get_compute_task<vk::r2gx_ao_apply_pass<false>>(), true) : false;
++	// R2PORT (RSX_PASS_PREWARM): get_compute_task only creates a task (its program was still built at the first
++	// gameplay frame); r2gx_prewarm also builds the programs, on the prewarm worker
++	static const bool ao_prewarm = c.ssao ? (r2gx_prewarm({ vk::get_compute_task<vk::r2gx_ao_pass>(), vk::get_compute_task<vk::r2gx_ao_apply_pass<true>>(),
++		vk::get_compute_task<vk::r2gx_ao_apply_pass<false>>() }), true) : false;
 +	(void)ao_prewarm;
-+	static const bool cacao_prewarm = c.ao_mode == r2cacao::AO_CACAO ? (vk::get_compute_task<vk::r2gx_cacao_pass<0>>(),
-+		c.ao_quality <= 0 ? (void)vk::get_compute_task<vk::r2gx_cacao_pass<1, 0>>() : c.ao_quality == 1 ?
-+			(void)vk::get_compute_task<vk::r2gx_cacao_pass<1, 1>>() : (void)vk::get_compute_task<vk::r2gx_cacao_pass<1, 2>>(),
++	static const bool cacao_prewarm = c.ao_mode == r2cacao::AO_CACAO ? (r2gx_prewarm({ vk::get_compute_task<vk::r2gx_cacao_pass<0>>(),
++		c.ao_quality <= 0 ? static_cast<vk::compute_task*>(vk::get_compute_task<vk::r2gx_cacao_pass<1, 0>>()) : c.ao_quality == 1 ?
++			static_cast<vk::compute_task*>(vk::get_compute_task<vk::r2gx_cacao_pass<1, 1>>()) :
++			static_cast<vk::compute_task*>(vk::get_compute_task<vk::r2gx_cacao_pass<1, 2>>()),
 +		vk::get_compute_task<vk::r2gx_cacao_pass<2>>(), vk::get_compute_task<vk::r2gx_cacao_pass<3>>(),
-+		vk::get_compute_task<vk::r2gx_ao_apply_pass<true>>(), vk::get_compute_task<vk::r2gx_ao_apply_pass<false>>(), true) : false;
++		vk::get_compute_task<vk::r2gx_ao_apply_pass<true>>(), vk::get_compute_task<vk::r2gx_ao_apply_pass<false>>() }), true) : false;
 +	(void)cacao_prewarm;
 +	auto& st = g_gx;
 +	const auto& L = m_ctx->fb.layout; // the layout about to be bound
@@ -36263,10 +36450,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..5a62989
+index 0000000..82e32df
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13774 @@
+@@ -0,0 +1,13780 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -45133,6 +45320,12 @@ index 0000000..5a62989
 +			warm_compile(t2);
 +			g_warm = 2;
 +		}).detach();
++		// R2PORT (RSX_PASS_PREWARM): the other r2aa passes still built their programs at their first gameplay frame
++		if (vk::r2_pass_prewarm_on())
++		{
++			vk::r2_prewarm_compute({ vk::get_compute_task<vk::r2aa_fxmask_pass>(), vk::get_compute_task<vk::r2aa_conf_pass>(),
++				vk::get_compute_task<vk::r2aa_mblur_pass>(), vk::get_compute_task<vk::r2aa_pstab_pass>(), vk::get_compute_task<vk::r2aa_dejit_pass>() });
++		}
 +	}
 +
 +	void warm_wait()
