@@ -10750,7 +10750,7 @@ index 0de96bb..e600356 100644
  
  	template<typename T>
 diff --git a/rpcs3/Emu/RSX/RSXThread.cpp b/rpcs3/Emu/RSX/RSXThread.cpp
-index a572df4..e7e8cce 100644
+index a572df4..fd5f82f 100644
 --- a/rpcs3/Emu/RSX/RSXThread.cpp
 +++ b/rpcs3/Emu/RSX/RSXThread.cpp
 @@ -12,6 +12,14 @@
@@ -11009,7 +11009,7 @@ index a572df4..e7e8cce 100644
 +						const auto ch = m_ctx ? m_ctx->fifo.ctrl : nullptr;
 +						if (ch && st != FIFO::state::running && is_fifo_idle(m_ctx) && fifo_ctrl->get_pos() == (ch->put & ~3u))
 +						{
-+							if (zcull_ctrl->has_pending()) r2_zforce_hint();
++							if (zcull_ctrl->has_pending()) r2_zforce_hint(r2prof::zh_gw);
 +							gw.nw_idle_claims.store(gw.nw_claims.load(std::memory_order_relaxed), std::memory_order_relaxed);
 +							gw.nw_idle_seq.fetch_add(1, std::memory_order_release);
 +						}
@@ -11029,7 +11029,7 @@ index a572df4..e7e8cce 100644
 +							}
 +							else
 +							{
-+								r2_zforce_hint();
++								r2_zforce_hint(r2prof::zh_label);
 +							}
 +						}
 +						else
@@ -11229,7 +11229,7 @@ index a572df4..e7e8cce 100644
 +			eng_interrupt_mask.clear(rsx::pipe_flush_interrupt);
 +			mm_flush();
 +			m_ctx->graphics_state |= rsx::pipeline_state::fragment_constants_dirty;
-+			zcull_ctrl->r2_hint_newest(this);
++			zcull_ctrl->r2_hint_newest(this, r2prof::zh_label);
 +		}
 +
 +		m_r2_deferred_labels.push_back({ address, data, target, m_r2_flip_seq, get_system_time() });
@@ -11332,7 +11332,7 @@ index a572df4..e7e8cce 100644
 +					return;
 +				}
 +
-+				r2_zforce_hint();
++				r2_zforce_hint(r2prof::zh_label);
 +				r2prof::addx(r2prof::zc_flip_carried, m_r2_deferred_labels.size());
 +			}
 +			return;
@@ -11379,17 +11379,17 @@ index a572df4..e7e8cce 100644
 +		const u64 idle_us = performance_counters.r2_idle_ts_lazy ? 0 : get_system_time() - performance_counters.FIFO_idle_timestamp; // RSX_FIFO_NOP_LAZY_TS: NOP just seen
 +		if (r2memo::zcull_idle_flush_due(on, true, fifo_idle, idle_us, zcull_ctrl->r2_claimed_count(), zcull_ctrl->r2_has_critical()))
 +		{
-+			r2_zforce_hint();
++			r2_zforce_hint(r2prof::zh_idle);
 +		}
 +	}
 +
 +	// R2PORT (gfx perf 2026-11-15): [spike] zcull-forced counts the hints that submitted a command buffer. Most idle-loop hints find
 +	// the newest claimed query already submitted (VKGSRender::sync_hint returns without a flush); counting those read as
 +	// hundreds of forced submits per frame against 15-20 real ones.
-+	void thread::r2_zforce_hint()
++	void thread::r2_zforce_hint(int why)
 +	{
 +		const u64 before = g_port_rsx_submit_serial;
-+		zcull_ctrl->r2_hint_newest(this);
++		zcull_ctrl->r2_hint_newest(this, why);
 +		if (g_port_rsx_submit_serial != before) port_hitch_count(PH_ZFORCE, 1);
 +	}
 +
@@ -11530,7 +11530,7 @@ index a572df4..e7e8cce 100644
 +		{
 +			m_r2_crit_flush_us = now;
 +			m_r2_crit_next_us = now + delay;
-+			r2_zforce_hint();
++			r2_zforce_hint(r2prof::zh_crit);
 +		}
 +		else
 +		{
@@ -11696,7 +11696,7 @@ index a572df4..e7e8cce 100644
  
  	void thread::request_renderer_update()
 diff --git a/rpcs3/Emu/RSX/RSXThread.h b/rpcs3/Emu/RSX/RSXThread.h
-index 7f134af..ab317bd 100644
+index 7f134af..4933260 100644
 --- a/rpcs3/Emu/RSX/RSXThread.h
 +++ b/rpcs3/Emu/RSX/RSXThread.h
 @@ -129,6 +129,16 @@ namespace rsx
@@ -11750,7 +11750,7 @@ index 7f134af..ab317bd 100644
 +		void r2_sync_exact(); // R2PORT: strict-mode sync() equivalent under relaxed ZCULL (308A COLOR, RSX_STRICT)
 +		void r2_zcull_idle_flush(); // R2PORT: RSX_ZCULL_IDLE_FLUSH
 +		void r2_zcull_crit_flush(); // R2PORT: RSX_ZCULL_CRIT_FLUSH_US
-+		void r2_zforce_hint(); // R2PORT: idle / crit flush hint, [spike] zcull-forced when it submitted
++		void r2_zforce_hint(int why = -1); // R2PORT: idle / crit flush hint (why: RSX_ZCULL_HINT_COALESCE diag caller), [spike] zcull-forced when it submitted
 +		u64 m_r2_crit_flush_us = 0; // R2PORT: last RSX_ZCULL_CRIT_FLUSH_US submit (system time us)
 +		u64 m_r2_crit_next_us = 0; // R2PORT: RSX_HK_ZCULL_FAST, earliest time the crit flush can be due
 +		void r2_rsx_thread_ab(); // R2PORT: RSX_THREAD_AB
@@ -11759,7 +11759,7 @@ index 7f134af..ab317bd 100644
  		std::string_view renderer_info() const { return m_renderer_info; }
  
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.cpp b/rpcs3/Emu/RSX/RSXZCULL.cpp
-index 8f61814..2080ad5 100644
+index 8f61814..2072b75 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.cpp
 +++ b/rpcs3/Emu/RSX/RSXZCULL.cpp
 @@ -3,6 +3,77 @@
@@ -11922,7 +11922,7 @@ index 8f61814..2080ad5 100644
  
 -		void ZCULL_control::clear(class ::rsx::thread* ptimer, u32 type)
 +		void ZCULL_control::r2_pop_retired(usz processed)
- 		{
++		{
 +			for (usz i = 0; i < processed; ++i)
 +			{
 +				r2_sink_unref(m_pending_writes[i].sink); // PORT: RSX_ZCULL_FIND_FAST
@@ -11957,7 +11957,7 @@ index 8f61814..2080ad5 100644
 +		}
 +
 +		void ZCULL_control::clear(class ::rsx::thread* ptimer, u32 type, bool discard_active, bool r2_flip)
-+		{
+ 		{
 +			port_rcpu_scope r2_rc(RC_ZCULL); // R2PORT: PORT_RSX_CPU_PROF
  			if (!(type & CELL_GCM_ZPASS_PIXEL_CNT))
  			{
@@ -11999,9 +11999,8 @@ index 8f61814..2080ad5 100644
 +				if (const u64 n = ++r2_n; n == 1 || (n & 1023) == 0)
 +					rsx_log.notice("R2_ZCULL_FLIP_VISIBLE: %llu flip clear(s) dropped unread occlusion results; counted as visible", n);
 +			}
- 		}
- 
--		void ZCULL_control::on_draw()
++		}
++
 +		void ZCULL_control::r2_flip_keep(::rsx::thread* ptimer)
 +		{
 +			usz unclaimed = 0;
@@ -12035,8 +12034,9 @@ index 8f61814..2080ad5 100644
 +					std::fprintf(stderr, "[zcull] flip keep (default; RSX_ZCULL_FLIP_CLEAR=1 reverts): unclaimed queries kept over a flip %llu, dropped stale %llu\n",
 +						static_cast<unsigned long long>(m_r2_flip_kept), static_cast<unsigned long long>(m_r2_flip_dropped));
 +			}
-+		}
-+
+ 		}
+ 
+-		void ZCULL_control::on_draw()
 +		void ZCULL_control::on_draw(u32 r2_guest_samples)
  		{
  			if (m_current_task)
@@ -12198,7 +12198,7 @@ index 8f61814..2080ad5 100644
  					}
  					else
  					{
-@@ -738,28 +958,235 @@ namespace rsx
+@@ -738,28 +958,257 @@ namespace rsx
  
  			if (processed)
  			{
@@ -12226,7 +12226,7 @@ index 8f61814..2080ad5 100644
 +		void ZCULL_control::r3_guest_wait_submit(::rsx::thread* ptimer)
 +		{
 +			const u64 tag0 = m_sync_tag;
-+			r2_hint_newest(ptimer);
++			r2_hint_newest(ptimer, r2prof::zh_gw);
 +			if (m_sync_tag != tag0) g_guest_wait.submits.fetch_add(1, std::memory_order_relaxed);
 +		}
 +
@@ -12358,7 +12358,7 @@ index 8f61814..2080ad5 100644
 +				return;
 +			}
 +			const u64 tag0 = m_sync_tag;
-+			r2_hint_newest(ptimer);
++			r2_hint_newest(ptimer, r2prof::zh_precise);
 +			e.kicked_us = now;
 +			if (m_sync_tag != tag0)
 +			{
@@ -12396,7 +12396,7 @@ index 8f61814..2080ad5 100644
 +		// R2PORT: R2_ZCULL_EXACTFAST (see thread::r2_poll_deferred_labels)
 +		void ZCULL_control::r2_retire_until(::rsx::thread* ptimer, u64 target)
 +		{
-+			r2_hint_newest(ptimer);
++			r2_hint_newest(ptimer, r2prof::zh_label);
 +			while (m_r2_retired < target && !m_pending_writes.empty())
 +			{
 +				const u32 claimed = r2_claimed_count();
@@ -12422,7 +12422,7 @@ index 8f61814..2080ad5 100644
  
 -				ptimer->async_tasks_pending -= processed;
 +		// R2PORT: same reverse scan as sync()
-+		void ZCULL_control::r2_hint_newest(::rsx::thread* ptimer)
++		void ZCULL_control::r2_hint_newest(::rsx::thread* ptimer, int why)
 +		{
 +			for (auto It = m_pending_writes.rbegin(); It != m_pending_writes.rend(); ++It)
 +			{
@@ -12430,7 +12430,9 @@ index 8f61814..2080ad5 100644
 +				{
 +					if (It->query->sync_tag > m_sync_tag)
 +					{
++						if (r2prof::enabled) [[unlikely]] r2prof::hint_why = why >= 0 ? static_cast<r2prof::xc>(why) : r2prof::zh_other;
 +						ptimer->sync_hint(FIFO::interrupt_hint::zcull_sync, { .query = It->query });
++						r2prof::hint_why = r2prof::zh_other;
 +					}
 +
 +					break;
@@ -12438,13 +12440,33 @@ index 8f61814..2080ad5 100644
  			}
  		}
  
++		// R2PORT: RSX_ZCULL_HINT_COALESCE (default on, 0 = off; port of R3 1eae6cb). Upstream only advances m_sync_tag through
++		// hints, so a query that an ordinary submit (flip, RSX_OCC_KICK, fault flush, a full ring) already sent to the GPU still
++		// looks unsubmitted: RSX_ZCULL_CRIT_FLUSH_US then sees it as an overdue claim and forces one more submit of the command
++		// buffer being recorded (holding only newer work), and update()/sync() hint it again. Every claimed query got its
++		// sync_tag when it was ended (read_report / set_active take m_timer++ right after end_host_query records the end
++		// into the current command buffer), so after a submit on rsx::thread every tag below m_timer is on the GPU. The
++		// active query keeps getting new tags with its next draws. Same queries, same values; only redundant submits go.
++		bool r3_zcull_hint_coalesce()
++		{
++			static const bool on = [] { const char* v = std::getenv("RSX_ZCULL_HINT_COALESCE"); return !(v && v[0] == '0'); }();
++			return on;
++		}
++
++		void ZCULL_control::r3_on_cb_submitted()
++		{
++			if (!m_timer || m_sync_tag >= m_timer - 1) return;
++			m_sync_tag = m_timer - 1;
++			r2prof::addx(r2prof::zh_tag_adv);
++		}
++
  		flags32_t ZCULL_control::read_barrier(::rsx::thread* ptimer, u32 memory_address, u32 memory_range, flags32_t flags)
  		{
 +			port_rcpu_scope r2_rc(RC_ZCULL); // R2PORT: PORT_RSX_CPU_PROF
  			if (m_pending_writes.empty())
  				return result_none;
  
-@@ -858,6 +1285,15 @@ namespace rsx
+@@ -858,6 +1307,15 @@ namespace rsx
  			query_search_result result{};
  			u32 stat_id = umax;
  
@@ -12460,7 +12482,7 @@ index 8f61814..2080ad5 100644
  			for (auto It = m_pending_writes.crbegin(); It != m_pending_writes.crend(); ++It)
  			{
  				if (stat_id != umax) [[unlikely]]
-@@ -958,6 +1394,36 @@ namespace rsx
+@@ -958,6 +1416,36 @@ namespace rsx
  		void ZCULL_control::on_report_completed(vm::addr_t address)
  		{
  			const auto location = rsx::classify_location(address);
@@ -12497,7 +12519,7 @@ index 8f61814..2080ad5 100644
  			if (!m_pages_accessed[location])
  			{
  				const auto page_address = utils::page_start(static_cast<u32>(address));
-@@ -983,7 +1449,11 @@ namespace rsx
+@@ -983,7 +1471,11 @@ namespace rsx
  		{
  			// Externally synchronized
  			rsx_log.warning("Reports area at location %s was accessed. ZCULL optimizations will be disabled.", location_tostring(location));
@@ -12510,7 +12532,7 @@ index 8f61814..2080ad5 100644
  
  			// Unlock pages
  			for (auto& p : m_locked_pages[location])
-@@ -1005,6 +1475,12 @@ namespace rsx
+@@ -1005,6 +1497,12 @@ namespace rsx
  			}
  
  			m_locked_pages[location].clear();
@@ -12523,7 +12545,7 @@ index 8f61814..2080ad5 100644
  		}
  
  		bool ZCULL_control::on_access_violation(u32 address)
-@@ -1018,6 +1494,53 @@ namespace rsx
+@@ -1018,6 +1516,53 @@ namespace rsx
  				return false;
  			}
  
@@ -12577,7 +12599,7 @@ index 8f61814..2080ad5 100644
  			bool need_disable_optimizations = false;
  			{
  				reader_lock lock(m_pages_mutex);
-@@ -1063,6 +1586,24 @@ namespace rsx
+@@ -1063,6 +1608,24 @@ namespace rsx
  			return false;
  		}
  
@@ -12603,7 +12625,7 @@ index 8f61814..2080ad5 100644
  		// Conditional rendering helpers
  		void conditional_render_eval::reset()
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.h b/rpcs3/Emu/RSX/RSXZCULL.h
-index d262cec..dd51c57 100644
+index d262cec..9da8426 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.h
 +++ b/rpcs3/Emu/RSX/RSXZCULL.h
 @@ -9,8 +9,10 @@
@@ -12638,7 +12660,7 @@ index d262cec..dd51c57 100644
  		};
  
  		struct query_search_result
-@@ -97,6 +103,35 @@ namespace rsx
+@@ -97,6 +103,36 @@ namespace rsx
  			max_stat_registers    = 8192   // Size of the statistics cache
  		};
  
@@ -12670,11 +12692,12 @@ index d262cec..dd51c57 100644
 +		};
 +		inline guest_wait_state g_guest_wait;
 +		bool guest_wait_enabled();
++		bool r3_zcull_hint_coalesce(); // R2PORT: RSX_ZCULL_HINT_COALESCE (see ZCULL_control::r3_on_cb_submitted)
 +
  		// Host occlusion query provider. Implemented by the renderer.
  		// The defaults report everything as visible.
  		class occlusion_query_provider
-@@ -147,9 +182,22 @@ namespace rsx
+@@ -147,9 +183,22 @@ namespace rsx
  			u64 m_sync_tag = 0;
  			u64 m_timer = 0;
  
@@ -12698,7 +12721,7 @@ index d262cec..dd51c57 100644
  			// Enables/disables the ZCULL unit
  			void set_active(class ::rsx::thread* ptimer, bool state, bool flush_queue);
  
-@@ -198,8 +246,15 @@ namespace rsx
+@@ -198,8 +247,15 @@ namespace rsx
  			void read_report(class ::rsx::thread* ptimer, vm::addr_t sink, u32 type);
  
  			// Clears current stat block and increments stat_tag_id
@@ -12716,7 +12739,7 @@ index d262cec..dd51c57 100644
  			// Forcefully flushes all
  			void sync(class ::rsx::thread* ptimer);
  
-@@ -211,7 +266,7 @@ namespace rsx
+@@ -211,7 +267,7 @@ namespace rsx
  			void update(class ::rsx::thread* ptimer, u32 sync_address = 0, bool hint = false);
  
  			// Draw call notification
@@ -12725,7 +12748,7 @@ index d262cec..dd51c57 100644
  
  			// The bound context is about to change. The active query counts the outgoing context's draws, so it ends here.
  			void on_context_switch(class ::rsx::thread* ptimer);
-@@ -222,6 +277,70 @@ namespace rsx
+@@ -222,6 +278,74 @@ namespace rsx
  			// Check for pending writes
  			bool has_pending() const { return !m_pending_writes.empty(); }
  
@@ -12740,7 +12763,11 @@ index d262cec..dd51c57 100644
 +			bool r2_has_critical() const { return m_critical_reports_in_flight != 0; }
 +			u64 r2_last_tsc() const { return m_tsc; } // R2PORT: RSX_HK_ZCULL_FAST (clock read by the last update())
 +			// Submits the newest claimed query to the GPU so that the reports retire without a later hard sync
-+			void r2_hint_newest(class ::rsx::thread* ptimer);
++			// why: r2prof::xc caller id for the RSX_ZCULL_HINT_COALESCE diag (R2_RSX_PROF only)
++			void r2_hint_newest(class ::rsx::thread* ptimer, int why = -1);
++			// R2PORT: RSX_ZCULL_HINT_COALESCE. A primary command buffer was submitted on rsx::thread: every claimed query was
++			// ended in it or earlier, so mark them submitted (as a hint would) and later hints/crit flushes skip them
++			void r3_on_cb_submitted();
 +			// R2PORT: R2_ZCULL_EXACTFAST. Blocking read of the oldest claimed reports until m_r2_retired >= target (only the
 +			// reports a deferred label waits for; strict sync() reads every claimed report).
 +			void r2_retire_until(class ::rsx::thread* ptimer, u64 target);
@@ -12796,7 +12823,7 @@ index d262cec..dd51c57 100644
  			// Check if queries are currently active
  			bool has_active_queries() const { return host_queries_active; }
  
-@@ -239,6 +358,8 @@ namespace rsx
+@@ -239,6 +363,8 @@ namespace rsx
  
  			// Check paging issues
  			bool on_access_violation(u32 address);
@@ -15136,7 +15163,7 @@ index 439cd37..81ddd8a 100644
  	decompiler.device_props.has_low_precision_rounding = vk::is_NVIDIA(vk::get_driver_vendor());
  	decompiler.Task();
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.cpp b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
-index b101a27..959c407 100644
+index b101a27..31a9e09 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 @@ -5,6 +5,7 @@
@@ -16195,17 +16222,18 @@ index b101a27..959c407 100644
  			m_flush_requests.post(false);
  			m_flush_requests.remove_one();
  		}
-@@ -1779,7 +2453,9 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
+@@ -1779,7 +2453,10 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
  
  		// Unavoidable hard sync coming up, flush immediately
  		// This heavyweight hint should be used with caution
 +		r2prof::addx(r2prof::fl_zcull_hint); // R2PORT
++		r2prof::addx(r2prof::hint_why); // R2PORT: RSX_ZCULL_HINT_COALESCE diag (caller)
  		std::lock_guard lock(m_flush_queue_mutex);
 +		g_port_submit_why = PH_SW_ZHINT; // R2PORT: [spike] submit reasons
  		flush_command_queue();
  
  		if (m_flush_requests.pending())
-@@ -1792,8 +2468,134 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
+@@ -1792,8 +2469,134 @@ void VKGSRender::on_sync_hint(rsx::FIFO::interrupt_hint hint, rsx::reports::sync
  	}
  }
  
@@ -16340,7 +16368,7 @@ index b101a27..959c407 100644
  	if (m_queue_status & flush_queue_state::deadlock)
  	{
  		// Clear offloader deadlock
-@@ -1813,6 +2615,8 @@ bool VKGSRender::on_local_task(rsx::FIFO::state state)
+@@ -1813,6 +2616,8 @@ bool VKGSRender::on_local_task(rsx::FIFO::state state)
  	{
  		if (m_flush_queue_mutex.try_lock())
  		{
@@ -16349,7 +16377,7 @@ index b101a27..959c407 100644
  			// TODO: Determine if a hard sync is necessary
  			// Pipeline barriers later may do a better job synchronizing than wholly stalling the pipeline
  			flush_command_queue();
-@@ -1834,6 +2638,8 @@ bool VKGSRender::on_local_task(rsx::FIFO::state state)
+@@ -1834,6 +2639,8 @@ bool VKGSRender::on_local_task(rsx::FIFO::state state)
  			}
  			m_ctx->graphics_state.clear(rsx::pipeline_state::framebuffer_reads_dirty);
  		}
@@ -16358,7 +16386,7 @@ index b101a27..959c407 100644
  	}
  
  	return true;
-@@ -1850,8 +2656,10 @@ bool VKGSRender::load_program()
+@@ -1850,8 +2657,10 @@ bool VKGSRender::load_program()
  	constexpr u32 pipeline_properties_invalidate_bits = (RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING | RSX_SHADER_CONTROL_EMULATE_DEPTH_RANGE);
  	const u32 pipeline_properties_ctrl = m_ctx->program.fragment_program.ctrl & pipeline_properties_invalidate_bits;
  
@@ -16369,7 +16397,7 @@ index b101a27..959c407 100644
  		pipeline_properties_ctrl != m_pipeline_properties_ctrl ||
  		vk::get_renderpass_format_key(m_pipeline_properties.renderpass_key) != vk::get_renderpass_format_key(m_current_renderpass_key) || // We only care about RP format mismatch
  		m_pipeline_properties.state.cs.attachmentCount != m_draw_buffers.size();
-@@ -1902,10 +2710,11 @@ bool VKGSRender::load_program()
+@@ -1902,10 +2711,11 @@ bool VKGSRender::load_program()
  			u8((m_current_renderpass_key >> 16) & 0xF),
  			m_device->get_depth_bounds_support(),
  			!!(m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING),
@@ -16382,7 +16410,7 @@ index b101a27..959c407 100644
  		m_pipeline_properties_ctrl = pipeline_properties_ctrl;
  
  		if (m_program &&
-@@ -1935,7 +2744,7 @@ bool VKGSRender::load_program()
+@@ -1935,7 +2745,7 @@ bool VKGSRender::load_program()
  	{
  		vk::enter_uninterruptible();
  
@@ -16391,7 +16419,7 @@ index b101a27..959c407 100644
  		{
  			m_ctx->stats.program_cache_lookups_total += 2;
  			if (m_ctx->program.cache_hint.has_fragment_program())
-@@ -1950,15 +2759,147 @@ bool VKGSRender::load_program()
+@@ -1950,15 +2760,147 @@ bool VKGSRender::load_program()
  
  		// Load current program from cache
  		// The shader interpreter does not emulate the depth range; compile those programs synchronously instead
@@ -16546,7 +16574,7 @@ index b101a27..959c407 100644
  
  		vk::leave_uninterruptible();
  
-@@ -2014,6 +2955,13 @@ bool VKGSRender::load_program()
+@@ -2014,6 +2956,13 @@ bool VKGSRender::load_program()
  
  	if (m_program)
  	{
@@ -16560,7 +16588,7 @@ index b101a27..959c407 100644
  		std::tie(m_vs_binding_table, m_fs_binding_table) = get_binding_table();
  	}
  	else
-@@ -2042,22 +2990,79 @@ void VKGSRender::load_program_env()
+@@ -2042,22 +2991,79 @@ void VKGSRender::load_program_env()
  
  	const bool update_transform_constants = m_stale_constants.test(rsx::draw_state_t::group::transform_constants);
  	const bool update_fragment_constants = m_stale_constants.test(rsx::draw_state_t::group::fragment_constants);
@@ -16643,7 +16671,7 @@ index b101a27..959c407 100644
  		m_vertex_env_ring_info.unmap();
  		m_vertex_env_dynamic_offset = mem;
  
-@@ -2067,6 +3072,7 @@ void VKGSRender::load_program_env()
+@@ -2067,6 +3073,7 @@ void VKGSRender::load_program_env()
  
  	if (update_instancing_data)
  	{
@@ -16651,7 +16679,7 @@ index b101a27..959c407 100644
  		// Combines transform load + instancing lookup table
  		const auto alignment = m_device->gpu().get_limits().minStorageBufferOffsetAlignment;
  		usz indirection_table_offset = 0;
-@@ -2093,6 +3099,22 @@ void VKGSRender::load_program_env()
+@@ -2093,6 +3100,22 @@ void VKGSRender::load_program_env()
  	}
  	else if (update_transform_constants)
  	{
@@ -16674,7 +16702,7 @@ index b101a27..959c407 100644
  		// Transform constants
  		usz mem_offset = 0;
  		auto alloc_storage = [&](usz size) -> std::pair<void*, usz>
-@@ -2102,15 +3124,44 @@ void VKGSRender::load_program_env()
+@@ -2102,15 +3125,44 @@ void VKGSRender::load_program_env()
  		};
  
  		auto io_buf = rsx::io_buffer(alloc_storage);
@@ -16720,7 +16748,7 @@ index b101a27..959c407 100644
  		}
  	}
  
-@@ -2119,6 +3170,7 @@ void VKGSRender::load_program_env()
+@@ -2119,6 +3171,7 @@ void VKGSRender::load_program_env()
  		// Fragment constants
  		if (fragment_constants_size)
  		{
@@ -16728,7 +16756,7 @@ index b101a27..959c407 100644
  			m_fragment_constants_dynamic_offset = m_fragment_constants_allocator->alloc_bytes(fragment_constants_size);
  			auto buf = m_fragment_constants_ring_info.map(m_fragment_constants_dynamic_offset, fragment_constants_size);
  
-@@ -2134,10 +3186,24 @@ void VKGSRender::load_program_env()
+@@ -2134,10 +3187,24 @@ void VKGSRender::load_program_env()
  
  	if (update_fragment_env)
  	{
@@ -16754,7 +16782,7 @@ index b101a27..959c407 100644
  		m_fragment_env_ring_info.unmap();
  
  		m_fragment_env_buffer_info = m_fragment_env_ring_info.window<32>(m_fragment_env_dynamic_offset, 32, gpu_limits.maxUniformBufferRange);
-@@ -2146,10 +3212,12 @@ void VKGSRender::load_program_env()
+@@ -2146,10 +3213,12 @@ void VKGSRender::load_program_env()
  
  	if (update_fragment_texture_env)
  	{
@@ -16767,7 +16795,7 @@ index b101a27..959c407 100644
  		m_fragment_texture_params_ring_info.unmap();
  
  		m_fragment_texture_params_buffer_info = m_fragment_texture_params_ring_info.window<768>(m_texture_parameters_dynamic_offset, 768, gpu_limits.maxUniformBufferRange);
-@@ -2198,6 +3266,7 @@ void VKGSRender::load_program_env()
+@@ -2198,6 +3267,7 @@ void VKGSRender::load_program_env()
  		}
  	}
  
@@ -16775,7 +16803,7 @@ index b101a27..959c407 100644
  	m_program->bind_uniform(m_vertex_env_buffer_info, vk::glsl::binding_set_index_vertex, m_vs_binding_table->context_buffer_location);
  	m_program->bind_uniform(m_vertex_layout_stream_info, vk::glsl::binding_set_index_vertex, m_vs_binding_table->vertex_buffers_location + 2);
  	m_program->bind_uniform(m_fragment_env_buffer_info, vk::glsl::binding_set_index_fragment, m_fs_binding_table->context_buffer_location);
-@@ -2382,6 +3451,7 @@ void VKGSRender::update_vertex_env(u32 id, const vk::vertex_upload_info& vertex_
+@@ -2382,6 +3452,7 @@ void VKGSRender::update_vertex_env(u32 id, const vk::vertex_upload_info& vertex_
  		vertex_info.persistent_window_offset,
  		vertex_info.volatile_window_offset);
  
@@ -16783,7 +16811,7 @@ index b101a27..959c407 100644
  	m_vertex_layout_ring_info.unmap();
  }
  
-@@ -2420,6 +3490,7 @@ void VKGSRender::patch_transform_constants(rsx::context* /*ctx*/, u32 index, u32
+@@ -2420,6 +3491,7 @@ void VKGSRender::patch_transform_constants(rsx::context* /*ctx*/, u32 index, u32
  void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore wait_semaphore, VkSemaphore signal_semaphore, VkPipelineStageFlags pipeline_stage_flags)
  {
  	ensure(!m_queue_status.test_and_set(flush_queue_state::flushing));
@@ -16791,7 +16819,7 @@ index b101a27..959c407 100644
  
  	// Host MM sync before executing anything on the GPU
  	rsx::mm_flush();
-@@ -2484,8 +3555,13 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2484,8 +3556,13 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		m_host_dma_ctrl->host_ctx()->on_label_release();
  	}
  
@@ -16805,7 +16833,7 @@ index b101a27..959c407 100644
  
  	// Supporting concurrent access vastly simplifies this logic.
  	// Instead of doing CB slice injection, we can just chain these together logically with the async stream going first
-@@ -2518,7 +3594,14 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2518,7 +3595,15 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		primary_submit_info.queue_signal(signal_semaphore);
  	}
  
@@ -16817,10 +16845,11 @@ index b101a27..959c407 100644
 +	m_r2_gpu_timer.poll(); // R2PORT: RSX_GPU_TIME
 +	m_r3_kick_draws = 0; // PORT: RSX_OCC_KICK
 +	m_r3_kick_t0 = get_system_time();
++	if (rsx::reports::r3_zcull_hint_coalesce()) { auto* const t = RSX(m_ctx); if (t->is_current_thread()) t->zcull().r3_on_cb_submitted(); } // R2PORT: RSX_ZCULL_HINT_COALESCE
  
  	m_queue_status.clear(flush_queue_state::flushing);
  }
-@@ -2533,9 +3616,46 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2533,9 +3618,46 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	if (m_draw_fbo && layout.ignore_change)
  	{
  		// Nothing has changed, we're still using the same framebuffer
@@ -16867,7 +16896,7 @@ index b101a27..959c407 100644
  	res()->surface_cache.prepare_render_target(*m_current_command_buffer,
  		m_ctx->fb.layout.color_format, m_ctx->fb.layout.depth_format,
  		m_ctx->fb.layout.width, m_ctx->fb.layout.height,
-@@ -2544,18 +3664,68 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2544,18 +3666,68 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		m_ctx->fb.layout.actual_color_pitch, m_ctx->fb.layout.actual_zeta_pitch,
  		RSX(m_ctx)->resolution_scaling_config);
  
@@ -16940,7 +16969,7 @@ index b101a27..959c407 100644
  		}
  
  		m_ctx->fb.surface_info[i].address = m_ctx->fb.surface_info[i].pitch = 0;
-@@ -2573,6 +3743,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2573,6 +3745,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  			const utils::address_range32 surface_range = m_ctx->fb.depth_surface_info.get_memory_range();
  			res()->texture_cache.set_memory_read_flags(surface_range, rsx::memory_read_flags::flush_once);
  			res()->texture_cache.flush_if_cache_miss_likely(*m_current_command_buffer, surface_range);
@@ -16948,7 +16977,7 @@ index b101a27..959c407 100644
  		}
  
  		m_ctx->fb.depth_surface_info.address = m_ctx->fb.depth_surface_info.pitch = 0;
-@@ -2583,6 +3754,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2583,6 +3756,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		m_ctx->fb.depth_surface_info.samples = samples;
  	}
  
@@ -16960,7 +16989,7 @@ index b101a27..959c407 100644
  	// Bind created rtts as current fbo...
  	const auto draw_buffers = rsx::utility::get_rtt_indexes(m_ctx->fb.layout.target);
  	m_draw_buffers.clear();
-@@ -2618,11 +3794,29 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2618,11 +3796,29 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	// Before messing with memory properties, flush command queue if there are dma transfers queued up
  	if (m_current_command_buffer->flags & vk::command_buffer::cb_has_dma_transfer)
  	{
@@ -16990,7 +17019,7 @@ index b101a27..959c407 100644
  		for (auto& surface : res()->surface_cache.superseded_surfaces)
  		{
  			res()->texture_cache.discard_framebuffer_memory_region(*m_current_command_buffer, surface->get_memory_range());
-@@ -2630,13 +3824,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2630,13 +3826,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.superseded_surfaces.clear();
  	}
@@ -17006,7 +17035,7 @@ index b101a27..959c407 100644
  
  			if (lock &&
  #ifdef TEXTURE_CACHE_DEBUG
-@@ -2666,13 +3861,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2666,13 +3863,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.orphaned_surfaces.clear();
  	}
@@ -17022,7 +17051,7 @@ index b101a27..959c407 100644
  		{
  			res()->texture_cache.lock_memory_region(
  				*m_current_command_buffer, res()->surface_cache.m_bound_render_targets[index].second, surface_range, true,
-@@ -2684,6 +3880,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2684,6 +3882,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  			res()->texture_cache.commit_framebuffer_memory_region(*m_current_command_buffer, surface_range);
  		}
  	}
@@ -17030,7 +17059,7 @@ index b101a27..959c407 100644
  
  	if (m_ctx->fb.depth_surface_info.address && m_ctx->fb.depth_surface_info.pitch)
  	{
-@@ -2701,6 +3898,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2701,6 +3900,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		}
  	}
  
@@ -17047,7 +17076,7 @@ index b101a27..959c407 100644
  	std::vector<u8> input_attachments{};
  	if ((m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING) &&
  		!m_ctx->draw_state.dirty.test(rsx::draw_state_t::group::fragment_program))
-@@ -2737,6 +3944,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2737,6 +3946,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	m_draw_fbo->add_ref();
  
  	set_viewport();
@@ -17055,7 +17084,7 @@ index b101a27..959c407 100644
  	return true;
  }
  
-@@ -2758,20 +3966,39 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
+@@ -2758,20 +3968,39 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
  
  bool VKGSRender::scaled_image_from_memory(const rsx::blit_src_info& src, const rsx::blit_dst_info& dst, bool interpolate)
  {
@@ -17095,7 +17124,7 @@ index b101a27..959c407 100644
  	return false;
  }
  
-@@ -2826,21 +4053,67 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
+@@ -2826,21 +4055,67 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
  	if (data.is_current(m_current_command_buffer))
  		return false;
  
@@ -17163,7 +17192,7 @@ index b101a27..959c407 100644
  			flush_command_queue();
  
  			if (m_flush_requests.pending())
-@@ -2852,7 +4125,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
+@@ -2852,7 +4127,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
  			busy_wait();
  		}
  
@@ -17200,7 +17229,7 @@ index b101a27..959c407 100644
  
  		// Gather data
  		for (const auto occlusion_id : data.indices)
-@@ -2864,6 +4165,39 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
+@@ -2864,6 +4167,39 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
  				break;
  			}
  		}
@@ -17240,7 +17269,7 @@ index b101a27..959c407 100644
  	}
  
  	m_occlusion_query_manager->free_queries(*m_current_command_buffer, data.indices);
-@@ -2974,8 +4308,59 @@ void VKGSRender::on_begin_conditional_rendering(const std::vector<rsx::reports::
+@@ -2974,8 +4310,59 @@ void VKGSRender::on_begin_conditional_rendering(const std::vector<rsx::reports::
  		dst_access = VK_ACCESS_SHADER_READ_BIT;
  	}
  
@@ -17300,7 +17329,7 @@ index b101a27..959c407 100644
  		// Accept the first available query handle as the source of truth. No aggregation is required.
  		for (usz i = first; i < last; ++i)
  		{
-@@ -3060,6 +4445,27 @@ void VKGSRender::on_begin_conditional_rendering(const std::vector<rsx::reports::
+@@ -3060,6 +4447,27 @@ void VKGSRender::on_begin_conditional_rendering(const std::vector<rsx::reports::
  		// Sanity check
  		ensure(scratch && dst_offset <= scratch->size());
  
@@ -64858,10 +64887,10 @@ index 0000000..62af424
 +}
 diff --git a/rpcs3/Emu/RSX/port_prof.h b/rpcs3/Emu/RSX/port_prof.h
 new file mode 100644
-index 0000000..2c27c75
+index 0000000..3b015da
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_prof.h
-@@ -0,0 +1,314 @@
+@@ -0,0 +1,320 @@
 +#pragma once
 +
 +// R2PORT: R2_RSX_PROF=1 counters for the Resistance 2 port. The bridge (r2rsx_bridge.cpp) sets
@@ -65010,11 +65039,17 @@ index 0000000..2c27c75
 +		// its texture-cache on_frame_end / surface-cache trim, frame_context_cleanup (any caller)
 +		pr_total_ns, pr_aa_ns, pr_pds_ns, pr_src_ns, pr_acq_ns, pr_submit_ns, pr_qp_ns, pr_adv_ns, pr_tc_end_ns, pr_sc_trim_ns,
 +		pr_cleanup_ns,
++		// R2PORT RSX_ZCULL_HINT_COALESCE diag: ZCULL hint flushes by caller (idle FIFO, crit timer, precise kick, guest wait,
++		// deferred label / flip / poll, other); command buffer submits that marked every claimed query as submitted
++		zh_idle, zh_crit, zh_precise, zh_gw, zh_label, zh_other, zh_tag_adv,
 +		// R2PORT RSX_FP_ANALYSIS_CACHE (RSXGraphEngine prefetch_fragment_program): analyses answered by the cache / run
 +		fpa_hits, fpa_runs,
 +		x_count
 +	};
 +	static_assert(x_count <= 208);
++
++	// RSX_ZCULL_HINT_COALESCE diag: caller of the ZCULL hint in flight (rsx::thread only)
++	inline xc hint_why = zh_other;
 +
 +	inline counters_t g;
 +

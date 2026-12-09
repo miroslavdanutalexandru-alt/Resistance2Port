@@ -646,6 +646,13 @@ static void register_testing_options()
                "and skips the queue scan until then, instead of thousands of times a frame. Same picture. Off: check "
                "every time, as before.",
                "RSX_HK_ZCULL_FAST", on_off0, 0);
+    // RSXZCULL.cpp r3_on_cb_submitted (RSX_ZCULL_HINT_COALESCE, port of R3 1eae6cb): queries already sent by an ordinary submit are not hinted again
+    add_option(SEC_PC, "t_zcullhint", "Fewer early visibility-result sends  (performance)",
+               "The renderer sends occlusion checks the game reads to the graphics card early, which ends and sends "
+               "the command buffer being recorded. It did not notice when an ordinary send had already taken a check "
+               "along, so it could send a nearly empty command buffer once more. Now it does. Same checks, same "
+               "results, nothing waits longer. Off: as before.",
+               "RSX_ZCULL_HINT_COALESCE", on_off0, 0);
     add_option(SEC_PC, "t_gx_diag", "Skip unused per-draw diagnostics",
                "The graphics hook that runs on every draw skips its depth / shadow diagnostic code when no diagnostic "
                "log is switched on. Same picture. Off: the old code runs on every draw.",
