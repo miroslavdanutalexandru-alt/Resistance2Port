@@ -782,6 +782,13 @@ static void register_testing_options()
                "out (about 300 full searches a frame). On: 4,096 slots in pairs, and larger shader lookup tables. Same "
                "pipelines, same picture; about 5 MB more memory. Off: the old sizes.",
                "RSX_PIPE_MEMO_BIG", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // main.cpp R2_MOVIE_LFE -> AUDIO_P1_LFE=game (cellAudio.c): Bink movie LFE kept, as on PS3 (#12)
+    add_option(SEC_PC, "t_movie_lfe", "Movie bass channel (LFE) on 5.1 / 7.1  (sound)",
+               "Movies on a 5.1 or 7.1 setup played without their bass (LFE) channel: a workaround for Resistance 1, "
+               "whose movie mixer writes a broken bass channel, also applied here. Resistance 2 plays its movies with "
+               "a different player whose bass channel is fine. On: the movie bass plays on the subwoofer as on PS3 "
+               "(half level when the port folds 5.1 to stereo, like the game sound). Off: movie bass dropped (old).",
+               "R2_MOVIE_LFE", { {"On  (as on PS3)", ""}, {"Off  (old)", "0"} }, 0);
     // RSXOffload.cpp: Offloader idle poll only after real jobs; 30 us below 8 logical CPUs (R2_OFFLOAD_SPINFIX, from R3 #33)
     add_option(SEC_PC, "t_offload_spin", "Less idle spinning on 4-core CPUs  (performance)",
                "A renderer helper thread kept a CPU core busy while it waited for work: 200 microseconds after each "

@@ -1050,6 +1050,11 @@ int main(int argc, char** argv)
      * is 8..11 (Russian, Korean, Chinese), so the file layer's voice fallback must not rename them for those
      * (lang_fallback.h). PS3_LANG_TITLE_ENGLISH=none restores 0.3.0's renaming. */
     if (!getenv("PS3_LANG_TITLE_ENGLISH")) _putenv_s("PS3_LANG_TITLE_ENGLISH", "8-11");
+    /* R2_MOVIE_LFE (default on; 0 = old): cellAudio drops port 1's LFE for R1, whose libmixer movie strip
+     * writes it at 12x on 43 of every 256 samples. R2's port 1 is the Bink movie player (8 ch in 5.1/7.1, no
+     * libmixer), so its LFE track plays as on PS3: its own speaker, or x0.5 in the stereo fold like port 0. */
+    if (const char* ml = getenv("R2_MOVIE_LFE"); !(ml && *ml == '0') && !getenv("AUDIO_P1_LFE"))
+        _putenv_s("AUDIO_P1_LFE", "game");
     { g_sjt_link_b = (uint32_t)strtoul(getenv("SPU_WWSJOB_LINK"), 0, 0) & 0x3FFFFu; }
     { const char* e = getenv("PORT_SPU_JOB_TAGS"); if (!(e && *e == '0')) g_port_hitch_job_tag = r2_spu_job_tag; }
     g_port_hitch_site_name = r2_wait_site_name;
