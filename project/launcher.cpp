@@ -454,6 +454,27 @@ static void register_testing_options()
                "original field of view. Off: the old behaviour.",
                "R2_FOV_LOD_FIX", on_off0, 0);
     // stubs.cpp r2_pace_lock_div R2_PACE_LOCK (steady 30 fps cadence while a higher target is missed)
+    // VKR2Upscaler.cpp om_lane_kick: RSX_LANE_PRIO (the objmv helper lane raised to rsx::thread's priority while it has work)
+    add_option(SEC_PC, "t_lane_prio", "Faster busy scenes: graphics helper priority",
+               "The graphics thread hands each object's motion-vector work to a helper thread and waits for it. The helper "
+               "ran at normal priority, below the game's own threads, so in busy scenes (Bay area, 7000+ draws a frame) "
+               "it was often pushed off its core and the graphics thread sat waiting for it. On: the helper is "
+               "raised to the graphics thread's priority (above normal) while it has work, on processors with 8 or more threads. Off: normal priority, as before.",
+               "RSX_LANE_PRIO", on_off0, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om_lane_join_slow: RSX_LANE_STEAL (a join runs a lane job the helper has not started)
+    add_option(SEC_PC, "t_lane_steal", "Faster busy scenes: graphics thread does not wait for an idle helper",
+               "Before each draw the graphics thread waits for the helper thread's motion-vector work on it. When the "
+               "helper had not even started (asleep, waking up, or pushed off its core), the graphics thread spun "
+               "until it did: in the Bay area that was up to 40% of the graphics thread's time. On: it does the work "
+               "itself in that case (the same work, the same result). Off: it always waits, as before.",
+               "RSX_LANE_STEAL", on_off0, 0, {}, "rpcs3");
+    // stubs.cpp r2_frame_period: R2_PACE_LATE (no wait for the next slot after a frame later than the locked step)
+    add_option(SEC_PC, "t_pace_late", "Steady frame pacing: no extra wait after a very slow frame",
+               "With steady frame pacing locked (30 fps at a 60 target), a late frame waited for the next 1/60 s slot. "
+               "When a frame is later than a whole locked step (over 33 ms late at 60) the cadence is lost anyway, and "
+               "that wait only added up to 16.7 ms (8 ms on average) to an already slow frame. On: such a frame goes "
+               "straight on. Off: it waits for the slot, as before.",
+               "R2_PACE_LATE", on_off0, 0);
     add_option(SEC_PC, "t_pace_lock", "Steady frame pacing when the PC can't hold the frame rate",
                "With the frame rate set above 30 (for example 60) and a scene that needs more than the frame time, "
                "frames used to come out unevenly (17 to 80 ms apart) and the game's physics ran 1, 2 or 3 steps a frame: "

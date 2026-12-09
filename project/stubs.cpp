@@ -1578,8 +1578,18 @@ extern "C" double r2_frame_period(double f1)
     if (eff > 0.0) {
         const double vbl = 79800000.0 / eff;
         const double step = vbl * lock_div;
+        /* R2_PACE_LATE (default on; 0 = old): a frame later than a whole locked step (2 slots) cannot keep the
+         * cadence anyway; the wait for the next 1/target slot was pure dead time on top of it (r2_1147 heavy Bay,
+         * 130-150 ms frames: limiter 7.7-9.4 ms/frame = half a slot on average, frame times quantised to 16.7 ms) */
+        static int late_free = -1;
+        if (late_free < 0) {
+            const char* e = getenv("R2_PACE_LATE");
+            late_free = !(e && (*e == '0' || !_stricmp(e, "off") || !_stricmp(e, "false") || !_stricmp(e, "no")));
+            if (r2_diag()) fprintf(stderr, "[fps] no slot wait after a frame later than the locked step (R2_PACE_LATE): %s\n", late_free ? "on" : "off");
+        }
         /* locked cadence: a late frame waits for the next refresh slot, as the PS3 flip does */
-        if (lock_div > 1 && next > 0.0 && (double)now > next && (double)now - next < 79800000.0)
+        if (lock_div > 1 && next > 0.0 && (double)now > next && (double)now - next < 79800000.0 &&
+            !(late_free && (double)now - next >= step))
             next += ceil(((double)now - next) / vbl) * vbl;
         if (next > 0.0 && (double)now < next) {
             const uint64_t ht = port_hitch_t0();
