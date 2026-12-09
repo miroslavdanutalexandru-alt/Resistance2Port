@@ -910,9 +910,9 @@ static void ui_tick(void* hwnd_)
     r2x_ui_tick(hwnd, focused, prompt);   /* r2_pcextra.cpp: extras menu, photo mode, pad-loss pause, cutscene skip */
     const int bg_pause = !focused && s_bg == BG_PAUSE;
     /* RSX_MIN_PAUSE (default 1; 0 = old): minimized pauses the game in every R2_BACKGROUND mode; the
-     * renderer holds the flip (VKPresent.cpp) until the window is restored */
+     * renderer holds the flip (VKPresent.cpp) until the window is restored; off in benchmark runs (R2_BENCH=1) */
     static int min_pause = -1;
-    if (min_pause < 0) { const char* e = getenv("RSX_MIN_PAUSE"); min_pause = !(e && *e == '0'); }
+    if (min_pause < 0) { const char* e = getenv("RSX_MIN_PAUSE"); const char* bn = getenv("R2_BENCH"); min_pause = !(e && *e == '0') && !(bn && *bn && !(bn[0] == '0' && !bn[1])); }
     const int min_hold = min_pause && IsIconic(hwnd);
     g_r2pc_paused = (prompt || bg_pause || min_hold || r2x_want_pause()) ? 1 : 0;
     g_port_audio_mute = (g_r2pc_paused || (!focused && s_bg != BG_RUN)) ? 1 : 0;

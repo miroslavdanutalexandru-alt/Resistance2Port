@@ -19064,7 +19064,7 @@ index c9bed75..2a9aa6b 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..4abab79 100644
+index 4afff84..665a822 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,13 @@
@@ -19505,10 +19505,10 @@ index 4afff84..4abab79 100644
 +// 20 ms sleeps until it is restored, and drop native UI flips. The bridge reports a minimized window as 1x1
 +// (never 0), so the zero-extent guard in reinitialize_swapchain never fired: each flip tore the swapchain
 +// down (upscaler reset, vkDeviceWaitIdle) and retried it 10 x 100 ms with an error line each, ~1 s per flip.
-+// Returns true when the flip must be dropped. The game itself is paused by r2_pcport.cpp (g_r2pc_paused).
++// Off in benchmark runs (R2_BENCH=1): they keep the old behaviour. Returns true when the flip must be dropped. The game itself is paused by r2_pcport.cpp (g_r2pc_paused).
 +static bool r2_min_pause_hold(HWND h, bool game_flip)
 +{
-+	static const bool on = [] { const char* e = std::getenv("RSX_MIN_PAUSE"); return !(e && *e == '0'); }();
++	static const bool on = [] { const char* e = std::getenv("RSX_MIN_PAUSE"); const char* b = std::getenv("R2_BENCH"); return !(e && *e == '0') && !(b && *b && !(b[0] == '0' && !b[1])); }();
 +	if (!on || !h || !IsIconic(h)) return false;
 +	if (!game_flip) return true;
 +	while (IsIconic(h) && !Emu.IsStopped()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
