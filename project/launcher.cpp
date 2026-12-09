@@ -1039,6 +1039,13 @@ static void register_testing_options()
                "is steady (or 3 seconds without big hitches), and never blends across a long hitch "
                "(it starts fresh instead), as NVIDIA's guide asks. Off: the old behaviour.",
                "R2_DLSS_FG_BASE_GATE", on_off0, 0);
+    // VKR2FrameGen.cpp fg_decide: FG_LOWBASE_NOTICE (pfg_lowbase_step)
+    add_option(SEC_PC, "t_fg_lowbase_notice", "Frame Generation: tip when the real frame rate is too low",
+               "Frame generation looks worse and adds more lag when the game itself renders under about 45 fps. "
+               "On: if the real (rendered) frame rate stays under 45 fps for about 3 seconds with frame generation "
+               "on, one short on-screen tip suggests a lower preset (at most once every 5 minutes; frame "
+               "generation is never turned off for you). Off: no tip.",
+               "FG_LOWBASE_NOTICE", { {"On", ""}, {"Off", "0"} }, 0, {}, "rpcs3");
     // VKR2FrameGen.cpp fg_create_swapchain / fg_destroy_swapchain: R2_DLSS_FG_RECREATE_OFF
     add_option(SEC_PC, "t_fg_recreate_off", "Frame Generation: off while the window or display mode changes",
                "NVIDIA's DLSS Frame Generation guide asks games to switch it off before the swapchain is rebuilt "

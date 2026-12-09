@@ -328,6 +328,36 @@ static void test_base_gate()
 }
 #endif
 
+#ifndef PFG_R1
+// FG_LOWBASE_NOTICE: one notice after ~3 s of a 16-frame base average under 45 fps, at most once per 5 min
+static void test_lowbase()
+{
+	const double tgt = 1000.0 / 60.0;
+	pfg_lowbase p{};
+	unsigned long long now = 1000;
+	auto run = [&](int on, double dt, double target, int frames) {
+		int shown = 0;
+		for (int i = 0; i < frames; ++i) { now += static_cast<unsigned long long>(dt); shown += pfg_lowbase_step(&p, on, dt, target, now); }
+		return shown;
+	};
+	CHECK(run(1, 18.0, tgt, 2000) == 0);              // 55 fps base: never
+	CHECK(run(1, 25.0, tgt, 100) == 0);               // 40 fps for 2.5 s: not yet
+	CHECK(run(1, 25.0, tgt, 40) == 1);                // after ~3 s: once
+	CHECK(run(1, 25.0, tgt, 2000) == 0);              // 50 s more: rate-limited
+	CHECK(run(1, 25.0, tgt, 12000) == 1);             // after 5 min: once more
+	p = pfg_lowbase{};
+	CHECK(run(1, 25.0, tgt, 100) == 0);
+	CHECK(run(0, 25.0, tgt, 1) == 0 && p.low_ms == 0.0 && p.n == 0); // frame generation off: restarts
+	CHECK(run(1, 25.0, tgt, 100) == 0);
+	CHECK(run(1, 25.0, 1000.0 / 30.0, 2000) == 0);    // a 30 fps target / cap: not the GPU's fault, never
+	CHECK(run(1, 17.0, tgt, 15) == 0);                // average not yet back above 45 fps
+	p = pfg_lowbase{};
+	CHECK(run(1, 17.0, tgt, 16) == 0 && run(1, 5000.0, tgt, 1) == 0); // one long hitch: capped, no notice
+	CHECK(p.low_ms <= PFG_LOWBASE_DT_CAP_MS);
+	CHECK(run(1, 0.0, tgt, 50) == 0 && p.n == 16);    // unknown dt: skipped
+}
+#endif
+
 // R?_DLSS_FG_REAL_CAMERA: camera from a view-projection P * W (W: world -> view with a known pose)
 static void test_camera_from_vp()
 {
@@ -655,6 +685,7 @@ int main()
 	test_gap();
 	test_scene_hold();
 	test_base_gate();
+	test_lowbase();
 	test_camera_from_vp();
 	test_deform();
 	test_vp_pick();
