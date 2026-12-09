@@ -4,7 +4,7 @@
  * helpers of r2_native_ppufp.inc).
  *
  * 0061C7B8 (r30 = T = [r2 - 0x6F04], gctx = [[T-0x7FEC]]):
- *   0324 = 0x01010101, 0370 = 0xFFF0, 0A70 = 0, 0310 = 1, blend (0x302, 0x303, 0, 0x303) (00A92DD0), 1A1C/1A3C/1A5C = 0;
+ *   0324 = 0x01010101, 0370 = 0xFFF0, 0A70 (depth mask) = 0, 0310 = 1, blend (0x302, 0x303, 0, 0x303) (00A92DD0), 1A1C/1A3C/1A5C = 0;
  *   0064D8F0(1, 1): tex 6 / 5; 00ADD9D8: 1680..168C. No polygon offset (0A68 / 0A78 / 0A7C) anywhere on this path.
  *   records (0x10: u16 type +2, entry list +4, u32 count +8) in four blocks while the remaining count != 0:
  *     block 1 type <= 1, 2 <= 3, 3 <= 5, 4 <= 7 (anything else ends the run): VP / formats / c20 / FP / 183C per record,
