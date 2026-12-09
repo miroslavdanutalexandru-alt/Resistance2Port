@@ -540,7 +540,7 @@ static void gcm_init_report_memory(void)
     }
 }
 
-/* NID: 0xB2E761D4 */
+/* NID: 0xB477F06A */
 s32 cellGcmInit(u32 cmdSize, u32 ioSize, u32 ioAddress)
 {
     printf("[cellGcmSys] Init(cmdSize=0x%X, ioSize=0x%X, ioAddr=0x%08X)\n",
@@ -733,7 +733,7 @@ s32 cellGcmGetConfiguration(CellGcmConfig* config)
  * Command buffer control
  * -----------------------------------------------------------------------*/
 
-/* NID: 0x8572A8E0 */
+/* NID: 0xA547ADDE */
 CellGcmControl* cellGcmGetControlRegister(void)
 {
     /* Return the GUEST address of the control register (not &s_control, a host
@@ -746,18 +746,18 @@ CellGcmControl* cellGcmGetControlRegister(void)
  * Display / flip
  * -----------------------------------------------------------------------*/
 
-/* NID: 0xDB23E867 */
+/* NID: 0xC8F3BD09 */
 u32 cellGcmGetCurrentField(void)
 {
     /* Returns 0 or 1 for interlaced; always 0 for progressive. */
     return 0;
 }
 
-/* NID: 0xA53D12AE */
 /* v179 diag: frames to capture automatically (rsxcap) when a movie ends
  * (flip mode VSYNC -> back to the game's mode): the intro-skip static flash.
  * RSX_CAP_MOVIEEND=<n> (default 0 = off). Read by the D3D12 backend. */
 volatile int g_rsx_cap_request = 0;
+/* NID: 0x4AE8D215 */
 void cellGcmSetFlipMode(u32 mode)
 {
     printf("[cellGcmSys] SetFlipMode(mode=%u)\n", mode);
@@ -782,8 +782,8 @@ void cellGcm_set_waitflip_block(int on)
     s_waitflip_block = on ? 1 : 0;
     printf("[cellGcmSys] SetWaitFlip %s%c", on ? "waits for the flip" : "returns at once (title paces itself)", 10);
 }
-/* NID: 0xC44D8F34 */
 static void gcm_r2rsx_emit(u32 ctx, const u32* words, u32 n);
+/* NID: 0x983FB9AA */
 void cellGcmSetWaitFlip(void)
 {
     if (s_r2rsx) {
@@ -870,7 +870,7 @@ void cellGcmSetWaitFlip(void)
  * a boot and got a faked CELL_OK (no wait at all) before this was registered. */
 void cellGcmSetWaitFlipUnsafe(void) { cellGcmSetWaitFlip(); }
 
-/* NID: 0x51C9D62B */
+/* NID: 0xB2E761D4 */
 void cellGcmResetFlipStatus(void)
 {
     { static int n = 0;
@@ -883,7 +883,7 @@ void cellGcmResetFlipStatus(void)
     FLIP_UNLOCK();
 }
 
-/* NID: 0xE315A0B2 */
+/* NID: 0x72A577CE */
 u32 cellGcmGetFlipStatus(void)
 {
     if (s_r2rsx) return r2rsx_get_flip_status();
@@ -5872,9 +5872,9 @@ static void gcm_r2rsx_emit(u32 ctx, const u32* words, u32 n)
     vm_write32(ctx + 8, cur + 4u * n);
 }
 
-/* NID: 0xDC09357E */
 static int gcm_hle_validate(void);
 
+/* NID: 0xA53D12AE */
 s32 cellGcmSetDisplayBuffer(u32 bufferId, u32 offset, u32 pitch,
                             u32 width, u32 height)
 {
@@ -5913,7 +5913,6 @@ int cellGcmOffsetIsDisplay(u32 offset)
     return 0;
 }
 
-/* NID: 0xEAA52F23 */
 /* How many display buffers the title has actually registered. cellResc needs
  * it to know how far to rotate its flip target; nothing else about the set is
  * anyone else's business, so this stays a count rather than exposing the array. */
@@ -6131,7 +6130,7 @@ static s32 gcm_flip_with_label_ppu(u32 bufferId, u32 labelIndex, u32 labelValue)
     return cellGcmSetFlipCommand(bufferId);
 }
 
-/* NID: 0xD01B570F */
+/* NID: 0x2B827690 */
 /* The context-less form writes into the current context, exactly as the ctx
  * form does: the RSX waits for the label, then flips, in FIFO order.
  * GCM_FLIP_WAITLABEL_FIFO=0 restores the PPU label write + immediate flip. */
@@ -6175,7 +6174,7 @@ static int gcm_prepare_flip_into_fifo(u32 c, u32 bufferId)
     return 1;
 }
 
-/* NID: 0xA2478CA3 */
+/* NID: 0x0B4B62D5 */
 s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
 {
     if (bufferId >= CELL_GCM_MAX_DISPLAY_BUFFER_NUM)
@@ -6212,21 +6211,21 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
     return CELL_OK;
 }
 
-/* NID: 0x1BFAB6EE */
+/* NID: 0x371674CF */
 CellGcmDisplayInfo* cellGcmGetDisplayBufferByFlipIndex(u32 index)
 {
     u32 id = index % CELL_GCM_MAX_DISPLAY_BUFFER_NUM;
     return &s_display_buffers[id];
 }
 
-/* NID: 0x8BADE8BE */
+/* NID: 0x93806525 */
 u32 cellGcmGetCurrentDisplayBufferId(void)
 {
     if (s_r2rsx) return r2rsx_current_display_buffer();
     return s_current_display_buffer_id;
 }
 
-/* NID: 0xD9B7653E */
+/* NID: 0xA41EF7E8 */
 void cellGcmSetFlipHandler(CellGcmFlipHandler handler)
 {
     /* `handler` is a guest OPD address — store as such and remember
@@ -6241,7 +6240,7 @@ void cellGcmSetFlipHandler(CellGcmFlipHandler handler)
     gcm_update_handler_mask();
 }
 
-/* NID: 0xA547ADDE */
+/* NID: 0xA91B0402 */
 void cellGcmSetVBlankHandler(CellGcmVBlankHandler handler)
 {
     printf("[cellGcmSys] SetVBlankHandler(opd=0x%08X)\n", (unsigned)(size_t)handler);
@@ -6252,7 +6251,7 @@ void cellGcmSetVBlankHandler(CellGcmVBlankHandler handler)
     gcm_update_handler_mask();
 }
 
-/* NID: 0xF9BFCDA3 */
+/* NID: 0xDC494430 */
 void cellGcmSetSecondVHandler(CellGcmSecondVHandler handler)
 {
     printf("[cellGcmSys] SetSecondVHandler(opd=0x%08X)\n", (unsigned)(size_t)handler);
@@ -6260,7 +6259,7 @@ void cellGcmSetSecondVHandler(CellGcmSecondVHandler handler)
     s_second_v_handler = handler;
 }
 
-/* NID: 0x0B4B62D5 */
+/* NID: 0x06EDEA9E */
 void cellGcmSetUserHandler(CellGcmUserHandler handler)
 {
     printf("[cellGcmSys] SetUserHandler(opd=0x%08X)\n", (unsigned)(size_t)handler);
@@ -6270,7 +6269,7 @@ void cellGcmSetUserHandler(CellGcmUserHandler handler)
     gcm_update_handler_mask();
 }
 
-/* NID: 0x21AC3697 */
+/* NID: 0x63387071 */
 u64 cellGcmGetLastFlipTime(void)
 {
     if (s_r2rsx) return r2rsx_last_flip_time();
@@ -6281,7 +6280,6 @@ u64 cellGcmGetLastFlipTime(void)
  * Address translation / IO mapping
  * -----------------------------------------------------------------------*/
 
-/* NID: 0x0E6B0DFF */
 /* Mirror the host tables into the guest window the title will index. */
 static void gcm_publish_offset_tables(void)
 {
@@ -6291,6 +6289,7 @@ static void gcm_publish_offset_tables(void)
     }
 }
 
+/* NID: 0x2922AED0 */
 s32 cellGcmGetOffsetTable(CellGcmOffsetTable* table)
 {
     u32 ea = (u32)(uintptr_t)table;
@@ -6305,9 +6304,9 @@ s32 cellGcmGetOffsetTable(CellGcmOffsetTable* table)
     return CELL_OK;
 }
 
-/* NID: 0xDB769B32 */
 static u32 gcm_io_alloc(u32 size);   /* defined below */
 
+/* NID: 0x21AC3697 */
 s32 cellGcmAddressToOffset(u32 address, u32* offset)
 {
     /* `offset` is a GUEST address; write big-endian via vm_write32. */
@@ -6455,7 +6454,7 @@ static u32 gcm_io_alloc(u32 size)
     return 0xFFFFFFFFu;
 }
 
-/* NID: 0x2A6FBA9C */
+/* NID: 0xA114EC67 */
 s32 cellGcmMapMainMemory(u32 ea, u32 size, u32* offset)
 {
     /* Log the REQUEST before validating it. Every rejection below used to
@@ -6517,7 +6516,7 @@ s32 cellGcmMapMainMemory(u32 ea, u32 size, u32* offset)
     return CELL_OK;
 }
 
-/* NID: 0x5A41C10F */
+/* NID: 0x63441CB4 */
 s32 cellGcmMapEaIoAddress(u32 ea, u32 io, u32 size)
 {
     /* Logged before validation, and every failure path named -- same reason as
@@ -6596,7 +6595,7 @@ static void gcm_unmap_sync(u32 io, u32 size)
     if (rsx_draw_engine_enabled()) rsx_draw_engine_invalidate_range(RSX_LOCATION_MAIN, io, size);
 }
 
-/* NID: 0xDB23E867 (disambiguation by context) */
+/* NID: 0xEFD00F54 */
 s32 cellGcmUnmapEaIoAddress(u32 ea)
 {
     /* RPCS3 cellGcmUnmapEaIoAddress: ea >> 20, the low 20 bits ignored. */
@@ -6614,7 +6613,7 @@ s32 cellGcmUnmapEaIoAddress(u32 ea)
     return CELL_OK;
 }
 
-/* NID: 0x3B9BD5BD */
+/* NID: 0xDB23E867 */
 s32 cellGcmUnmapIoAddress(u32 io)
 {
     IoMapping* mapping = find_mapping_by_io(io);
@@ -6631,7 +6630,7 @@ s32 cellGcmUnmapIoAddress(u32 io)
     return CELL_OK;
 }
 
-/* NID: 0xC47D0812 */
+/* NID: 0x2A6FBA9C */
 s32 cellGcmIoOffsetToAddress(u32 ioOffset, u32* ea)
 {
     uint32_t ea_ea = (uint32_t)(uintptr_t)ea;   /* guest out-param */
@@ -6738,7 +6737,7 @@ u32* cellGcmGetLabelAddress(u8 index)
     return (u32*)(uintptr_t)(GCM_LABEL_GUEST_BASE + (u32)index * GCM_LABEL_STRIDE);
 }
 
-/* NID: 0x8572ADE4 */
+/* NID: 0x9A0159AF */
 CellGcmReportData* cellGcmGetReportDataAddress(u32 index)
 {
     if (s_r2rsx) return (CellGcmReportData*)(uintptr_t)(R2RSX_REPORT_EA + (index & 2047u) * 16u);
@@ -6752,7 +6751,6 @@ CellGcmReportData* cellGcmGetReportDataAddress(u32 index)
     return (CellGcmReportData*)(uintptr_t)(GCM_REPORT_GUEST_BASE + index * 16u);
 }
 
-/* NID: 0x97FC4B73 */
 /* NID: 0x99D397AC. The value NV4097_GET_REPORT stored at this index (the
  * walker fills it). Unregistered, every call returned a faked 0. */
 u32 cellGcmGetReport(u32 type, u32 index)
@@ -6834,7 +6832,7 @@ static void gcm_tile_mirror(u8 i)
     vm_write32(ea + 12, t->base | ((t->base + ((size - 1u) / 0x10000u)) << 13) | (t->format << 26) | (1u << 30));
 }
 
-/* NID: 0x0B4B62D5 */
+/* NID: 0xD0B1D189 */
 s32 cellGcmSetTile(u8 index, u8 location, u32 offset, u32 size,
                    u32 pitch, u8 comp, u16 base, u8 bank)
 {
@@ -6960,7 +6958,7 @@ s32 cellGcmSetZcull(u8 index, u32 offset, u32 width, u32 height,
     return CELL_OK;
 }
 
-/* NID: 0x2BB1F1E5 */
+/* NID: 0x4524CCCD */
 s32 cellGcmBindTile(u8 index)
 {
     if (index >= CELL_GCM_MAX_TILE_COUNT)
@@ -6992,7 +6990,7 @@ s32 cellGcmBindZcull(u8 index, u32 offset, u32 width, u32 height,
     return CELL_OK;
 }
 
-/* NID: 0x75843042 */
+/* NID: 0xD9B7653E */
 s32 cellGcmUnbindTile(u8 index)
 {
     if (index >= CELL_GCM_MAX_TILE_COUNT)
@@ -7004,7 +7002,7 @@ s32 cellGcmUnbindTile(u8 index)
     return CELL_OK;
 }
 
-/* NID: 0xA093BE1C */
+/* NID: 0xA75640E8 */
 s32 cellGcmUnbindZcull(u8 index)
 {
     if (index >= CELL_GCM_MAX_ZCULL_COUNT)
@@ -7061,7 +7059,7 @@ static void gcm_register_ctx_handlers(void)
  * Misc
  * -----------------------------------------------------------------------*/
 
-/* NID: 0x107BF789
+/* NID: 0x055BD74D
  * SDK prototype (cell/gcm.h): uint32_t cellGcmGetTiledPitchSize(const uint32_t size)
  * -- returns the pitch BY VALUE in r3 (no out-pointer!). The old signature here
  * took (size, u32* pitch-out) and returned a status code, so every caller got 0
@@ -7082,7 +7080,7 @@ u32 cellGcmGetTiledPitchSize(u32 size)
     return r;
 }
 
-/* NID: 0xBC982946 */
+/* NID: 0x51C9D62B */
 void cellGcmSetDebugOutputLevel(u32 level)
 {
     printf("[cellGcmSys] SetDebugOutputLevel(level=%u)\n", level);
@@ -7161,7 +7159,7 @@ s32 cellGcmSetDefaultFifoSize(u32 size)
  * bufferId as arg1 made the range check eat the context pointer, so the
  * flip counter never advanced (wave: presents free-ran 4x per frame,
  * layout flashing/zooming). */
-/* NID 0x21397818 is gcmSetFlipCommand (PSL1GHT libgcm_sys exports.h) -- it
+/* NID 0x21397818 is _cellGcmSetFlipCommand (PSL1GHT gcmSetFlipCommand) -- it
  * was misassigned to cellGcmGetLabelAddress (real NID 0xF80196C1), so every
  * import-based flip (LBP: cellGcmSetFlip -> stub 0x7482FC(ctx, id)) landed
  * in the label getter and no flip was EVER issued: the intro-movie pump ran,
