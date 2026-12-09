@@ -791,6 +791,15 @@ static LRESULT CALLBACK game_subproc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_KILLFOCUS:
         ClipCursor(NULL);
         break;
+    case WM_SYSCOMMAND:
+        /* WIN_ALT_MENU_FIX (default 1; 0 = old): a lone Alt / Alt+key tap reaches DefWindowProc as
+         * SC_KEYMENU (keyboard only; the mouse uses SC_MOUSEMENU) and enters the modal system-menu loop
+         * of the windowed (WS_SYSMENU) window: the pump stalls and the next key goes to the menu.
+         * Alt+F4 (SC_CLOSE) and Alt+Enter (WM_SYSKEYDOWN in rsx_null_backend.c) are not affected. */
+        { static int fix = -1;
+          if (fix < 0) { const char* e = getenv("WIN_ALT_MENU_FIX"); fix = !(e && *e == '0'); }
+          if (fix && (w & 0xFFF0) == SC_KEYMENU) return 0; }
+        break;
     }
     return CallWindowProcA(s_orig_proc, h, m, w, l);
 }
@@ -900,7 +909,12 @@ static void ui_tick(void* hwnd_)
 
     r2x_ui_tick(hwnd, focused, prompt);   /* r2_pcextra.cpp: extras menu, photo mode, pad-loss pause, cutscene skip */
     const int bg_pause = !focused && s_bg == BG_PAUSE;
-    g_r2pc_paused = (prompt || bg_pause || r2x_want_pause()) ? 1 : 0;
+    /* RSX_MIN_PAUSE (default 1; 0 = old): minimized pauses the game in every R2_BACKGROUND mode; the
+     * renderer holds the flip (VKPresent.cpp) until the window is restored */
+    static int min_pause = -1;
+    if (min_pause < 0) { const char* e = getenv("RSX_MIN_PAUSE"); min_pause = !(e && *e == '0'); }
+    const int min_hold = min_pause && IsIconic(hwnd);
+    g_r2pc_paused = (prompt || bg_pause || min_hold || r2x_want_pause()) ? 1 : 0;
     g_port_audio_mute = (g_r2pc_paused || (!focused && s_bg != BG_RUN)) ? 1 : 0;
     { static int was = 0;
       if (g_r2pc_paused != was) { was = g_r2pc_paused; fprintf(stderr, "[pcport] game %s%c", was ? "paused" : "resumed", 10);
