@@ -4975,7 +4975,7 @@ index 0000000..eb21601
 +	}
 +}
 diff --git a/rpcs3/Emu/RSX/Core/RSXCoreRenderer.cpp b/rpcs3/Emu/RSX/Core/RSXCoreRenderer.cpp
-index de335fa..74ba84b 100644
+index de335fa..97043cc 100644
 --- a/rpcs3/Emu/RSX/Core/RSXCoreRenderer.cpp
 +++ b/rpcs3/Emu/RSX/Core/RSXCoreRenderer.cpp
 @@ -7,11 +7,24 @@
@@ -5031,12 +5031,12 @@ index de335fa..74ba84b 100644
  
 -		if (m_ctx->frame_skip.skip_current_frame || m_ctx->cond_render.disable_rendering())
 +		if (m_ctx->frame_skip.skip_current_frame)
- 		{
- 			return;
- 		}
- 
-+		if (m_ctx->cond_render.disable_rendering())
 +		{
++			return;
++		}
++
++		if (m_ctx->cond_render.disable_rendering())
+ 		{
 +			r2_cond_render_skipped.fetch_add(1, std::memory_order_relaxed); // R2PORT: RSX_DEPTH_DIAG
 +			if (r2diag::want(r2diag::cond_skip)) [[unlikely]] // R2PORT: R2_DIAG_TRACE, at most 4 lines per report address / program
 +			{
@@ -5051,9 +5051,9 @@ index de335fa..74ba84b 100644
 +						r2d_seen[key]);
 +				}
 +			}
-+			return;
-+		}
-+
+ 			return;
+ 		}
+ 
 +		if (m_ctx->cond_render.hw_cond_active)
 +			r2_cond_render_hwpred.fetch_add(1, std::memory_order_relaxed); // R2PORT: RSX_DEPTH_DIAG
 +
@@ -5068,7 +5068,7 @@ index de335fa..74ba84b 100644
  
  		// Binding the framebuffer reads the viewport
  		if (auto& state = m_ctx->draw_state;
-@@ -400,22 +446,37 @@ namespace rsx
+@@ -400,22 +446,44 @@ namespace rsx
  			state.dirty.set(draw_state_t::group::viewport);
  		}
  
@@ -5090,6 +5090,13 @@ index de335fa..74ba84b 100644
 +		port_rcpu_scope r2_rc(RC_STATE); // R2PORT: PORT_RSX_CPU_PROF
  		if (should_skip_draw())
  		{
++			if (r2prof::enabled) [[unlikely]] // R2PORT: invisible-draw census (R2_RSX_PROF): draws already skipped
++			{
++				const bool sc = m_ctx->graphics_state.test(rsx::pipeline_state::scissor_setup_invalid);
++				const bool sh = REGS(m_ctx)->surface_color_target() == rsx::surface_target::none;
++				r2prof::addx(sc ? r2prof::inv_scissor : r2prof::inv_skip);
++				if (sh) r2prof::addx(sc ? r2prof::inv_scissor_sh : r2prof::inv_skip_sh);
++			}
  			execute_nop_draw();
  		}
  		else
@@ -5110,7 +5117,7 @@ index de335fa..74ba84b 100644
  
  			const auto renderer = RSX(m_ctx)->renderer();
  			const bool ended = renderer->end_draw();
-@@ -436,6 +497,7 @@ namespace rsx
+@@ -436,6 +504,7 @@ namespace rsx
  				execute_nop_draw();
  			}
  		}
@@ -5118,7 +5125,7 @@ index de335fa..74ba84b 100644
  
  		post_draw_hook();
  	}
-@@ -485,10 +547,13 @@ namespace rsx
+@@ -485,10 +554,13 @@ namespace rsx
  			return;
  		}
  
@@ -5135,7 +5142,7 @@ index de335fa..74ba84b 100644
  
  		// The bits are consumed here. The backend looks up its pipeline from the draw state groups instead.
  		update_program_state(program_bits);
-@@ -714,6 +779,17 @@ namespace rsx
+@@ -714,6 +786,17 @@ namespace rsx
  		m_ctx->in_begin_end = false;
  		m_ctx->stats.draw_calls++;
  
@@ -5153,7 +5160,7 @@ index de335fa..74ba84b 100644
  		REGS(m_ctx)->current_draw_clause.post_execute_cleanup(m_ctx);
  
  		m_ctx->graphics_state |= rsx::pipeline_state::framebuffer_reads_dirty;
-@@ -722,7 +798,7 @@ namespace rsx
+@@ -722,7 +805,7 @@ namespace rsx
  
  		m_ctx->draw_processor.clear_push_buffers();
  
@@ -6116,10 +6123,10 @@ index 95e1f4d..aa092a4 100644
 +	void mm_flush_incremental(); // R2PORT
  }
 diff --git a/rpcs3/Emu/RSX/NV47/FW/draw_call.hpp b/rpcs3/Emu/RSX/NV47/FW/draw_call.hpp
-index 53ef60a..02cf91d 100644
+index 53ef60a..534fbb5 100644
 --- a/rpcs3/Emu/RSX/NV47/FW/draw_call.hpp
 +++ b/rpcs3/Emu/RSX/NV47/FW/draw_call.hpp
-@@ -198,6 +198,20 @@ namespace rsx
+@@ -198,6 +198,26 @@ namespace rsx
  			return true;
  		}
  
@@ -6135,6 +6142,12 @@ index 53ef60a..02cf91d 100644
 +		const rsx::simple_array<draw_range_t>& r2_ranges() const
 +		{
 +			return draw_command_ranges;
++		}
++
++		// R2PORT: mask of the barrier types in this clause (1 << command_barrier_type), invisible-draw census
++		u32 r2_barrier_mask() const
++		{
++			return draw_command_barrier_mask;
 +		}
 +
  		bool empty() const
@@ -6762,7 +6775,7 @@ index 7cb1137..21954af 100644
  			RSX(ctx)->performance_counters.idle_time += (get_system_time() - start);
  		}
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv4097.cpp b/rpcs3/Emu/RSX/NV47/HW/nv4097.cpp
-index e6f0a4b..8ff162f 100644
+index e6f0a4b..7047529 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv4097.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv4097.cpp
 @@ -1,15 +1,20 @@
@@ -6839,7 +6852,19 @@ index e6f0a4b..8ff162f 100644
  			set_surface_dirty_bit(ctx, reg, arg);
  		}
  
-@@ -650,6 +668,12 @@ namespace rsx
+@@ -544,6 +562,11 @@ namespace rsx
+ 			}
+ 			else
+ 			{
++				if (r2prof::enabled) [[unlikely]] // R2PORT: invisible-draw census (R2_RSX_PROF): BEGIN_END with no elements
++				{
++					r2prof::addx(r2prof::inv_zero);
++					if (REGS(ctx)->surface_color_target() == rsx::surface_target::none) r2prof::addx(r2prof::inv_zero_sh);
++				}
+ 				ctx->in_begin_end = false;
+ 			}
+ 
+@@ -650,6 +673,12 @@ namespace rsx
  				return;
  			}
  
@@ -6852,7 +6877,7 @@ index e6f0a4b..8ff162f 100644
  			switch (type)
  			{
  			case CELL_GCM_ZPASS_PIXEL_CNT:
-@@ -752,6 +776,21 @@ namespace rsx
+@@ -752,6 +781,21 @@ namespace rsx
  		void set_zcull_pixel_count_enable(context* ctx, u32, u32)
  		{
  			RSX(ctx)->notify_zcull_info_changed();
@@ -6874,7 +6899,7 @@ index e6f0a4b..8ff162f 100644
  		}
  
  		///// Misc (sync objects, etc)
-@@ -804,7 +843,7 @@ namespace rsx
+@@ -804,7 +848,7 @@ namespace rsx
  				rsx_log.error("NV4097 semaphore unexpected address. Please report to the developers. (offset=0x%x, addr=0x%x)", offset, addr);
  			}
  
@@ -13244,7 +13269,7 @@ index 3cc0855..3b1be32 100644
  	void clear_dma_resources();
  
 diff --git a/rpcs3/Emu/RSX/VK/VKDraw.cpp b/rpcs3/Emu/RSX/VK/VKDraw.cpp
-index 2c736de..07e224a 100644
+index 2c736de..6ba1635 100644
 --- a/rpcs3/Emu/RSX/VK/VKDraw.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKDraw.cpp
 @@ -5,14 +5,224 @@
@@ -13472,7 +13497,7 @@ index 2c736de..07e224a 100644
  	VkImageViewType get_view_type(rsx::texture_dimension_extended type)
  	{
  		switch (type)
-@@ -164,6 +374,99 @@ void VKGSRender::invalidate_render_pass()
+@@ -164,6 +374,330 @@ void VKGSRender::invalidate_render_pass()
  	}
  }
  
@@ -13536,6 +13561,237 @@ index 2c736de..07e224a 100644
 +	return h ? h : 1;
 +}
 +
++// R2PORT: invisible-draw census (Gemini q106; R2_RSX_PROF only, printed by r2rsx_bridge.cpp every 5 s). Classifies an
++// executed draw that has no visible effect: noop (no colour / depth / stencil write and no occlusion query), never
++// (every fragment discarded), blendid (blend 0*src + 1*dst on every written target), offscreen (outside the clip
++// volume). Counts only; nothing is skipped. 'queries': an occlusion / ZPASS query is active.
++namespace
++{
++	float r2inv_half(u16 h)
++	{
++		const u32 s = (h >> 15) & 1, e = (h >> 10) & 31, m = h & 1023;
++		float v;
++		if (e == 0) v = std::ldexp(static_cast<float>(m), -24);
++		else if (e == 31) v = m ? std::numeric_limits<float>::quiet_NaN() : std::numeric_limits<float>::infinity();
++		else v = std::ldexp(static_cast<float>(m | 1024), static_cast<int>(e) - 25);
++		return s ? -v : v;
++	}
++
++	// Attribute 0 of one vertex decoded as RPCS3's vertex fetch does (RSXVertexFetch.glsl); false: unsupported / unreadable
++	bool r2inv_fetch(u32 addr, rsx::vertex_base_type type, u32 size, float out[4])
++	{
++		u32 esz;
++		switch (type)
++		{
++		case rsx::vertex_base_type::f: esz = 4; break;
++		case rsx::vertex_base_type::sf:
++		case rsx::vertex_base_type::s1:
++		case rsx::vertex_base_type::s32k: esz = 2; break;
++		case rsx::vertex_base_type::ub:
++		case rsx::vertex_base_type::ub256: esz = 1; break;
++		default: return false;
++		}
++		if (!size || size > 4 || !vm::check_addr(addr, 0, esz * size)) return false;
++		const u8* p = vm::_ptr<u8>(addr);
++		// Missing components fetch 0 (before scaling), w = 1
++		float raw[4] = {};
++		for (u32 n = 0; n < size; ++n, p += esz)
++		{
++			switch (type)
++			{
++			case rsx::vertex_base_type::f: raw[n] = std::bit_cast<float>(u32{p[0]} << 24 | u32{p[1]} << 16 | u32{p[2]} << 8 | p[3]); break;
++			case rsx::vertex_base_type::sf: raw[n] = r2inv_half(static_cast<u16>(p[0] << 8 | p[1])); break;
++			case rsx::vertex_base_type::s1:
++			case rsx::vertex_base_type::s32k: raw[n] = static_cast<float>(static_cast<s16>(p[0] << 8 | p[1])); break;
++			default: raw[n] = p[0]; break;
++			}
++		}
++		const bool sn = type == rsx::vertex_base_type::s1;
++		const float scale = sn ? 32767.5f : type == rsx::vertex_base_type::ub ? 255.f : 1.f;
++		for (u32 n = 0; n < 4; ++n) out[n] = (raw[n] + (sn ? 0.5f : 0.f)) / scale;
++		if (size < 4) out[3] = 1.f;
++		for (u32 n = 0; n < 4; ++n)
++			if (!std::isfinite(out[n])) return false;
++		return true;
++	}
++
++	// 1 outside (exact bounds), 2 outside (sampled bounds), 0 inside / undecided; 'decided': the test ran
++	int r2inv_offscreen(const rsx::context* ctx, bool& decided)
++	{
++		decided = false;
++		const auto R = REGS(ctx);
++		const auto& clause = R->current_draw_clause;
++		if (clause.command == rsx::draw_command::inlined_array || clause.is_immediate_draw || clause.empty()) return 0;
++		switch (clause.primitive)
++		{
++		case rsx::primitive_type::points: case rsx::primitive_type::lines:
++		case rsx::primitive_type::line_loop: case rsx::primitive_type::line_strip: return 0; // widened by point size / line width
++		default: break;
++		}
++		// Constants or vertex bases changing between sub-draws: one matrix / base does not cover the clause
++		if (clause.r2_barrier_mask() & ~(1u << rsx::primitive_restart_barrier)) return 0;
++		const auto& info = R->vertex_arrays_info[0];
++		if (!info.size() || info.frequency() > 1) return 0;
++		const u32 clip_w = R->surface_clip_width(), clip_h = R->surface_clip_height();
++		if (!clip_w || !clip_h) return 0;
++
++		double M[4][4];
++		if (!vk::r2inv_vp_matrix(ctx->program.vertex_program, reinterpret_cast<const float*>(R->transform_constants.data()),
++			R->transform_branch_bits(), M)) return 0;
++
++		const u32 bytes = rsx::get_vertex_type_size_on_host(info.type(), info.size());
++		const u32 stride = info.stride();
++		if (!bytes) return 0;
++		const u32 vbase = rsx::get_address(ctx, rsx::get_vertex_offset_from_base(R->vertex_data_base_offset(), info.offset() & 0x7fffffff),
++			info.offset() >> 31, bytes);
++		if (!vbase) return 0;
++
++		// Vertex range [vmin, vmax]: a superset of the vertices referenced, so its bounds are exact (conservative) bounds
++		constexpr u32 scan_cap = 65536;
++		bool sampled = false;
++		u32 vmin = ~0u, vmax = 0;
++		if (clause.command == rsx::draw_command::indexed)
++		{
++			const u32 isz = R->index_type() == rsx::index_array_type::u32 ? 4u : 2u;
++			u32 ibase = rsx::get_address(ctx, R->index_array_address(), R->index_array_location(), isz);
++			if (!ibase) return 0;
++			ibase &= ~(isz - 1);
++			const bool restart = R->restart_index_enabled();
++			const u32 rix = R->restart_index();
++			u32 total = 0;
++			for (const auto& r : clause.r2_ranges()) total += r.count;
++			const u32 step = total > scan_cap ? (total + scan_cap - 1) / scan_cap : 1;
++			sampled |= step > 1;
++			for (const auto& r : clause.r2_ranges())
++			{
++				if (!r.count) continue;
++				const u32 a0 = ibase + r.first * isz;
++				if (!vm::check_addr(a0, 0, r.count * isz)) return 0;
++				const u8* p = vm::_ptr<u8>(a0);
++				for (u32 i = 0; i < r.count; i += step)
++				{
++					const u8* q = p + usz{i} * isz;
++					const u32 raw = isz == 4 ? (u32{q[0]} << 24 | u32{q[1]} << 16 | u32{q[2]} << 8 | q[3]) : (u32{q[0]} << 8 | q[1]);
++					if (restart && raw == rix) continue;
++					const u32 v = rsx::get_index_from_base(raw, R->vertex_data_base_index());
++					vmin = std::min(vmin, v);
++					vmax = std::max(vmax, v);
++				}
++			}
++		}
++		else
++		{
++			for (const auto& r : clause.r2_ranges())
++			{
++				if (!r.count) continue;
++				vmin = std::min(vmin, r.first);
++				vmax = std::max(vmax, r.first + r.count - 1);
++			}
++		}
++		if (vmin > vmax) return 0;
++
++		double lo[3] = { 1e300, 1e300, 1e300 }, hi[3] = { -1e300, -1e300, -1e300 };
++		const u64 n = u64{vmax} - vmin + 1;
++		const u64 vstep = n > scan_cap ? (n + scan_cap - 1) / scan_cap : 1;
++		sampled |= vstep > 1;
++		for (u64 v = vmin; v <= vmax; v += vstep)
++		{
++			const u64 a = u64{vbase} + v * stride;
++			if (a + bytes > 0x1'0000'0000ull) return 0;
++			float in[4];
++			if (!r2inv_fetch(static_cast<u32>(a), info.type(), info.size(), in)) return 0;
++			if (in[3] != 1.f) return 0; // the matrix is for an input w of 1
++			for (int k = 0; k < 3; ++k)
++			{
++				lo[k] = std::min(lo[k], static_cast<double>(in[k]));
++				hi[k] = std::max(hi[k], static_cast<double>(in[k]));
++			}
++		}
++
++		// RPCS3's scale_offset (RSXDrawCommands.cpp fill_scale_offset_data) maps the program's clip x/y to the surface clip
++		const double hw = clip_w / 2.0, hh = clip_h / 2.0;
++		const double sx = R->viewport_scale_x() / hw, ox = (R->viewport_offset_x() - hw) / hw;
++		const double sy = R->viewport_scale_y() / hh, oy = (R->viewport_offset_y() - hh) / hh;
++		if (!std::isfinite(sx) || !std::isfinite(ox) || !std::isfinite(sy) || !std::isfinite(oy)) return 0;
++		decided = true;
++		u32 out_px = 0, out_nx = 0, out_py = 0, out_ny = 0, out_w = 0;
++		for (int c = 0; c < 8; ++c)
++		{
++			const double p[3] = { (c & 1) ? hi[0] : lo[0], (c & 2) ? hi[1] : lo[1], (c & 4) ? hi[2] : lo[2] };
++			double o[4];
++			for (int r = 0; r < 4; ++r) o[r] = M[r][0] * p[0] + M[r][1] * p[1] + M[r][2] * p[2] + M[r][3];
++			const double x = sx * o[0] + ox * o[3], y = sy * o[1] + oy * o[3], w = o[3];
++			const double eps = 1e-5 * (1.0 + std::fabs(w));
++			out_px += x > w + eps;
++			out_nx += x < -w - eps;
++			out_py += y > w + eps;
++			out_ny += y < -w - eps;
++			out_w += w < -eps;
++		}
++		const bool out = out_px == 8 || out_nx == 8 || out_py == 8 || out_ny == 8 || out_w == 8;
++		return out ? (sampled ? 2 : 1) : 0;
++	}
++}
++
++static void r2inv_census(const rsx::context* ctx, bool queries)
++{
++	const u64 t0 = r2prof::now_ns();
++	const auto R = REGS(ctx);
++	const bool sh = R->surface_color_target() == rsx::surface_target::none;
++	const auto add = [sh](r2prof::xc all, r2prof::xc shadow)
++	{
++		r2prof::addx(all);
++		if (sh) r2prof::addx(shadow);
++	};
++	add(r2prof::inv_exec, r2prof::inv_exec_sh);
++	if (!R->viewport_width() || !R->viewport_height()) add(r2prof::inv_vp0, r2prof::inv_vp0_sh);
++
++	// Colour targets this draw can write (all four MRT masks: conservative)
++	u32 cmask = 0;
++	if (!sh)
++		for (int i = 0; i < 4; ++i)
++			if (R->color_write_enabled(i)) cmask |= 1u << i;
++	const bool zwrite = R->depth_write_enabled();
++	const auto keep3 = [](rsx::stencil_op a, rsx::stencil_op b, rsx::stencil_op c)
++	{
++		return a == rsx::stencil_op::keep && b == rsx::stencil_op::keep && c == rsx::stencil_op::keep;
++	};
++	const bool swrite = R->stencil_test_enabled() &&
++		((R->stencil_mask() && !keep3(R->stencil_op_fail(), R->stencil_op_zfail(), R->stencil_op_zpass())) ||
++		 (R->two_sided_stencil_test_enabled() && R->back_stencil_mask() &&
++		  !keep3(R->back_stencil_op_fail(), R->back_stencil_op_zfail(), R->back_stencil_op_zpass())));
++
++	if (!queries && !zwrite && !swrite)
++	{
++		if (!cmask) add(r2prof::inv_noop, r2prof::inv_noop_sh);
++		else if (!R->logic_op_enabled())
++		{
++			// 0*src + 1*dst with ADD on every written target keeps the target (NaN / Inf sources aside)
++			const u32 bmask = (R->blend_enabled() ? 1u : 0u) | (R->blend_enabled_mask() & 0xeu);
++			const bool ident = (cmask & ~bmask) == 0 &&
++				R->blend_equation_rgb() == rsx::blend_equation::add && R->blend_equation_a() == rsx::blend_equation::add &&
++				R->blend_func_sfactor_rgb() == rsx::blend_factor::zero && R->blend_func_sfactor_a() == rsx::blend_factor::zero &&
++				R->blend_func_dfactor_rgb() == rsx::blend_factor::one && R->blend_func_dfactor_a() == rsx::blend_factor::one;
++			if (ident) add(r2prof::inv_blendid, r2prof::inv_blendid_sh);
++		}
++	}
++	if (!queries && (cmask || zwrite || swrite))
++	{
++		// Every fragment discarded before any write: alpha test NEVER (runs before depth / stencil), or depth NEVER
++		// without stencil writes (the stencil zfail op still runs)
++		const bool never = (R->alpha_test_enabled() && R->alpha_func() == rsx::comparison_function::never) ||
++			(R->depth_test_enabled() && R->depth_func() == rsx::comparison_function::never && !swrite);
++		if (never) add(r2prof::inv_never, r2prof::inv_never_sh);
++	}
++
++	bool decided = false;
++	const int off = r2inv_offscreen(ctx, decided);
++	if (decided) add(r2prof::inv_chk, r2prof::inv_chk_sh);
++	if (off == 1) add(r2prof::inv_off, r2prof::inv_off_sh);
++	else if (off == 2) add(r2prof::inv_off_ap, r2prof::inv_off_ap_sh);
++	r2prof::addx(r2prof::inv_ns, r2prof::now_ns() - t0);
++}
++
 +void VKGSRender::r2_eds_emit(bool force)
 +{
 +	if (!vk::r2_eds_active()) return;
@@ -13572,7 +13828,7 @@ index 2c736de..07e224a 100644
  void VKGSRender::update_draw_state()
  {
  	m_profiler.start();
-@@ -172,6 +475,103 @@ void VKGSRender::update_draw_state()
+@@ -172,6 +706,103 @@ void VKGSRender::update_draw_state()
  	const auto& depth_stencil = m_ctx->draw_state.depth_stencil;
  	const auto& blend = m_ctx->draw_state.blend;
  
@@ -13676,7 +13932,7 @@ index 2c736de..07e224a 100644
  	// Update conditional dynamic state
  	if (REGS(m_ctx)->current_draw_clause.primitive >= rsx::primitive_type::points &&   // AMD/AMDVLK driver does not like it if you render points without setting line width for some reason
  		REGS(m_ctx)->current_draw_clause.primitive <= rsx::primitive_type::line_strip)
-@@ -203,6 +603,93 @@ void VKGSRender::update_draw_state()
+@@ -203,6 +834,93 @@ void VKGSRender::update_draw_state()
  			vkCmdSetStencilReference(*m_current_command_buffer, VK_STENCIL_FACE_BACK_BIT, depth_stencil.back.func_ref);
  		}
  	}
@@ -13770,7 +14026,7 @@ index 2c736de..07e224a 100644
  
  	// The remaining dynamic state should only be set once and we have signals to enable/disable mid-renderpass
  	if (!(m_current_command_buffer->flags & vk::command_buffer::cb_reload_dynamic_state))
-@@ -212,6 +699,24 @@ void VKGSRender::update_draw_state()
+@@ -212,6 +930,24 @@ void VKGSRender::update_draw_state()
  		return;
  	}
  
@@ -13795,7 +14051,7 @@ index 2c736de..07e224a 100644
  	if (raster.poly_offset_fill_enabled)
  	{
  		// offset_bias is the constant factor, multiplied by the implementation factor R
-@@ -219,7 +724,7 @@ void VKGSRender::update_draw_state()
+@@ -219,7 +955,7 @@ void VKGSRender::update_draw_state()
  		// R is implementation dependent and has to be derived empirically for supported implementations.
  		// Lucky for us, only NVIDIA currently supports fixed-point 24-bit depth buffers.
  
@@ -13804,7 +14060,7 @@ index 2c736de..07e224a 100644
  		auto polygon_offset_bias = raster.poly_offset_bias;
  
  		if (!m_draw_fbo->attachments.empty() &&
-@@ -233,12 +738,26 @@ void VKGSRender::update_draw_state()
+@@ -233,12 +969,26 @@ void VKGSRender::update_draw_state()
  			polygon_offset_bias *= 0.5f;
  		}
  
@@ -13833,7 +14089,7 @@ index 2c736de..07e224a 100644
  	}
  
  	if (m_device->get_depth_bounds_support())
-@@ -269,10 +788,29 @@ void VKGSRender::update_draw_state()
+@@ -269,10 +1019,29 @@ void VKGSRender::update_draw_state()
  			bounds_max = std::clamp(bounds_max, 0.f, 1.f);
  		}
  
@@ -13865,7 +14121,7 @@ index 2c736de..07e224a 100644
  
  	m_current_command_buffer->flags &= ~vk::command_buffer::cb_reload_dynamic_state;
  	m_ctx->stats.setup_time += m_profiler.duration();
-@@ -285,6 +823,7 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -285,6 +1054,7 @@ rsx::flags32_t VKGSRender::load_texture_env()
  	bool check_for_cyclic_refs = false;
  	auto check_surface_cache_sampler_valid = [&](auto descriptor, const auto& tex)
  	{
@@ -13873,7 +14129,7 @@ index 2c736de..07e224a 100644
  		if (!res()->texture_cache.test_if_descriptor_expired(*m_current_command_buffer, res()->surface_cache, descriptor, tex))
  		{
  			check_for_cyclic_refs |= descriptor->is_cyclic_reference;
-@@ -303,6 +842,26 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -303,6 +1073,26 @@ rsx::flags32_t VKGSRender::load_texture_env()
  
  	std::lock_guard lock(m_sampler_mutex);
  
@@ -13900,7 +14156,7 @@ index 2c736de..07e224a 100644
  	for (u32 textures_ref = m_ctx->program.fp_metadata.referenced_textures_mask, i = 0; textures_ref; textures_ref >>= 1, ++i)
  	{
  		if (!(textures_ref & 1))
-@@ -319,22 +878,111 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -319,22 +1109,111 @@ rsx::flags32_t VKGSRender::load_texture_env()
  		const auto& tex = REGS(m_ctx)->fragment_textures[i];
  		const auto previous_format_class = m_fs_sampler_descriptors[i]->format_class;
  
@@ -14015,7 +14271,7 @@ index 2c736de..07e224a 100644
  		if (!sampler_state->validate())
  		{
  			continue;
-@@ -344,6 +992,7 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -344,6 +1223,7 @@ rsx::flags32_t VKGSRender::load_texture_env()
  		{
  			check_for_cyclic_refs |= true;
  		}
@@ -14023,7 +14279,7 @@ index 2c736de..07e224a 100644
  
  		if (!is_sampler_dirty)
  		{
-@@ -360,9 +1009,10 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -360,9 +1240,10 @@ rsx::flags32_t VKGSRender::load_texture_env()
  			}
  		}
  
@@ -14036,7 +14292,7 @@ index 2c736de..07e224a 100644
  			sampler_state->image_handle &&
  			sampler_state->upload_context == rsx::texture_upload_context::shader_read &&
  			(m_ctx->program.fp_metadata.bx2_texture_reads_mask & (1u << i)) == 0 &&
-@@ -395,6 +1045,7 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -395,6 +1276,7 @@ rsx::flags32_t VKGSRender::load_texture_env()
  			}
  		}
  
@@ -14044,7 +14300,7 @@ index 2c736de..07e224a 100644
  		VkFilter mag_filter;
  		vk::minification_filter min_filter;
  		f32 min_lod = 0.f, max_lod = 0.f;
-@@ -404,21 +1055,73 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -404,21 +1286,73 @@ rsx::flags32_t VKGSRender::load_texture_env()
  		VkBool32 compare_enabled = VK_FALSE;
  		VkCompareOp depth_compare_mode = VK_COMPARE_OP_NEVER;
  
@@ -14123,7 +14379,7 @@ index 2c736de..07e224a 100644
  
  		if (rsx::is_border_clamped_texture(tex))
  		{
-@@ -479,6 +1182,54 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -479,6 +1413,54 @@ rsx::flags32_t VKGSRender::load_texture_env()
  			min_filter.mipmap_mode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
  		}
  
@@ -14178,7 +14434,7 @@ index 2c736de..07e224a 100644
  		if (min_filter.sample_mipmaps && mipmap_count > 1)
  		{
  			f32 actual_mipmaps;
-@@ -497,14 +1248,17 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -497,14 +1479,17 @@ rsx::flags32_t VKGSRender::load_texture_env()
  
  			if (actual_mipmaps > 1.f)
  			{
@@ -14198,7 +14454,7 @@ index 2c736de..07e224a 100644
  				{
  					// Round to nearest 0.5 to work around some broken games
  					// Unlike openGL, sampler parameters cannot be dynamically changed on vulkan, leading to many permutations
-@@ -516,8 +1270,52 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -516,8 +1501,52 @@ rsx::flags32_t VKGSRender::load_texture_env()
  				min_lod = max_lod = lod_bias = 0.f;
  				min_filter.mipmap_mode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
  			}
@@ -14251,7 +14507,7 @@ index 2c736de..07e224a 100644
  		if (fs_sampler_handles[i] &&
  			fs_sampler_handles[i]->matches(wrap_s, wrap_t, wrap_r, false, lod_bias, af_level, min_lod, max_lod,
  				min_filter.filter, mag_filter, min_filter.mipmap_mode, border_color, compare_enabled, depth_compare_mode))
-@@ -547,6 +1345,7 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -547,6 +1576,7 @@ rsx::flags32_t VKGSRender::load_texture_env()
  			m_vs_sampler_descriptors[i] = std::make_unique<vk::texture_cache::sampled_image_descriptor>();
  		}
  
@@ -14259,7 +14515,7 @@ index 2c736de..07e224a 100644
  		auto sampler_state = static_cast<vk::texture_cache::sampled_image_descriptor*>(m_vs_sampler_descriptors[i].get());
  		const auto& tex = REGS(m_ctx)->vertex_textures[i];
  		const auto previous_format_class = sampler_state->format_class;
-@@ -619,6 +1418,14 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -619,6 +1649,14 @@ rsx::flags32_t VKGSRender::load_texture_env()
  			VK_FILTER_NEAREST, VK_FILTER_NEAREST, VK_SAMPLER_MIPMAP_MODE_NEAREST, border_color);
  	}
  
@@ -14274,7 +14530,7 @@ index 2c736de..07e224a 100644
  	m_samplers_dirty.store(false);
  
  	if (m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_EMULATE_DEPTH_COMPARE)
-@@ -660,6 +1467,15 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -660,6 +1698,15 @@ rsx::flags32_t VKGSRender::load_texture_env()
  bool VKGSRender::bind_texture_env()
  {
  	bool out_of_memory = false;
@@ -14290,7 +14546,7 @@ index 2c736de..07e224a 100644
  
  	for (u32 textures_ref = m_ctx->program.fp_metadata.referenced_textures_mask, i = 0; textures_ref; textures_ref >>= 1, ++i)
  	{
-@@ -697,7 +1513,20 @@ bool VKGSRender::bind_texture_env()
+@@ -697,7 +1744,20 @@ bool VKGSRender::bind_texture_env()
  
  		if (view) [[likely]]
  		{
@@ -14312,7 +14568,7 @@ index 2c736de..07e224a 100644
  				vk::glsl::binding_set_index_fragment,
  				m_fs_binding_table->ftex_location[i]);
  
-@@ -740,6 +1569,11 @@ bool VKGSRender::bind_texture_env()
+@@ -740,6 +1800,11 @@ bool VKGSRender::bind_texture_env()
  		}
  	}
  
@@ -14324,7 +14580,7 @@ index 2c736de..07e224a 100644
  	for (u32 textures_ref = m_ctx->program.vp_metadata.referenced_textures_mask, i = 0; textures_ref; textures_ref >>= 1, ++i)
  	{
  		if (!(textures_ref & 1))
-@@ -789,6 +1623,7 @@ bool VKGSRender::bind_texture_env()
+@@ -789,6 +1854,7 @@ bool VKGSRender::bind_texture_env()
  
  		validate_image_layout_for_read_access(*m_current_command_buffer, image_ptr, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, sampler_state);
  
@@ -14332,7 +14588,7 @@ index 2c736de..07e224a 100644
  		m_program->bind_uniform({ *image_ptr, *vs_sampler_handles[i] },
  			vk::glsl::binding_set_index_vertex,
  			m_vs_binding_table->vtex_location[i]);
-@@ -995,6 +1830,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -995,6 +2061,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
  {
  	auto &draw_call = REGS(m_ctx)->current_draw_clause;
  	m_profiler.start();
@@ -14340,7 +14596,7 @@ index 2c736de..07e224a 100644
  
  	const rsx::flags32_t vertex_state_mask = rsx::vertex_base_changed | rsx::vertex_arrays_changed;
  	const rsx::flags32_t state_flags = (sub_index == 0) ? rsx::vertex_arrays_changed : draw_call.execute_pipeline_dependencies(m_ctx);
-@@ -1026,6 +1862,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1026,6 +2093,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
  	{
  		// No vertex inputs enabled
  		// Execute remainining pipeline barriers with NOP draw
@@ -14348,7 +14604,7 @@ index 2c736de..07e224a 100644
  		do
  		{
  			draw_call.execute_pipeline_dependencies(m_ctx);
-@@ -1037,19 +1874,52 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1037,19 +2105,52 @@ void VKGSRender::emit_geometry(u32 sub_index)
  	}
  
  	// Programs data is dependent on vertex state
@@ -14402,7 +14658,7 @@ index 2c736de..07e224a 100644
  		u32 occlusion_id = m_occlusion_query_manager->allocate_query(*m_current_command_buffer);
  		if (occlusion_id == umax)
  		{
-@@ -1064,27 +1934,42 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1064,27 +2165,42 @@ void VKGSRender::emit_geometry(u32 sub_index)
  				if (auto task = RSX(m_ctx)->zcull().get_current_query_task()) task->result = 1;
  			}
  		}
@@ -14456,7 +14712,7 @@ index 2c736de..07e224a 100644
  
  	VkDescriptorBufferViewEx persistent_buffer = m_persistent_attribute_storage ? *m_persistent_attribute_storage : *null_buffer_view;
  	VkDescriptorBufferViewEx volatile_buffer = m_volatile_attribute_storage ? *m_volatile_attribute_storage : *null_buffer_view;
-@@ -1100,7 +1985,11 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1100,7 +2216,11 @@ void VKGSRender::emit_geometry(u32 sub_index)
  	}
  
  	// Update vertex fetch parameters
@@ -14469,7 +14725,7 @@ index 2c736de..07e224a 100644
  
  	if (update_descriptors)
  	{
-@@ -1128,6 +2017,20 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1128,6 +2248,20 @@ void VKGSRender::emit_geometry(u32 sub_index)
  
  		reload_state = true;
  	});
@@ -14490,7 +14746,7 @@ index 2c736de..07e224a 100644
  
  	if (m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING)
  	{
-@@ -1152,10 +2055,16 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1152,10 +2286,16 @@ void VKGSRender::emit_geometry(u32 sub_index)
  
  	// Bind both pipe and descriptors in one go
  	// FIXME: We only need to rebind the pipeline when reload state is set. Flags?
@@ -14508,7 +14764,7 @@ index 2c736de..07e224a 100644
  		update_draw_state();
  		begin_render_pass();
  
-@@ -1166,18 +2075,42 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1166,18 +2306,42 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			VkConditionalRenderingBeginInfoEXT info{};
  			info.sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT;
  			info.buffer = m_cond_render_buffer->value;
@@ -14533,7 +14789,7 @@ index 2c736de..07e224a 100644
  	// The vertex shader uses the instance base as the draw parameters index
  	const u32 first_instance = m_device->get_shader_draw_parameters_support() ? m_draw_parameters_index : 0;
 +	static const bool r2_ibind_skip = vk::r2_ibind_skip_active();
- 
++
 +	if (r2prof::census_on) [[unlikely]] // R2PORT: draw-call reduction census (Vulkan state equal to the previous draw's)
 +	{
 +		struct r2_vk_prev { const void* cb; VkCommandBuffer h; u32 epoch, rp; VkPipeline pipe; VkDescriptorSet s0, s1; bool ok; };
@@ -14546,12 +14802,12 @@ index 2c736de..07e224a 100644
 +			r2prof::census_inc(r2prof::census.vk_same);
 +		prev = now;
 +	}
-+
+ 
 +	auto r2_issue = [&]() { // R2PORT: RSX_DLSS_OBJMV re-records the draw commands for its object-ID pass
  	if (!upload_info.index_info)
  	{
  		if (draw_call.is_trivial_instanced_draw)
-@@ -1210,15 +2143,30 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1210,15 +2374,30 @@ void VKGSRender::emit_geometry(u32 sub_index)
  		const VkIndexType index_type = std::get<1>(*upload_info.index_info);
  		const VkDeviceSize offset = std::get<0>(*upload_info.index_info);
  
@@ -14585,7 +14841,7 @@ index 2c736de..07e224a 100644
  		}
  		else if (m_device->get_multidraw_support())
  		{
-@@ -1229,7 +2177,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1229,7 +2408,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			m_multidraw_parameters_buffer.resize(allocation_size);
  			auto base_ptr = utils::bless<VkMultiDrawIndexedInfoEXT>(m_multidraw_parameters_buffer.data());
  
@@ -14594,7 +14850,7 @@ index 2c736de..07e224a 100644
  			auto _ptr = base_ptr;
  
  			for (const auto& range : subranges)
-@@ -1246,7 +2194,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1246,7 +2425,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
  		}
  		else
  		{
@@ -14603,7 +14859,7 @@ index 2c736de..07e224a 100644
  			const auto& subranges = draw_call.get_subranges();
  			for (const auto& range : subranges)
  			{
-@@ -1256,6 +2204,70 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1256,6 +2435,70 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			}
  		}
  	}
@@ -14674,7 +14930,7 @@ index 2c736de..07e224a 100644
  
  	m_ctx->stats.draw_exec_time += m_profiler.duration();
  }
-@@ -1292,35 +2304,193 @@ bool VKGSRender::resolve_sampler_state(rsx::flags32_t& invalidated_programs)
+@@ -1292,35 +2535,196 @@ bool VKGSRender::resolve_sampler_state(rsx::flags32_t& invalidated_programs)
  		m_current_frame->flags &= ~frame_context_state::dirty;
  	}
  
@@ -14789,13 +15045,13 @@ index 2c736de..07e224a 100644
  
 -	if (!load_program())
 +	bool r2_prog_ok; // R2PORT: program phase split
- 	{
++	{
 +		r2prof::scope_x r2_pl(r2prof::prog_load_ns);
 +		port_rcpu_scope r2_rc(RC_SHADER); // R2PORT: PORT_RSX_CPU_PROF
 +		r2_prog_ok = load_program();
 +	}
 +	if (!r2_prog_ok)
-+	{
+ 	{
 +		r2prof::addx(r2prof::pipe_not_ready); // R2PORT round 8
 +		r2pd_note(1); // R2PORT: pass dump
  		// Program is not ready, skip drawing this
@@ -14808,6 +15064,9 @@ index 2c736de..07e224a 100644
 +	if (vk::r2nv_mode) [[unlikely]] r2nv_on_draw(); // R2PORT: R2_NATIVE run markers / shadow oracle (VKR2Native.cpp)
 +	if (r2diag::on()) r2d_draw_begin(m_ctx); // R2PORT: R2_DIAG_TRACE
 +	if (r2np_end_draw()) return false; // R3PORT: RSX_NATIVE_BLOOM / RSX_NATIVE_PASS_CAPTURE (VKR2NativePass.cpp): pass replaced
++	if (r2prof::enabled) [[unlikely]] // R2PORT: invisible-draw census (counts only)
++		r2inv_census(m_ctx, m_active_query_info || (REGS(m_ctx)->registers[NV4097_SET_ZPASS_PIXEL_COUNT_ENABLE] & 1u) ||
++			RSX(m_ctx)->zcull().has_active_queries() || RSX(m_ctx)->zcull().is_zpass_count_active());
 +
 +	if (r2prof::census_on) [[unlikely]] // R2PORT round 9: usage census
 +	{
@@ -14875,7 +15134,7 @@ index 2c736de..07e224a 100644
  			// We actually need to end the subpass as a minimum. Without this, early-Z optimiazations in following draws will clobber reads from previous draws and cause flickering.
  			// Since we're ending the subpass, might as well restore DCC/HiZ for extra performance
  			ds->change_layout(*m_current_command_buffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-@@ -1339,9 +2509,12 @@ bool VKGSRender::end_draw()
+@@ -1339,9 +2743,12 @@ bool VKGSRender::end_draw()
  		}
  	}
  
@@ -14888,7 +15147,7 @@ index 2c736de..07e224a 100644
  	for (int retry = 0; retry < 3; ++retry)
  	{
  		if (retry > 0 && m_samplers_dirty) [[ unlikely ]]
-@@ -1370,7 +2543,83 @@ bool VKGSRender::end_draw()
+@@ -1370,7 +2777,83 @@ bool VKGSRender::end_draw()
  		}
  	}
  
@@ -14972,7 +15231,7 @@ index 2c736de..07e224a 100644
  	m_ctx->stats.textures_upload_time += m_profiler.duration();
  
  	u32 sub_index = 0;               // RSX subdraw ID
-@@ -1392,6 +2641,7 @@ bool VKGSRender::end_draw()
+@@ -1392,6 +2875,7 @@ bool VKGSRender::end_draw()
  
  		if (draw_call.is_trivial_instanced_draw)
  		{
@@ -14980,7 +15239,7 @@ index 2c736de..07e224a 100644
  			// We already completed. End the draw.
  			draw_call.end();
  		}
-@@ -1400,11 +2650,17 @@ bool VKGSRender::end_draw()
+@@ -1400,11 +2884,17 @@ bool VKGSRender::end_draw()
  
  	if (m_current_command_buffer->flags & vk::command_buffer::cb_has_conditional_render)
  	{
@@ -37152,10 +37411,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..ade2ecc
+index 0000000..6b1fb16
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13965 @@
+@@ -0,0 +1,14003 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -38969,6 +39228,7 @@ index 0000000..ade2ecc
 +		mutable u8 om_attr = 0, om_attr_n = 0;
 +		mutable u16 om_attr_quiet = 0;
 +		mutable u32 om_attr_next = 0;
++		mutable u8 inv_pos = 0; // invisible-draw census: 0 unknown, 1 reads no input but input 0, 2 reads others
 +		vp_code code() const { return { data.data(), static_cast<u32>(data.size() / 4), pc0 }; }
 +	};
 +
@@ -51121,12 +51381,49 @@ index 0000000..ade2ecc
 +	begin_render_pass();
 +	vkCmdBindPipeline(*cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_program->value()); r2_eds_emit(true); // R2PORT: R2_PIPE_DYN_STATE: the pass above bound a static pipeline
 +}
++
++// R2PORT: invisible-draw census (R2_RSX_PROF only, VKDraw.cpp r2inv_census)
++namespace vk
++{
++	bool r2inv_vp_matrix(const RSXVertexProgram& prog, const float* consts, unsigned branch_bits, double out[4][4])
++	{
++		const vp_info* pi = vp_lookup(prog);
++		if (!pi) return false;
++		if (!pi->inv_pos)
++		{
++			bool pos_only = true;
++			const u32 count = static_cast<u32>(pi->data.size() / 4);
++			for (u32 pc = 0; pc < count && pos_only; ++pc)
++			{
++				D1 d1; D2 d2; D3 d3;
++				d1.HEX = pi->data[pc * 4 + 1];
++				d2.HEX = pi->data[pc * 4 + 2];
++				d3.HEX = pi->data[pc * 4 + 3];
++				if (d1.input_src == 0) continue;
++				SRC src[3];
++				for (auto& s : src) s.HEX = 0;
++				src[0].src0l = d2.src0l;
++				src[0].src0h = d1.src0h;
++				src[1].src1 = d2.src1;
++				src[2].src2l = d3.src2l;
++				src[2].src2h = d2.src2h;
++				for (const auto& s : src) pos_only &= s.reg_type != RSX_VP_REGISTER_TYPE_INPUT;
++			}
++			pi->inv_pos = pos_only ? 1 : 2;
++		}
++		if (pi->inv_pos != 1) return false;
++		m4 m;
++		if (!vp_extract_matrix(pi->code(), consts, branch_bits, m)) return false;
++		std::memcpy(out, m.m, sizeof(m.m));
++		return true;
++	}
++}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.h b/rpcs3/Emu/RSX/VK/VKR2Upscaler.h
 new file mode 100644
-index 0000000..7f599e6
+index 0000000..d494596
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.h
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,91 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +// Temporal anti-aliasing of the 3D scene with AMD FSR 3.1 (FidelityFX API, amd_fidelityfx_vk.dll) or
 +// NVIDIA DLAA (r2_dlss.dll, NGX) or Intel XeSS (libxess.dll, VKR2XeSS.cpp). Enabled by RSX_FSR=1 (FSR 3.1) /
@@ -51212,6 +51509,11 @@ index 0000000..7f599e6
 +	// Chains its own feature structs into 'info' and re-points the extension list at 'extensions'.
 +	void r2aa_extend_device(VkPhysicalDevice pdev, std::vector<const char*>& extensions,
 +		VkPhysicalDeviceFeatures& features, VkPhysicalDeviceVulkan12Features& vulkan12, VkDeviceCreateInfo& info);
++
++	// R2PORT: invisible-draw census (R2_RSX_PROF only, VKDraw.cpp): the affine object->clip matrix (rows x, y, z, w;
++	// column 3 = translation for an input w of 1) of a vertex program whose position output reads no input but
++	// input 0; false when the program reads other inputs or is not affine. rsx::thread only.
++	bool r2inv_vp_matrix(const RSXVertexProgram& prog, const float* consts, unsigned branch_bits, double out[4][4]);
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2WaterNeedle.h b/rpcs3/Emu/RSX/VK/VKR2WaterNeedle.h
 new file mode 100644
@@ -64995,10 +65297,10 @@ index 0000000..62af424
 +}
 diff --git a/rpcs3/Emu/RSX/port_prof.h b/rpcs3/Emu/RSX/port_prof.h
 new file mode 100644
-index 0000000..c2ae768
+index 0000000..961b8bd
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_prof.h
-@@ -0,0 +1,328 @@
+@@ -0,0 +1,338 @@
 +#pragma once
 +
 +// R2PORT: R2_RSX_PROF=1 counters for the Resistance 2 port. The bridge (r2rsx_bridge.cpp) sets
@@ -65039,7 +65341,7 @@ index 0000000..c2ae768
 +		// Texture cache: flush_all on a fault (RSX-thread readback)
 +		std::atomic<uint64_t> av_flushes{0};
 +		// Round-2 breakdown counters, indexed by r2prof::xc (printed by name in the bridge)
-+		std::atomic<uint64_t> x[216]{};
++		std::atomic<uint64_t> x[240]{};
 +	};
 +
 +	// Sub-phase counters. *_ns are nanoseconds, the rest are event counts.
@@ -65160,9 +65462,19 @@ index 0000000..c2ae768
 +		// R2PORT VirtualProtect calls whose first page already had the target protection (upper bound on the calls
 +		// a per-page protection shadow could skip)
 +		mm_vp_oldsame,
++		// R2PORT invisible-draw census (Gemini q106, R2_RSX_PROF only; VKDraw r2inv_census): draws with no visible effect.
++		// zero: BEGIN_END with no elements; scissor/skip: draws core_renderer::end already turns into a nop (invalid
++		// scissor / other skip); vp0: executed with a zero viewport width or height; noop: no colour, depth or stencil
++		// write and no occlusion query; never: alpha or depth func NEVER without stencil writes; blendid: blend
++		// 0*src + 1*dst on every written target, no depth/stencil write, no query; off: fully outside the clip volume
++		// (exact vertex bounds; off_ap: sampled bounds); chk: draws the offscreen test could decide; ns: census cost.
++		// *_sh: the same on depth-only (shadow) targets.
++		inv_zero, inv_zero_sh, inv_scissor, inv_scissor_sh, inv_skip, inv_skip_sh, inv_vp0, inv_vp0_sh,
++		inv_noop, inv_noop_sh, inv_never, inv_never_sh, inv_blendid, inv_blendid_sh,
++		inv_off, inv_off_sh, inv_off_ap, inv_off_ap_sh, inv_chk, inv_chk_sh, inv_exec, inv_exec_sh, inv_ns,
 +		x_count
 +	};
-+	static_assert(x_count <= 216);
++	static_assert(x_count <= 240);
 +
 +	// RSX_ZCULL_HINT_COALESCE diag: caller of the ZCULL hint in flight (rsx::thread only)
 +	inline xc hint_why = zh_other;
