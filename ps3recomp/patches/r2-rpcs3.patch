@@ -36890,10 +36890,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..730060d
+index 0000000..81d6b21
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13850 @@
+@@ -0,0 +1,13852 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -37287,10 +37287,12 @@ index 0000000..730060d
 +		// (the underwater caustic projector, FUN_006c16a8; the texture is re-rendered every frame) also go into the effect
 +		// mask, so DLSS takes the current frame there instead of accumulating the moving pattern. Draws without depth writes
 +		// (decal / projector passes) get R2_CAUSTIC_BIAS_VALUE (default 1.0); depth-writing (opaque world) draws that sample
-+		// it get R2_CAUSTIC_BIAS_OPAQUE (default 0.5; 0 = not marked). Needs PORT_DLSS_BIAS_MASK (DLSS backends).
++		// it get R2_CAUSTIC_BIAS_OPAQUE (default 0 = not marked: the mark is made when the surface is drawn and is not
++		// removed when a character / weapon is drawn over it later, so those would keep the bias and ghost; > 0 only for
++		// an A/B when the projector passes alone change nothing). Needs PORT_DLSS_BIAS_MASK (DLSS backends).
 +		bool caustic_bias = false;
 +		float caustic_value = 1.f;
-+		float caustic_opaque = 0.5f;
++		float caustic_opaque = 0.f;
 +		// R2_FX_MASK_BATCH=1: the effect-mask redraws are queued and recorded together in one side pass (before the next
 +		// depth write, depth clear or pass end) instead of each splitting the scene pass in two. Same coverage. Default 0.
 +		int fx_batch = 0; // R2_FX_MASK_BATCH: 1 = on, 2 = on + flush statistics in the log
