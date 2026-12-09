@@ -941,6 +941,12 @@ static void register_testing_options()
                "content. These answers are now remembered for the rest of the frame instead of being looked up again on "
                "every draw. Same answers, same picture. Only matters with an upscaler on. Off: looked up every draw, as before.",
                "R2_AA_HOOK_FAST", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
+    // VKR2Upscaler.cpp vp_lookup (RSX_AA_VP_GEN_MEMO, port of R3 18e3df8): DLSS/FSR draw hook skips the vertex-shader compare when the shader was not reloaded
+    add_option(SEC_PC, "t_aavpmemo", "DLSS/FSR draw hook: skip the unchanged vertex-shader check  (performance)",
+               "For every scene draw the DLSS/FSR motion tracking compared the whole vertex shader with the last one. "
+               "The renderer now counts shader reloads; when none happened since the last draw, the last answer is reused "
+               "without the compare. Same result. Off: compare on every draw, as before.",
+               "RSX_AA_VP_GEN_MEMO", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp hook_pre_resolve: the camera vote's matrix extractions shared with a helper thread, also with object motion off (R2_VOTE_OFFLOAD)
     add_option(SEC_PC, "t_voteoffload", "Camera-motion maths on a helper thread  (performance, test)",
                "With DLSS / FSR / XeSS on, once a frame the renderer works out how the camera moved from the shapes it "

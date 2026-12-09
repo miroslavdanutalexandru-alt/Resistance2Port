@@ -5338,7 +5338,7 @@ index 1945869..6e009dd 100644
  		// wpos equation is now as follows (ignoring pixel center offset):
  		// wpos.y = (frag_coord / resolution_scale) * ((window_origin!=top)?-1.: 1.) + ((window_origin!=top)? window_height : 0)
 diff --git a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
-index af17bac..d38dd9a 100644
+index af17bac..a0817b9 100644
 --- a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 +++ b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 @@ -1,4 +1,5 @@
@@ -5347,12 +5347,13 @@ index af17bac..d38dd9a 100644
  #include "RSXGraphEngine.h"
  
  #include "Emu/RSX/Common/surface_store.h"
-@@ -9,17 +10,151 @@
+@@ -9,17 +10,152 @@
  #include "Emu/RSX/RSXThread.h"
  #include "Emu/RSX/rsx_methods.h"
  #include "Emu/system_config.h"
 +#include "Emu/RSX/port_prof.h" // R2PORT
 +#include "Emu/RSX/port_diag.h" // R2PORT: RSX_NULL_FS statistics (PORT_DIAG=1)
++#include "Emu/RSX/port_r2memo.h" // R2PORT: RSX_AA_VP_GEN_MEMO
 +
 +#include <chrono>
  
@@ -5499,7 +5500,7 @@ index af17bac..d38dd9a 100644
  	static bool evaluate_programmable_blending_state(rsx::context* ctx, u32& fragment_ctrl)
  	{
  		const bool is_blend_config_dirty = ctx->graphics_state.test(rsx::blend_config_dirty);
-@@ -303,6 +438,12 @@ namespace rsx
+@@ -303,6 +439,12 @@ namespace rsx
  					{
  						depth_buffer_unused = false;
  					}
@@ -5512,7 +5513,7 @@ index af17bac..d38dd9a 100644
  				}
  			}
  
-@@ -316,6 +457,50 @@ namespace rsx
+@@ -316,6 +458,50 @@ namespace rsx
  			fmt::throw_exception("Unknown framebuffer context 0x%x", static_cast<u32>(context));
  		}
  
@@ -5563,7 +5564,7 @@ index af17bac..d38dd9a 100644
  		// Swizzled render does tight packing of bytes
  		bool packed_render = false;
  		u32 minimum_color_pitch = 64u;
-@@ -1000,12 +1185,37 @@ namespace rsx
+@@ -1000,12 +1186,37 @@ namespace rsx
  		auto data_ptr = vm::base(rsx::get_address(m_ctx, program_offset, program_location));
  		m_ctx->program.fp_metadata = program_hash_util::fragment_program_utils::analyse_fragment_program(data_ptr);
  
@@ -5601,7 +5602,15 @@ index af17bac..d38dd9a 100644
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.fragment_textures_dirty & m_ctx->program.fp_metadata.referenced_textures_mask)
-@@ -1046,6 +1256,8 @@ namespace rsx
+@@ -1037,6 +1248,7 @@ namespace rsx
+ 		const u32 transform_program_start = REGS(m_ctx)->transform_program_start();
+ 		m_ctx->program.vertex_program.data.reserve(512 * 4);
+ 		m_ctx->program.vertex_program.jump_table.clear();
++		++r2memo::g_vp_load_gen; // R2PORT: RSX_AA_VP_GEN_MEMO
+ 
+ 		m_ctx->program.vp_metadata = program_hash_util::vertex_program_utils::analyse_vertex_program
+ 		(
+@@ -1046,6 +1258,8 @@ namespace rsx
  		);
  
  		m_ctx->program.vertex_program.texture_state.import(m_ctx->program.vp_texture_state, m_ctx->program.vp_metadata.referenced_textures_mask);
@@ -5610,7 +5619,7 @@ index af17bac..d38dd9a 100644
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.vertex_textures_dirty & m_ctx->program.vp_metadata.referenced_textures_mask)
-@@ -1056,7 +1268,69 @@ namespace rsx
+@@ -1056,7 +1270,69 @@ namespace rsx
  
  	void graph_engine::analyse_current_rsx_pipeline()
  	{
@@ -5681,7 +5690,7 @@ index af17bac..d38dd9a 100644
  
  		if (u32 export_ctrl = get_fragment_program_export_config();
  			(m_ctx->program.fragment_program.ctrl & fs_export_config_mask) != export_ctrl)
-@@ -1069,8 +1343,78 @@ namespace rsx
+@@ -1069,8 +1345,78 @@ namespace rsx
  			m_ctx->graphics_state.set(rsx::pipeline_state::fragment_program_state_dirty);
  		}
  
@@ -5760,7 +5769,7 @@ index af17bac..d38dd9a 100644
  	}
  
  	void graph_engine::get_current_vertex_program(const std::array<std::unique_ptr<rsx::sampled_image_descriptor_base>, rsx::limits::vertex_textures_count>& sampler_descriptors)
-@@ -1148,6 +1492,10 @@ namespace rsx
+@@ -1148,6 +1494,10 @@ namespace rsx
  		m_ctx->program.fragment_program.ctrl &= fs_export_config_mask;
  		m_ctx->program.fragment_program.ctrl |= REGS(m_ctx)->shader_control() & (CELL_GCM_SHADER_CONTROL_32_BITS_EXPORTS | CELL_GCM_SHADER_CONTROL_DEPTH_EXPORT | RSX_SHADER_CONTROL_USES_KIL);
  		m_ctx->program.fragment_program.texcoord_control_mask = REGS(m_ctx)->texcoord_control_mask();
@@ -5771,7 +5780,7 @@ index af17bac..d38dd9a 100644
  		m_ctx->program.fragment_program.two_sided_lighting = REGS(m_ctx)->two_side_light_en();
  		m_ctx->program.fragment_program.mrt_buffers_count = rsx::utility::get_mrt_buffers_count(REGS(m_ctx)->surface_color_target());
  
-@@ -1350,7 +1698,7 @@ namespace rsx
+@@ -1350,7 +1700,7 @@ namespace rsx
  
  				if (sampler_descriptors[i]->is_cyclic_reference &&
  					m_ctx->fb.layout.zeta_address != 0 &&
@@ -5780,7 +5789,7 @@ index af17bac..d38dd9a 100644
  					g_cfg.video.shader_precision != gpu_preset_level::low)
  				{
  					m_ctx->graphics_state |= rsx::zeta_address_is_cyclic;
-@@ -1447,7 +1795,9 @@ namespace rsx
+@@ -1447,7 +1797,9 @@ namespace rsx
  			return false;
  		}
  
@@ -37005,10 +37014,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..0decb92
+index 0000000..cdcc523
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13920 @@
+@@ -0,0 +1,13960 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -40820,11 +40829,49 @@ index 0000000..0decb92
 +		return st.last_vp;
 +	}
 +
++	// R2PORT RSX_AA_VP_GEN_MEMO (default 1 = on, 0 = old): the program object is only rewritten by prefetch_vertex_program,
++	// which bumps r2memo::g_vp_load_gen. With the same object, the same generation and the same data buffer/size as the last
++	// lookup, the ucode, entry and base address are unchanged, so the result is the last one (vp_info objects are never
++	// freed, vp_all only grows: a nullptr result for a full table stays nullptr). Skips the full-ucode memcmp per draw.
++	bool vp_gen_memo_on()
++	{
++		static const bool on = r2memo::env_switch("RSX_AA_VP_GEN_MEMO", true);
++		return on;
++	}
++	struct vp_gen_memo_t
++	{
++		const RSXVertexProgram* prog = nullptr;
++		const u32* data = nullptr;
++		usz n = 0;
++		u32 entry = 0, base = 0;
++		u64 gen = 0;
++		const vp_info* res = nullptr;
++		u64 hits = 0, misses = 0;
++	} g_vpm;
++
++	const vp_info* vp_lookup_uncached(const RSXVertexProgram& prog);
++
++	const vp_info* vp_lookup(const RSXVertexProgram& prog)
++	{
++		if (!vp_gen_memo_on()) return vp_lookup_uncached(prog);
++		auto& m = g_vpm;
++		if (m.gen == r2memo::g_vp_load_gen && m.prog == &prog && m.data == prog.data.data() && m.n == prog.data.size() &&
++			m.entry == prog.entry && m.base == prog.base_address)
++		{
++			m.hits++;
++			return m.res;
++		}
++		m.misses++;
++		const vp_info* const r = vp_lookup_uncached(prog);
++		m = { &prog, prog.data.data(), prog.data.size(), prog.entry, prog.base_address, r2memo::g_vp_load_gen, r, m.hits, m.misses };
++		return r;
++	}
++
 +	// RSX_AA_DRAW_MEMO: programs alternating within a frame (depth pre-pass / material / shadow) skip the full-ucode
 +	// hash of vp_lookup_full. A candidate picked by a sampled-word tag is returned only when its entry pc and every
 +	// ucode word equal the program's (the comparison vp_lookup_full makes on its hash hit), and it is the vp_info that
 +	// path would return: vp_info objects are never freed or changed and identical ucode has one vp_map entry.
-+	const vp_info* vp_lookup(const RSXVertexProgram& prog)
++	const vp_info* vp_lookup_uncached(const RSXVertexProgram& prog)
 +	{
 +		const int dm = r2aamemo::mode();
 +		if (!dm) return vp_lookup_full(prog);
@@ -45471,10 +45518,12 @@ index 0000000..0decb92
 +			}
 +			if (const int dm = r2aamemo::mode())
 +			{
-+				r2log("draw memo (RSX_AA_DRAW_MEMO=%d%s): vertex program by tag hit %u miss %u; exact-ref camera rows hit %u miss %u; jittered-content lists hit %u miss %u; prev-frame finds reused %u; link memo first %u; verify mismatches %u (vp %u, ref %u, texreads %u, finds %u)",
++				r2log("draw memo (RSX_AA_DRAW_MEMO=%d%s): vertex program by tag hit %u miss %u; exact-ref camera rows hit %u miss %u; jittered-content lists hit %u miss %u; prev-frame finds reused %u; link memo first %u; verify mismatches %u (vp %u, ref %u, texreads %u, finds %u); vertex program unchanged since the last lookup %llu, reloaded %llu (RSX_AA_VP_GEN_MEMO)",
 +					dm, dm == 2 ? " verify" : "", g_dm.vp.hit, g_dm.vp.miss, g_dm.xref.hit, g_dm.xref.miss, g_dm.jd.hit, g_dm.jd.miss, g_dm.finds.hit, g_dm.link_first,
-+					g_dm.vp.bad + g_dm.xref.bad + g_dm.jd.bad + g_dm.finds.bad, g_dm.vp.bad, g_dm.xref.bad, g_dm.jd.bad, g_dm.finds.bad);
++					g_dm.vp.bad + g_dm.xref.bad + g_dm.jd.bad + g_dm.finds.bad, g_dm.vp.bad, g_dm.xref.bad, g_dm.jd.bad, g_dm.finds.bad,
++					static_cast<unsigned long long>(g_vpm.hits), static_cast<unsigned long long>(g_vpm.misses));
 +				g_dm = {};
++				g_vpm.hits = g_vpm.misses = 0;
 +			}
 +			if (st.pd_n[3] && st.pd_n[0])
 +			{
@@ -65160,10 +65209,10 @@ index 0000000..e2e8596
 +}
 diff --git a/rpcs3/Emu/RSX/port_r2memo.h b/rpcs3/Emu/RSX/port_r2memo.h
 new file mode 100644
-index 0000000..1ba191a
+index 0000000..d7cae9b
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_r2memo.h
-@@ -0,0 +1,410 @@
+@@ -0,0 +1,414 @@
 +#pragma once
 +
 +// R2PORT round 8: upload memos for the Vulkan renderer (pure logic, unit tested in scratch\enginetest).
@@ -65189,6 +65238,10 @@ index 0000000..1ba191a
 +	// Bumped whenever REGS->transform_constants may have changed (nv4097 set_transform_constant writers)
 +	inline uint64_t g_xform_gen = 1;
 +	inline void bump_xform_gen() { ++g_xform_gen; }
++
++	// Bumped whenever rsx_ctx program.vertex_program (ucode words, entry, base address) is (re)loaded: the only writer is
++	// graph_engine::prefetch_vertex_program (analyse_vertex_program). RSX_AA_VP_GEN_MEMO (VKR2Upscaler.cpp vp_lookup)
++	inline uint64_t g_vp_load_gen = 1;
 +
 +	// RSX_PIPE_SPLIT (VKR2Upscaler.cpp): set while the r2aa lane job may still read REGS->transform_constants (its
 +	// capture). Every writer of the constants calls before_xform_write() first, which joins the lane (render thread only)
