@@ -732,13 +732,13 @@ static void register_testing_options()
                "render-pass breaks each). On: those mask draws are collected and drawn together just before the next draw "
                "that changes the depth, or when the scene drawing ends. Same mask, same picture. Off: one by one (old).",
                "R2_FX_MASK_BATCH", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
-    // VKGSRender.cpp on_begin_conditional_rendering: occlusion results copied in batches per slot (R2_COND_BATCH)
+    // VKGSRender.cpp on_begin_conditional_rendering: occlusion results copied in batches per slot (R2_COND_BATCH, default on since perf-r2-pushdelta)
     add_option(SEC_PC, "t_cond_batch", "Fewer render passes for hidden-object checks  (performance, test)",
                "Objects the game draws only when an earlier visibility check passed made the renderer stop the "
                "scene drawing, copy that one check result and start again: about 60 times per frame in Igloo. "
                "On: all finished check results are copied together in one stop, and later objects use their copy. "
                "Same results, same picture. Off: one stop per object (old).",
-               "R2_COND_BATCH", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"} }, 0);
+               "R2_COND_BATCH", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // RSXFIFO.cpp run_FIFO + port_fifo_direct.h: settings-only command packets written straight into the renderer state (R2_FIFO_DIRECT)
     add_option(SEC_PC, "t_fifo_direct", "Direct renderer command path  (performance, test)",
                "Most of the game's graphics command packets only store a setting. On: such a packet is written "
