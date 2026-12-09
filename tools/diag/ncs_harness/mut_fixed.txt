@@ -1,0 +1,185 @@
+project\r2_native_fixed.cpp|alpha ref 0x80->0x7F
+s.st.reg[0x0304] = 1; s.st.reg[0x0308] = 0x203; s.st.reg[0x030C] = 0x80;
+=>
+s.st.reg[0x0304] = 1; s.st.reg[0x0308] = 0x203; s.st.reg[0x030C] = 0x7F;
+----
+project\r2_native_fixed.cpp|alpha func 0x203->0x204
+s.st.reg[0x0304] = 1; s.st.reg[0x0308] = 0x203; s.st.reg[0x030C] = 0x80;
+=>
+s.st.reg[0x0304] = 1; s.st.reg[0x0308] = 0x204; s.st.reg[0x030C] = 0x80;
+----
+project\r2_native_fixed.cpp|formats mask 3->7
+s2_formats(s, 0xB4, 0xB0, 3);
+=>
+s2_formats(s, 0xB4, 0xB0, 7);
+----
+project\r2_native_fixed.cpp|c52 rows 32->31
+for (uint32_t j = 0; j < 32; j++) s2_c_ea(s, 52 + j, x + 0xA0 + 16 * j);
+=>
+for (uint32_t j = 0; j < 31; j++) s2_c_ea(s, 52 + j, x + 0xA0 + 16 * j);
+----
+project\r2_native_fixed.cpp|c52 src A0->B0
+for (uint32_t j = 0; j < 32; j++) s2_c_ea(s, 52 + j, x + 0xA0 + 16 * j);
+=>
+for (uint32_t j = 0; j < 32; j++) s2_c_ea(s, 52 + j, x + 0xB0 + 16 * j);
+----
+project\r2_native_fixed.cpp|c25 rows 3->2
+for (uint32_t j = 0; j < 3; j++) s2_c_ea(s, 25 + j, m0 + 16 * j);
+=>
+for (uint32_t j = 0; j < 2; j++) s2_c_ea(s, 25 + j, m0 + 16 * j);
+----
+project\r2_native_fixed.cpp|c45 z
+s2_c(s, 45, 0x38000000u, 0x3A800000u, 0x3D000000u, 0x3A800000u);
+=>
+s2_c(s, 45, 0x38000000u, 0x3A800000u, 0x3C000000u, 0x3A800000u);
+----
+project\r2_native_fixed.cpp|FP slot 954->950
+s2_fp(s, ld32(ld32(t - 0x7F74) + 0x954));
+=>
+s2_fp(s, ld32(ld32(t - 0x7F74) + 0x950));
+----
+project\r2_native_fixed.cpp|room threshold
+const bool room = fixed_room(t) > 0x7FFF;
+=>
+const bool room = fixed_room(t) > 0x7EFF;
+----
+project\r2_native_fixed.cpp|room clamp off
+return r < 0 ? 0 : r;
+=>
+return r;
+----
+project\r2_native_fixed.cpp|room put +8->+4
+const int32_t r = (int32_t)(end - ((ld32(ctx + 8) + 0xF) & ~0xFu));
+=>
+const int32_t r = (int32_t)(end - ((ld32(ctx + 4) + 0xF) & ~0xFu));
+----
+project\r2_native_fixed.cpp|VP always on record change
+if ((r & 0xF00) != prev) s2_vp(s, ld32(ld32(t - 0x7F70) + 0x1D8 + 4 * ((r >> 8) & 1)));
+=>
+s2_vp(s, ld32(ld32(t - 0x7F70) + 0x1D8 + 4 * ((r >> 8) & 1)));
+----
+project\r2_native_fixed.cpp|VP select bit 8->9
+if ((r & 0xF00) != prev) s2_vp(s, ld32(ld32(t - 0x7F70) + 0x1D8 + 4 * ((r >> 8) & 1)));
+=>
+if ((r & 0xF00) != prev) s2_vp(s, ld32(ld32(t - 0x7F70) + 0x1D8 + 4 * ((r >> 9) & 1)));
+----
+project\r2_native_fixed.cpp|prev not updated
+prev = r & 0xF00;
+=>
+prev = prev;
+----
+project\r2_native_fixed.cpp|geometry index mask FF->7F
+const uint32_t p = ld32(x) + (r & 0xFF) * 0x80, mat = ld32(ld32(t - 0x7F6C)) + ld16(p + 0xE) * 0x80;
+=>
+const uint32_t p = ld32(x) + (r & 0x7F) * 0x80, mat = ld32(ld32(t - 0x7F6C)) + ld16(p + 0xE) * 0x80;
+----
+project\r2_native_fixed.cpp|material u16 +0xE -> +0xC
+const uint32_t p = ld32(x) + (r & 0xFF) * 0x80, mat = ld32(ld32(t - 0x7F6C)) + ld16(p + 0xE) * 0x80;
+=>
+const uint32_t p = ld32(x) + (r & 0xFF) * 0x80, mat = ld32(ld32(t - 0x7F6C)) + ld16(p + 0xC) * 0x80;
+----
+project\r2_native_fixed.cpp|1684 +8->+0x10
+s.st.reg[0x1680] = ld32(p); s.st.reg[0x1684] = ld32(p) + 8;
+=>
+s.st.reg[0x1680] = ld32(p); s.st.reg[0x1684] = ld32(p) + 0x10;
+----
+project\r2_native_fixed.cpp|181C mask
+s.st.reg[0x181C] = ld32(p + 4) & 0x1FFFFFFFu; s.st.reg[0x1820] = (ld32(p + 4) >> 31) | 0x10u;
+=>
+s.st.reg[0x181C] = ld32(p + 4) & 0x7FFFFFFFu; s.st.reg[0x1820] = (ld32(p + 4) >> 31) | 0x10u;
+----
+project\r2_native_fixed.cpp|1820 location bit
+s.st.reg[0x181C] = ld32(p + 4) & 0x1FFFFFFFu; s.st.reg[0x1820] = (ld32(p + 4) >> 31) | 0x10u;
+=>
+s.st.reg[0x181C] = ld32(p + 4) & 0x1FFFFFFFu; s.st.reg[0x1820] = 0x10u;
+----
+project\r2_native_fixed.cpp|183C xor 2 dropped
+s.st.reg[0x183C] = ((ld8(mat + 0x13) ^ 2u) >> 1) & 1;
+=>
+s.st.reg[0x183C] = (ld8(mat + 0x13) >> 1) & 1;
+----
+project\r2_native_fixed.cpp|tex unit 0->1
+s2_tex(s, 0, ld32(mat));
+=>
+s2_tex(s, 1, ld32(mat));
+----
+project\r2_native_fixed.cpp|full words count off
+for (uint32_t q = 0; q < full; q++) w.push_back(0xFF000000u + 0x100u * q);
+=>
+for (uint32_t q = 1; q < full; q++) w.push_back(0xFF000000u + 0x100u * q);
+----
+project\r2_native_fixed.cpp|remainder base
+if (rem) w.push_back((rem - 1) << 24 | ((full * 0x100u) & 0xFFFFFFu));
+=>
+if (rem) w.push_back((rem - 1) << 24 | ((full * 0x100u + 0x100u) & 0xFFFFFFu));
+----
+project\r2_native_fixed.cpp|remainder count
+if (rem) w.push_back((rem - 1) << 24 | ((full * 0x100u) & 0xFFFFFFu));
+=>
+if (rem) w.push_back(rem << 24 | ((full * 0x100u) & 0xFFFFFFu));
+----
+project\r2_native_fixed.cpp|c46 rows 4->3
+for (uint32_t q = 0; q < 4; q++) s2_c_ea(s, 46 + q, ld32(inst) + 16 * q);
+=>
+for (uint32_t q = 0; q < 3; q++) s2_c_ea(s, 46 + q, ld32(inst) + 16 * q);
+----
+project\r2_native_fixed.cpp|c50 w from f1
+s2_c(s, 50, f1, 0, 0, misc_fq(ld32(inst + 4)));
+=>
+s2_c(s, 50, f1, 0, 0, f1);
+----
+project\r2_native_fixed.cpp|c50 w not quieted
+s2_c(s, 50, f1, 0, 0, misc_fq(ld32(inst + 4)));
+=>
+s2_c(s, 50, f1, 0, 0, ld32(inst + 4));
+----
+project\r2_native_fixed.cpp|f1 not quieted
+const uint32_t cnt = ld32(p + 8), full = cnt >> 8, rem = cnt & 0xFF, f1 = misc_fq(ld32(p + 0x10));
+=>
+const uint32_t cnt = ld32(p + 8), full = cnt >> 8, rem = cnt & 0xFF, f1 = ld32(p + 0x10);
+----
+project\r2_native_fixed.cpp|quiet bit test dropped
+return ((u & 0x7F800000u) == 0x7F800000u && (u & 0x3FFFFFu) && !(u & 0x400000u)) ? u | 0x400000u : u;
+=>
+return ((u & 0x7F800000u) == 0x7F800000u && !(u & 0x400000u)) ? u | 0x400000u : u;
+----
+project\r2_native_fixed.cpp|report limit <= 
+const uint32_t idx = k < lim ? k + base : 0;
+=>
+const uint32_t idx = k <= lim ? k + base : 0;
+----
+project\r2_native_fixed.cpp|report base dropped
+const uint32_t idx = k < lim ? k + base : 0;
+=>
+const uint32_t idx = k < lim ? k : 0;
+----
+project\r2_native_fixed.cpp|report value +0x1000
+misc_draw(s, 5, false, w.data(), (uint32_t)w.size(), idx ? (((idx << 4) + 0x1000u) | 0x01000000u) : 0);
+=>
+misc_draw(s, 5, false, w.data(), (uint32_t)w.size(), idx ? (((idx << 4) + 0x2000u) | 0x01000000u) : 0);
+----
+project\r2_native_fixed.cpp|report always
+misc_draw(s, 5, false, w.data(), (uint32_t)w.size(), idx ? (((idx << 4) + 0x1000u) | 0x01000000u) : 0);
+=>
+misc_draw(s, 5, false, w.data(), (uint32_t)w.size(), ((idx << 4) + 0x1000u) | 0x01000000u);
+----
+project\r2_native_fixed.cpp|k0 not cumulative
+k0 += ni;
+=>
+k0 = 0;
+----
+project\r2_native_fixed.cpp|instance stride 8->0x10
+const uint32_t inst = list + 8 * j, k = k0 + j;
+=>
+const uint32_t inst = list + 0x10 * j, k = k0 + j;
+----
+project\r2_native_fixed.cpp|record stride
+const uint32_t rec = recs + 0x10 * i, r = ld16(rec + 2), list = ld32(rec + 4), ni = ld32(rec + 8);
+=>
+const uint32_t rec = recs + 0x10 * i, r = ld16(rec), list = ld32(rec + 4), ni = ld32(rec + 8);
+----
+project\r2_native_sky.cpp|misc_draw clr token dropped
+if (rep) tok(d, "clr=1");
+=>
+if (0) tok(d, "clr=1");
+----

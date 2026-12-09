@@ -56,8 +56,7 @@ void sh_draw(Sh& h, uint32_t inst, uint32_t rep)
         memset(&rd, 0, sizeof rd);
         auto has = [&](uint32_t m, uint32_t& out) { const auto it = s.st.reg.find(m); if (it == s.st.reg.end()) return false; out = it->second; return true; };
         uint32_t dummy = 0;
-        has(0x1738, rd.r1738);
-        rd.flags = (unp ? R2NV_D_UNP : 0u) | (rep ? R2NV_D_CLR | R2NV_D_REP : 0u) |
+        rd.flags = (has(0x1738, rd.r1738) ? R2NV_D_HAS1738 : 0u) | (unp ? R2NV_D_UNP : 0u) | (rep ? R2NV_D_CLR | R2NV_D_REP : 0u) |
                    (has(0x1690, rd.r1690) ? R2NV_D_HAS1690 : 0u) |
                    (has(0x181C, rd.r181c) && has(0x1820, rd.r1820) ? R2NV_D_HAS181C : 0u) |
                    (has(0x1834, rd.r1834) ? R2NV_D_HAS1834 : 0u) | (has(0x183C, rd.r183c) ? R2NV_D_HAS183C : 0u) |
@@ -577,7 +576,8 @@ void sh_run(ppu_context* ctx, uint32_t emitter, uint32_t bucket, uint32_t opd, u
         default: break;
         }
     }
-    if (g_r2nv_emit) r2nv_push_run(seq_rec, nd.data(), (uint32_t)nd.size());
+    if (g_r2nv_emit && seq_rec) r2nv_push_run(seq_rec, nd.data(), (uint32_t)nd.size());
+    if (g_r2nv_vfy) r2nv_vfy_pred(ok, s.draws, s.body.data(), s.body.size());
     if (!seq || !g_ncs.f) return;
     fprintf(g_ncs.f, "run seq %u bucket 0x%02X emitter 0x%08X draws %u%s\n%s", seq, bucket & 0xFF, emitter, s.draws,
             ok ? "" : " unsupported", s.body.c_str());

@@ -270,7 +270,8 @@ void mob_run(ppu_context* ctx, uint32_t bucket, uint32_t opd, uint32_t seq, uint
         s.vp_cur = ld32(s.gctx + 0x60); s.fp_cur = ld32(s.gctx + 0x5C); s.va_mask = ld16(s.gctx + 0x18);
         body(s, m, recs, n);
     }
-    if (g_r2nv_emit) r2nv_push_run(seq_rec, nd.data(), (uint32_t)nd.size());
+    if (g_r2nv_emit && seq_rec) r2nv_push_run(seq_rec, nd.data(), (uint32_t)nd.size());
+    if (g_r2nv_vfy) r2nv_vfy_pred(ok, s.draws, s.body.data(), s.body.size());
     if (!seq || !g_ncs.f) return;
     fprintf(g_ncs.f, "run seq %u bucket 0x%02X emitter 0x%08X draws %u%s\n%s", seq, bucket & 0xFF, emitter, s.draws,
             ok ? "" : " unsupported", s.body.c_str());

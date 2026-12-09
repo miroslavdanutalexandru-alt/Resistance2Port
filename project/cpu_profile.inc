@@ -297,7 +297,7 @@ static void port_rsx_prio_raise(HANDLE h, DWORD tid)
     if (cur == THREAD_PRIORITY_ERROR_RETURN || cur >= THREAD_PRIORITY_ABOVE_NORMAL) return;
     const BOOL ok = SetThreadPriority(h, THREAD_PRIORITY_ABOVE_NORMAL);
     const long n = ++s_raises;
-    if (n <= 4 || !(n & (n - 1)))
+    if (s_rsx_prio == 1 && (n <= 4 || !(n & (n - 1))))
         fprintf(stderr, "[cpu] rsx::thread (thread %lu): priority above normal %s%s (raise %ld; PORT_RSX_PRIO; 0 = off)\n",
                 (unsigned long)tid, ok ? "ok" : "FAILED", tid == s_rsx_tid ? ", re-raised after reset" : "", n);
     s_rsx_tid = tid;
@@ -307,7 +307,7 @@ static void port_rsx_prio_raise(HANDLE h, DWORD tid)
  * profile) rsx::thread runs ABOVE_NORMAL and the guest threads / raw SPUs / synth lane ABOVE_NORMAL or HIGHEST, but
  * the main guest thread, which every frame waits in, stayed NORMAL and shared time slices with the SPURS lanes and
  * the job threads on 8-11 thread CPUs. It goes to ABOVE_NORMAL: the RSX thread's level, never above it
- * (PORT_RSX_PRIO turns on with it, so the keeper raises rsx::thread back should it ever drop below), and below the
+ * (PORT_RSX_PRIO turns on with it, silently, unless PORT_RSX_PRIO=0 is set, so the keeper raises rsx::thread back should it ever drop below), and below the
  * raw SPUs / synth lane (HIGHEST). Its spin waits on SPU results (r2_spin_relax) offer the core to ready
  * lower-priority threads every 64 laps, so a NORMAL lane sharing its core still runs. */
 extern "C" int ps3_host_prio_boost(void);              /* sys_ppu_thread.c */
@@ -321,7 +321,9 @@ static void port_main_prio_init(void)
     if (cur == THREAD_PRIORITY_ERROR_RETURN || cur >= THREAD_PRIORITY_ABOVE_NORMAL) return;
     if (!SetThreadPriority(h, THREAD_PRIORITY_ABOVE_NORMAL)) return;
     s_main_prio_tid = GetCurrentThreadId();
-    s_rsx_prio = 1;
+    /* 2 = raised for PORT_MAIN_PRIO: silent; an explicit PORT_RSX_PRIO=0 still keeps rsx::thread as it was */
+    const char* rp = getenv("PORT_RSX_PRIO");
+    if (!s_rsx_prio && !(rp && *rp)) s_rsx_prio = 2;
 }
 
 /* every keeper pass: the remembered rsx::thread, if it is still that thread (tids are reused) */

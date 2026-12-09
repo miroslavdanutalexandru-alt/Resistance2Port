@@ -281,7 +281,8 @@ bool native_draw(const r2nv_ndraw& r, const Draw& g, Draw& d)
     d.reg = r.nw ? inherited() : g.reg;   /* slice-1 records (nw 0): fixed fields only, as the VK side */
     for (uint32_t j = 0; j < r.nw && j < R2NV_MAX_W; j++) if (!unp_reg(r.wm[j])) d.reg[r.wm[j] / 4] = r.wv[j];
     for (uint32_t m = 0; m < 0x10000; m += 4) if (unp_reg(m)) d.reg[m / 4] = g.reg[m / 4];   /* from RPCS3 on the VK side */
-    d.reg[0x1738 / 4] = r.r1738; d.reg[0x181C / 4] = r.r181c; d.reg[0x1820 / 4] = r.r1820;
+    d.reg[0x1738 / 4] = (r.flags & R2NV_D_HAS1738) ? r.r1738 : g.reg[0x1738 / 4];   /* sky / bucket 9 never write 1738: RPCS3's */
+    d.reg[0x181C / 4] = r.r181c; d.reg[0x1820 / 4] = r.r1820;
     if (r.flags & R2NV_D_HAS1690) d.reg[0x1690 / 4] = r.r1690;
     if (r.flags & R2NV_D_HAS1834) d.reg[0x1834 / 4] = r.r1834;
     if (r.flags & R2NV_D_HAS183C) d.reg[0x183C / 4] = r.r183c;
@@ -401,7 +402,7 @@ bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late,
                         if ((r.wm[j] >= 0x1680 && r.wm[j] < 0x16C0) || (r.wm[j] >= 0x1740 && r.wm[j] < 0x1780)) { r.wv[j] ^= 0x10; ok = true; break; }
                     break;
                 }
-                case 5: r.r1738 ^= 0x10; break;
+                case 5: if (!(r.flags & R2NV_D_HAS1738)) ok = false; else r.r1738 ^= 0x10; break;
                 /* viewport / clip / scissor: the record's word when it carries the register, else the inherited state */
                 case 6: mm = 0x0A00; mv = half(mm); break;
                 case 7: mm = 0x0A04; mv = half(mm); break;
