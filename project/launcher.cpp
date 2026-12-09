@@ -928,6 +928,12 @@ static void register_testing_options()
                "truncated the double-precision results by one last bit. On: round to nearest, as on a PS3 (RPCS3 truncates here). "
                "Off: truncate, as before.",
                "PS3_SPU_DP_NEAREST", on_off0, 0);
+    // spu_helpers.h spu__dp_enter, PS3_SPU_DP_DENORM (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_dpdenorm", "CPU maths: SPU double precision keeps tiny results (as on a PS3)",
+               "Accuracy fix. The SPU co-processors produce very small (denormal) double-precision results, and only treat such "
+               "tiny numbers as zero when they are inputs. The port flushed the results to zero as well. "
+               "On: keep tiny results, as on a PS3 (RPCS3 flushes them to zero). Off: flush them to zero, as before.",
+               "PS3_SPU_DP_DENORM", on_off0, 0);
     // ppu_loader.cpp ppu_guest_text_protect, main.cpp vm_commit_veh
     add_option(SEC_PC, "t_guest_text_ro", "Game code memory read-only (PS3 accurate)",
                "On a PS3 the memory holding the game's program code and constant data (including the code "
@@ -981,6 +987,13 @@ static void register_testing_options()
                "(window resize, fullscreen or HDR switch); it was left on. On: DLSS Frame Generation is switched off "
                "for the rebuild and back on with the next frame. Off: the old behaviour.",
                "R2_DLSS_FG_RECREATE_OFF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om2_pipes / r2aa_objmv draw hook: RSX_DLSS_OBJMV_PREWARM (R3 parity)
+    add_option(SEC_PC, "t_objmv_prewarm", "Frame Generation / DLSS: character motion ready at cutscene starts",
+               "With DLSS / FSR object motion, each character material needs a motion copy of its shader. "
+               "It was only built once the character started to move, one at a time, so at a cutscene or level start "
+               "animating characters smeared for the first moments (camera motion only). On: the copy is queued "
+               "the first time the character is drawn and built on several threads. Off: the old behaviour.",
+               "RSX_DLSS_OBJMV_PREWARM", on_off0, 0, {}, "rpcs3");
     // VKVertexProgram.cpp (patch): R2_WATER_SPIKE_GUARD / R2_WATER_SPIKE_HMAX
     add_option(SEC_PC, "t_water_spike", "Water streak fix  (SRPA Station Igloo)",
                "The water near the big machine at the start of the game showed tall see-through streaks running up "
