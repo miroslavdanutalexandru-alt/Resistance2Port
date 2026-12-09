@@ -923,6 +923,7 @@ static const char* r2_wait_site_name(uint32_t lr)
     case 0x005CF4F8u: return "spu:job-wait";           /* func_006B8804 usleep(128) loop on func_007A4330 (SPURS job done) */
     case 0x005CCDB4u: return "spu:job-wait";           /* func_006B8804 loop on func_006B8FF0(base+0x14180) */
     case 0x006BA0DCu: return "spu:job-wait";           /* func_006B8804 loop on func_006B8FF0(base+0x180) */
+    case 0x0070F038u: return "spu:mesh-wait";          /* func_0070EFE8: func_006B8804 loop on the img 222 mesh job */
     case 0x00B20AD4u: return "movie:bink";
     default: return nullptr;
     }
@@ -1032,6 +1033,15 @@ int main(int argc, char** argv)
     if (!getenv("SPU_WWSJOB_LINK")) _putenv_s("SPU_WWSJOB_LINK", "0x35D8");
     if (!getenv("SPU_JOB_FOCUS")) _putenv_s("SPU_JOB_FOCUS", "0");
     if (!getenv("SPU_JOB_BOOST")) _putenv_s("SPU_JOB_BOOST", "0");
+    /* PORT_PERF_DIAG=1 (Launcher "Performance diagnostic run"): one switch for a performance report. Fills in
+     * only the switches that are not set explicitly; changes nothing in the game, only what is logged. */
+    if (const char* pd = getenv("PORT_PERF_DIAG"); pd && *pd && *pd != '0') {
+        for (const char* v : { "PORT_HITCH_LOG", "SPU_JOB_TIMING", "PORT_SPU_SCHED_STATS", "R2_RSX_PROF",
+                               "RSX_GPU_TIME", "PORT_FRAMETIME" })
+            if (!getenv(v)) _putenv_s(v, "1");
+        fprintf(stderr, "[perf-diag] PORT_PERF_DIAG=1: hitch/spike + wait sites, SPU job timing, SPU sched stats, "
+                        "renderer profiler, GPU time, frame-time report\n");
+    }
     /* Release builds: the diagnostics below are opt-in (set the var to 1). Their readers default them on. */
     for (const char* v : { "SPU_JOB_TIMING", "PORT_DIALOGUE_DIAG", "R2_PIPE_LOG", "RSX_TEXDIAG", "R2_PRESENT_DIAG" })
         if (!getenv(v)) _putenv_s(v, "0");

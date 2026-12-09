@@ -23,7 +23,7 @@ if (-not $Oracle) {
 }
 if (-not $Oracle) { throw 'word_oracle.py not found (pass -Oracle)' }
 if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
-    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 00670A78 0066E324 00671B88 0066D830 00693C00 00668E18 0066F764 0066CD88 0066B024 0069C6C4 0069C200 006703D0 0066DD88 006688AC
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 00670A78 0066E324 00671B88 0066D830 00693C00 00668E18 0066F764 0066CD88 0066B024 0069C6C4 0069C200 0069CAEC 0069FAEC 006703D0 0066DD88 006688AC
     if ($LASTEXITCODE) { throw 'extract failed' }
 }
 $inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
@@ -51,6 +51,21 @@ if ($src.Contains("(0x1840, 0x1860)")) {
     $Oracle = Join-Path $gen 'word_oracle_local.py'
     Set-Content -Encoding utf8 $Oracle $src.Replace("(0x1840, 0x1860)", "(0x1840, 0x1880)")
     'note: word_oracle.py UNP_SET patched locally to 0x1840-0x187F (TEXTURE_CONTROL3 of units 8-15)'
+}
+# word_oracle.py before the unk=seg token (moby segments the model cannot know, NATIVE_RE 9.15): at a draw carrying
+# unk=seg, constants and 1738 / 181C / 1820 without a token are not cover failures (the native path skips the draw)
+$src = Get-Content $Oracle -Raw
+if (-not $src.Contains("unk=seg")) {
+    $a1 = "        if tok.startswith('unp='):"
+    $a2 = "            if m in SKIP or m == TC_LOAD or m in nd['regs']:"
+    $a3 = "                if va != vb and (c not in nd['consts'] or nd['consts'][c][i] is None):"
+    if (-not ($src.Contains($a1) -and $src.Contains($a2) -and $src.Contains($a3))) { throw 'word_oracle.py: unk=seg patch points not found' }
+    $src = $src.Replace($a1, "        if tok == 'unk=seg':`n            out['unk'] = True`n        elif tok.startswith('unp='):")
+    $src = $src.Replace($a2, "            if m in SKIP or m == TC_LOAD or m in nd['regs'] or (nd.get('unk') and m in (0x1738, 0x181C, 0x1820)):")
+    $src = $src.Replace($a3, "                if va != vb and not nd.get('unk') and (c not in nd['consts'] or nd['consts'][c][i] is None):")
+    $Oracle = Join-Path $gen 'word_oracle_local.py'
+    Set-Content -Encoding utf8 $Oracle $src
+    'note: word_oracle.py patched locally for the unk=seg token'
 }
 python $Oracle $out --out "$out\report.txt"
 $ox = $LASTEXITCODE
