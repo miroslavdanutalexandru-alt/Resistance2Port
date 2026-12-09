@@ -789,9 +789,10 @@ static void register_testing_options()
                "12-29 ms to that frame (for example at the first explosion). On: all of them are prepared in the "
                "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
                "RSX_CS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
-    // VKCompute.cpp r2_prewarm_compute (RSX_PASS_PREWARM): SSAO / CACAO and upscaler helper passes built on a worker at start-up
+    // VKCompute.cpp r2_prewarm_compute (RSX_PASS_PREWARM): SSAO / CACAO, upscaler helper, pre-filter, bloom, FG passes and overlay shaders built on a worker
     add_option(SEC_PC, "t_pass_prewarm", "Prepare effect passes at start-up  (smoothness)",
-               "Ambient occlusion and the upscaler's helper passes (effect mask, motion blur, stability checks) run "
+               "Ambient occlusion, the upscaler's helper passes (effect mask, motion blur, stability checks), the downsample "
+               "pre-filter, native bloom, frame generation and the overlay shaders run "
                "small programs on the graphics card. Each one was prepared the first time it ran, usually on the first "
                "frame of gameplay, which made that frame tens of milliseconds long. On: they are prepared in the "
                "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
