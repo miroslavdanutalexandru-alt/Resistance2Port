@@ -17,6 +17,9 @@
  * samples window space [0, 2048)^2 at 16 x 16 window pixels per sample; the inherited state is a 2048 viewport over it.
  * Each of these registers is also a per-draw mutation (the record's word, or the inherited state if the record does
  * not carry it). Not applied: surface clip / window offset (0200-0204 / 02B8), the window origin, w (no perspective).
+ * A draw its own depth state hides when drawn alone (NEVER, EQUAL / GREATER against the cleared depth: the shrub cases)
+ * is mutation-tested with the depth test off on both sides; the negative control corrupts the first native draw that
+ * covers pixels alone. Both counts are in the summary line.
  * The reference rasteriser is not the RSX: vertex positions and index contents are synthetic hashes of the exact
  * addresses / registers that select them, so a pixel match means every input the draw consumes is identical, not that
  * the RSX would shade these pixels. Real-RSX pixel parity stays with native_replay.ps1 on a capture. */
@@ -52,7 +55,9 @@ struct Img { std::vector<uint32_t> col; std::vector<float> z; Img() : col(W * H,
 
 std::vector<r2nv_ndraw> g_recs;
 uint32_t g_ovr_m = 0, g_ovr_v = 0, g_kt[18] = {}, g_kc[18] = {};   /* a mutation of inherited (RPCS3-side) state for the native draw */
-uint32_t g_frames = 0, g_fail = 0, g_draws = 0, g_native = 0, g_fallback = 0, g_mut = 0, g_mut_caught = 0, g_empty = 0, g_neg = 0, g_neg_caught = 0;
+bool g_zoff = false;   /* both sides: depth test off (a draw its own depth state hides when drawn alone, see px_frame) */
+uint32_t g_frames = 0, g_fail = 0, g_draws = 0, g_native = 0, g_fallback = 0, g_mut = 0, g_mut_caught = 0, g_empty = 0, g_neg = 0, g_neg_caught = 0,
+         g_zoff_draws = 0, g_hidden = 0;
 std::string g_lines;
 
 uint32_t fnv(uint32_t h, uint32_t v) { for (int i = 0; i < 4; i++) { h ^= (v >> (8 * i)) & 0xFF; h *= 16777619u; } return h; }
@@ -285,6 +290,7 @@ bool native_draw(const r2nv_ndraw& r, const Draw& g, Draw& d)
         if (r.cid[j] < NC) for (int l = 0; l < 4; l++) d.c[r.cid[j] * 4 + l] = r.cv[j][l];
     d.fph = (r.flags & R2NV_D_FPH) != 0; d.fp_hash = r.fp_hash; d.fp_len = r.fp_len;
     if (g_ovr_m) d.reg[g_ovr_m / 4] = g_ovr_v;
+    if (g_zoff) d.reg[0x0A74 / 4] = 0;
     return true;
 }
 
@@ -293,18 +299,20 @@ void render(const std::vector<Draw>& gd, const std::vector<r2nv_ndraw>& recs, Im
 {
     const size_t n = std::min(gd.size(), recs.size());
     for (size_t k = lo; k < gd.size() && k < hi; k++) {
-        Draw nd;
+        Draw nd, gz;
+        if (g_zoff) { gz = gd[k]; gz.reg[0x0A74 / 4] = 0; }
+        const Draw& g = g_zoff ? gz : gd[k];
         if (k < n && native_draw(recs[k], gd[k], nd)) {
-            raster(gd[k], fp_key_guest(gd[k], &nd), gi);
+            raster(g, fp_key_guest(g, &nd), gi);
             raster(nd, nd.fph ? nd.fp_hash : nd.reg[0x08E4 / 4], ni);
             if (nat) ++*nat;
         } else if (k < n) {
-            raster(gd[k], fp_key_guest(gd[k], nullptr), gi);
-            raster(gd[k], fp_key_guest(gd[k], nullptr), ni);   /* VKR2Native.cpp's fallback: RPCS3's own draw */
+            raster(g, fp_key_guest(g, nullptr), gi);
+            raster(g, fp_key_guest(g, nullptr), ni);   /* VKR2Native.cpp's fallback: RPCS3's own draw */
             if (fb) ++*fb;
         }
         /* k >= n: TRUNC (guest stopped) cannot happen here; guest draws beyond the records fall back (and match) */
-        else { raster(gd[k], fp_key_guest(gd[k], nullptr), gi); raster(gd[k], fp_key_guest(gd[k], nullptr), ni); if (fb) ++*fb; }
+        else { raster(g, fp_key_guest(g, nullptr), gi); raster(g, fp_key_guest(g, nullptr), ni); if (fb) ++*fb; }
     }
 }
 
@@ -322,7 +330,7 @@ void ppm(const std::string& path, const Img& im)
 void px_run_begin() { g_recs.clear(); }
 void px_push(const r2nv_ndraw* d, uint32_t n) { g_recs.insert(g_recs.end(), d, d + n); }
 
-/* one harness frame; corrupt = the negative control (the first natively drawn record's first index + 1) */
+/* one harness frame; corrupt = the negative control (the first natively drawn record that covers pixels alone: first index + 1) */
 bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late, const char* outdir, bool corrupt)
 {
     std::vector<Draw> gd;
@@ -333,10 +341,13 @@ bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late,
         g_lines += t; g_fail++; g_frames++; return false;
     }
     std::vector<r2nv_ndraw> recs = g_recs;
+    bool cdone = false;
+    /* the solo coverage of guest draw d (alone over the inherited buffer, its own state) */
+    const auto solo = [&](size_t d) { Img g1, n1; render(gd, g_recs, g1, n1, nullptr, nullptr, d, d + 1); return covered(g1); };
     if (corrupt)
         for (size_t d = 0; d < std::min(gd.size(), recs.size()); d++) {
-            Draw probe;
-            if (native_draw(recs[d], gd[d], probe)) { recs[d].first += 1; break; }   /* the first natively drawn record */
+            Draw probe;   /* the first natively drawn record that puts pixels down alone (a NEVER / EQUAL-vs-clear depth draw cannot show a diff) */
+            if (native_draw(recs[d], gd[d], probe) && solo(d)) { recs[d].first += 1; cdone = true; break; }
         }
     Img gi, ni;
     uint32_t nat = 0, fb = 0;
@@ -352,6 +363,15 @@ bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late,
         for (size_t d = 0; d < n; d++) {
             Draw probe;
             if (!native_draw(recs[d], gd[d], probe) || !recs[d].count) continue;
+            /* a draw its own depth state hides alone (NEVER, EQUAL / GREATER against the cleared 1.0) is re-tested with
+               the depth test off on both sides; one that still covers nothing (colour mask, cull, alpha) is not
+               pixel-testable (its words stay with word_oracle) and is counted apart */
+            g_zoff = false;
+            if (!solo(d)) {
+                g_zoff = true;
+                if (!solo(d)) { g_zoff = false; g_hidden++; continue; }
+                g_zoff_draws++;
+            }
             for (int kind = 0; kind < 18; kind++) {
                 std::vector<r2nv_ndraw> m = recs;
                 r2nv_ndraw& r = m[d];
@@ -367,8 +387,8 @@ bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late,
                                    x1 = std::min((P(vm) & 0xFFFF) + (P(vm) >> 16), (P(sm) & 0xFFFF) + (P(sm) >> 16));
                     return x1 < x0 + 2 ? 0u : ((x0 + x1) / 2) | (4096u << 16);
                 };
-                const float sz = f32(P(0x0A38)), oz = f32(P(0x0A28)), zmid = oz + 0.5f * sz;
-                const bool zvis = P(0x0A74) && P(0x0A70);
+                const float sz = f32(P(0x0A38)), oz = f32(P(0x0A28)), zmid = oz + 0.5f * sz, zlo = oz + 0.25f * sz;
+                const bool zvis = !g_zoff && P(0x0A74) && P(0x0A70);
                 uint32_t mm = 0, mv = 0;
                 switch (kind) {
                 case 0: r.first += 1; break;   /* + 3 would only drop one triangle and add one: often hidden */
@@ -391,7 +411,7 @@ bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late,
                 case 11: mm = 0x0A34; mv = u32f(f32(P(mm)) * 0.5f); break;
                 case 12: if (zvis) { mm = 0x0A38; mv = u32f(sz * 0.5f); } break;
                 case 13: if (zvis) { mm = 0x0A28; mv = u32f(oz + 0.25f * sz); } break;
-                case 14: if (zmid > f32(P(0x0394)) && zmid < f32(P(0x0398))) { mm = 0x0398; mv = u32f(zmid); } break;
+                case 14: if (zlo > f32(P(0x0394)) && zlo < f32(P(0x0398))) { mm = 0x0398; mv = u32f(zlo); } break;   /* a quarter in: clipping only the far half can stay hidden behind the draw's own near fragments */
                 case 15: if (zmid > f32(P(0x0394)) && zmid < f32(P(0x0398))) { mm = 0x0394; mv = u32f(zmid); } break;
                 case 16: mm = 0x08C0; mv = rhalf(0x0A00, mm); break;
                 case 17: mm = 0x08C4; mv = rhalf(0x0A04, mm); break;
@@ -421,27 +441,28 @@ bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late,
                     g_lines += t;
                 }
             }
+            g_zoff = false;
         }
         g_mut += mt; g_mut_caught += mc;
     }
     snprintf(t, sizeof t, "frame %u: guest draws %zu, records %zu, native %u, fallback %u, covered px %u, diff px %u, mutations %u/%u%s\n",
-             k, gd.size(), recs.size(), nat, fb, cov, dpx, mc, mt, corrupt ? (dpx ? " (corrupt: caught)" : nat ? " (corrupt: MISSED)" : " (corrupt: no native draw)") : (dpx ? " PIXEL-DIFF" : ""));
+             k, gd.size(), recs.size(), nat, fb, cov, dpx, mc, mt, corrupt ? (dpx ? " (corrupt: caught)" : cdone ? " (corrupt: MISSED)" : nat ? " (corrupt: no native draw visible alone)" : " (corrupt: no native draw)") : (dpx ? " PIXEL-DIFF" : ""));
     g_lines += t;
-    if (corrupt ? (!dpx && nat) : dpx) g_fail++;
-    if (corrupt && nat) { g_neg++; g_neg_caught += dpx != 0; }
+    if (corrupt ? (!dpx && cdone) : dpx) g_fail++;
+    if (corrupt && cdone) { g_neg++; g_neg_caught += dpx != 0; }
     if (dpx && !corrupt) {
         ppm(std::string(outdir) + "\\px_f" + std::to_string(k) + "_guest.ppm", gi);
         ppm(std::string(outdir) + "\\px_f" + std::to_string(k) + "_native.ppm", ni);
     }
-    return corrupt ? (dpx || !nat) : !dpx;
+    return corrupt ? (dpx || !cdone) : !dpx;
 }
 
 bool px_summary(const char* outdir, bool corrupt)
 {
     char t[512];
     snprintf(t, sizeof t, "pixel replay%s: %u frames, %u draws compared (%u native, %u fallback), %u frames with pixel diffs/misses, "
-             "record mutations caught %u/%u, frames with no covered pixel %u\n",
-             corrupt ? " (NEGATIVE CONTROL: first native record first + 1)" : "", g_frames, g_draws, g_native, g_fallback, g_fail, g_mut_caught, g_mut, g_empty);
+             "record mutations caught %u/%u, frames with no covered pixel %u, draws tested with depth off %u, draws invisible alone %u\n",
+             corrupt ? " (NEGATIVE CONTROL: first native record visible alone, first + 1)" : "", g_frames, g_draws, g_native, g_fallback, g_fail, g_mut_caught, g_mut, g_empty, g_zoff_draws, g_hidden);
     g_lines += t;
     if (!corrupt) {
         std::string ks = "record mutations by kind (first, count, 1834, constant, vertex array, 1738, 0A00, 0A04, 0A20, 0A24, 0A30, 0A34, 0A38, 0A28, 0398, 0394, 08C0, 08C4):";

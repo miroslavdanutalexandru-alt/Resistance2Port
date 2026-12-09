@@ -149,15 +149,18 @@ static uint32_t vpobj(uint32_t k, uint32_t ni, uint32_t nc, const uint32_t* ids)
 }
 
 /* prebuilt block p (006B7E4C CALL target, 006B7EBC packets) */
-static void block(uint32_t p)
+static void block(uint32_t p, bool shrub = false)
 {
     const uint32_t base = BLK + p * 0x1000;
     W32(CALLTAB + 8 * p, base); W16(CALLTAB + 8 * p + 4, 0x100);
     for (uint32_t sel = 0; sel < 16; sel++) {
         const uint32_t a = base + sel * 0x20;
+        /* shrub packets leave 0304-030C to the callbacks (their prologue / blend writes stay observable) */
         const uint32_t w[7] = {hdr(0x0304, 3), 0x1000u + sel + p * 0x100, 0x2000u + sel, 0x3000u + p,
                                hdr(0x0A60, 2), 0x4000u + sel, 0x5000u + p};
-        for (int i = 0; i < 7; i++) W32(a + 4 * i, w[i]);
+        const uint32_t ws[7] = {hdr(0x0A60, 2), 0x1000u + sel + p * 0x100, 0x2000u + sel, hdr(0x0A6C, 1), 0x0200u + (sel & 7),
+                                hdr(0x0A64, 1), 0x4000u + sel};
+        for (int i = 0; i < 7; i++) W32(a + 4 * i, shrub ? ws[i] : w[i]);
     }
     uint32_t a = base + 0x400;
     auto put = [&](uint32_t v) { W32(a, v); a += 4; };
@@ -298,6 +301,18 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     else if (emitter == 0x006703D0u) func_006703D0(&g);
     else if (emitter == 0x0066DD88u) func_0066DD88(&g);
     else if (emitter == 0x006688ACu) func_006688AC(&g);
+    else if (emitter == 0x00675F70u) func_00675F70(&g);
+    else if (emitter == 0x00679760u) func_00679760(&g);
+    else if (emitter == 0x0067BB94u) func_0067BB94(&g);
+    else if (emitter == 0x00677A6Cu) func_00677A6C(&g);
+    else if (emitter == 0x0067B5C4u) func_0067B5C4(&g);
+    else if (emitter == 0x00674D98u) func_00674D98(&g);
+    else if (emitter == 0x00675228u) func_00675228(&g);
+    else if (emitter == 0x006773B4u) func_006773B4(&g);
+    else if (emitter == 0x0067AFC0u) func_0067AFC0(&g);
+    else if (emitter == 0x0067472Cu) func_0067472C(&g);
+    else if (emitter == 0x00678F18u) func_00678F18(&g);
+    else if (emitter == 0x0067AA3Cu) func_0067AA3C(&g);
     else func_0066E324(&g);
     while (g_trampoline_fn) { auto f = g_trampoline_fn; g_trampoline_fn = nullptr; f(&g); }
     if (g_after) { g_after(); g_after = nullptr; }
@@ -356,6 +371,7 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
 }
 
 #include "cases_moby.inc"
+#include "cases_shrub.inc"
 /* ------------------------------------------------------------------ slice 3 (tie shadow buckets 0x45 / 0x46 / 0x47) */
 /* the c20.w fade constants (K, lo, hi), the epilogue's c5 source, and per mesh the fade distance u16 +0x20 and the
    alpha-test byte +0x2D; per instance the fade offset +0xFC (interior, clamped high / low, and 0/0 through d = 0) */
@@ -558,6 +574,7 @@ int main(int argc, char** argv)
     }
     ok &= moby_cases();
 #include "ncs_harness_ties.inc"   /* native-re2: tie buckets 2/4 (+ 0x22/0x23/0x27, TRUNC), frames 40-53 */
+    ok &= shrub_cases();
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     if (g_px && !px_summary(g_dir, g_px == 2)) ok = false;
     return ok && !g_bad ? 0 : 1;
