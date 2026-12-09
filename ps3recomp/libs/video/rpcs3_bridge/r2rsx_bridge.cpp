@@ -975,6 +975,24 @@ namespace
 				dx(r2prof::hk_runs) / fr, dx(r2prof::hk_irq) / fr, dx(r2prof::hk_light) / fr, dx(r2prof::hk_ctx_ns) / ms, dx(r2prof::hk_local_ns) / ms,
 				dx(r2prof::hk_zcull_ns) / ms, dx(r2prof::hk_labels_ns) / ms, dx(r2prof::hk_dma_ns) / ms,
 				dx(r2prof::hk_crit_skip) / fr, dx(r2prof::unp_protect_ns) / ms, dx(r2prof::unp_ranges) / fr, dx(r2prof::unp_discard_ns) / ms);
+			// FIFO method classes (normal path) and R2_FIFO_DIRECT methods; handler ms sampled ~1 in 16
+			{
+				static const char* const names[8] = { "xform consts", "xform program", "textures", "vertex/index arrays",
+					"reports/semaphores", "draw", "other handled", "other no handler" };
+				std::string s;
+				double hs = 0;
+				for (int c = 0; c < 8; ++c)
+				{
+					const double n = dx(static_cast<r2prof::xc>(r2prof::fc_n0 + c)), t = dx(static_cast<r2prof::xc>(r2prof::fc_t0 + c));
+					hs += t;
+					char b[160];
+					std::snprintf(b, sizeof(b), "%s%s %.0f (%.0f%% same, handlers %.2f ms)", c ? ", " : "", names[c], n / fr,
+						n > 0 ? dx(static_cast<r2prof::xc>(r2prof::fc_s0 + c)) * 100.0 / n : 0.0, t / ms);
+					s += b;
+				}
+				bp("[r2rsx-prof]   fifo methods /f by class: %s | written by R2_FIFO_DIRECT %.0f/f | handlers (sampled, draw excluded) %.2f ms/f\n",
+					s.c_str(), dx(r2prof::fc_direct) / fr, hs / ms);
+			}
 			// Round-9: usage census (R2_RSX_CENSUS=1): what to specialise for
 			if (r2prof::census_on)
 			{
