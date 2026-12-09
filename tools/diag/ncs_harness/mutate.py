@@ -8,6 +8,8 @@ import os, re, shutil, subprocess, sys
 def flip(key, val):
     if key == 'draw':        # draw=PP:I:first+count[,...]: shift the first range's count
         m = re.match(r'(.*?\+)(\d+)(.*)', val)
+        if not m:            # no index range (zero-count draw, "PP:I:-"): add one
+            return val[:val.rindex(':') + 1] + '0+1'
         return m.group(1) + str(int(m.group(2)) + 1) + m.group(3)
     if key == 'vpw':
         n, h = val.split(':')

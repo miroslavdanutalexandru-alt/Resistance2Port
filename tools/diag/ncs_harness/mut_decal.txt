@@ -217,3 +217,8 @@ r.flags = (has(0x1738, r.r1738) ? R2NV_D_HAS1738 : 0u) | (contiguous
 r.flags = (has(0x1738, r.r1738) ? 0u : 0u) | (contiguous
 ----
 
+project\r2_native_shrub.cpp|shrub HAS1738 never set (shrubs write 1738)
+rd.flags = (has(0x1738, rd.r1738) ? R2NV_D_HAS1738 : 0u) |
+=>
+rd.flags = (has(0x1738, rd.r1738) ? 0u : 0u) |
+----
