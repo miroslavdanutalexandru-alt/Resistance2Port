@@ -948,6 +948,11 @@ namespace
 					dx(r2prof::tex_bind_ns) / us, dx(r2prof::dr_onwrite_ns) / us, vk_ns / us, dx(r2prof::vk_bind_ns) / us,
 					dx(r2prof::vk_dyn_ns) / us, dx(r2prof::vk_draw_ns) / us, dx(r2prof::vtx_idx_ns) / us, dx(r2prof::vtx_idx_bytes) / dr,
 					dx(r2prof::vtx_layout_ns) / us, dx(r2prof::vtx_data_bytes) / dr);
+				bp("[r2rsx-prof]   draw split us/draw: draw %.2f = objmv pre_draw %.2f + objmv after_draw %.2f + commands/other %.2f | "
+					"objmv lane joins that found the job unfinished (any site) %.2f us/draw: waited for the helper %.1f/f, run here %.1f/f (RSX_LANE_STEAL)\n",
+					dx(r2prof::vk_draw_ns) / us, dx(r2prof::om_pre_ns) / us, dx(r2prof::om_post_ns) / us,
+					std::max(0.0, dx(r2prof::vk_draw_ns) - dx(r2prof::om_pre_ns) - dx(r2prof::om_post_ns)) / us,
+					dx(r2prof::lj_ns) / us, dx(r2prof::lj_wait) / fr, dx(r2prof::lj_steal) / fr);
 				bp("[r2rsx-prof]   r8 per frame: pipeline slow lookups %.1f, in-memory misses %.2f, draws skipped (program not ready) %.2f | "
 					"FIFO methods %.0f (same value %.0f%%), draws merged %.1f (R2_FIFO_MERGE) | xform memo hits %.1f (%.1f KB skipped) | "
 					"index dedup hits %.1f (%.1f KB not re-copied, verify misses %.1f) | texture uploads %.1f (%.1f us each, async %.1f)\n",

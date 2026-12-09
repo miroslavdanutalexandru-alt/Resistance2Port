@@ -37138,10 +37138,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..cdcc523
+index 0000000..ade2ecc
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13960 @@
+@@ -0,0 +1,13965 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -43240,6 +43240,7 @@ index 0000000..cdcc523
 +		auto& L = g_lane;
 +		if (L.done.load(std::memory_order_acquire) != L.seq)
 +		{
++			r2prof::scope_x r2_lj(r2prof::lj_ns); // R2_RSX_PROF draw split
 +			const auto t0 = std::chrono::steady_clock::now();
 +			if (u32 c = L.seq - 1; L.steal == 1 && L.claimed.compare_exchange_strong(c, L.seq, std::memory_order_acq_rel))
 +			{
@@ -43249,12 +43250,14 @@ index 0000000..cdcc523
 +				om_lane_job(L.job_i, L.job_hint);
 +				L.done.store(L.seq, std::memory_order_release);
 +				L.stolen++;
++				if (r2prof::enabled) [[unlikely]] r2prof::addx(r2prof::lj_steal);
 +				L.stolen_ns += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
 +			}
 +			else
 +			{
 +				while (L.done.load(std::memory_order_acquire) != L.seq) om_lane_pause();
 +				L.waited++;
++				if (r2prof::enabled) [[unlikely]] r2prof::addx(r2prof::lj_wait);
 +				L.wait_ns += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
 +			}
 +		}
@@ -47976,6 +47979,7 @@ index 0000000..cdcc523
 +
 +bool VKGSRender::r2aa_objmv_pre_draw(u32 draw_count, const vk::vertex_upload_info& vu)
 +{
++	r2prof::scope_x r2_omp(r2prof::om_pre_ns); // R2_RSX_PROF draw split
 +	om_lane_join("r2aa_objmv_pre_draw", true); // RSX_RECORD_DEFER
 +	const int om_idx = g_r2.om_cur;
 +	bool op = false;
@@ -50193,6 +50197,7 @@ index 0000000..cdcc523
 +// unless the draw was classified as needing its own motion or the bias mask.
 +void VKGSRender::r2aa_objmv_after_draw(void (*issue)(void*), void* issue_ctx, u32 draw_count, s64 index_offset, u32 index_type)
 +{
++	r2prof::scope_x r2_oma(r2prof::om_post_ns); // R2_RSX_PROF draw split
 +	om_lane_join("r2aa_objmv_after_draw", true); // RSX_RECORD_DEFER
 +	auto& st = g_r2;
 +	if (issue && st.cur_scene && mvd_on()) [[unlikely]]
@@ -64976,10 +64981,10 @@ index 0000000..62af424
 +}
 diff --git a/rpcs3/Emu/RSX/port_prof.h b/rpcs3/Emu/RSX/port_prof.h
 new file mode 100644
-index 0000000..3b015da
+index 0000000..589f2b3
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_prof.h
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,323 @@
 +#pragma once
 +
 +// R2PORT: R2_RSX_PROF=1 counters for the Resistance 2 port. The bridge (r2rsx_bridge.cpp) sets
@@ -65133,6 +65138,9 @@ index 0000000..3b015da
 +		zh_idle, zh_crit, zh_precise, zh_gw, zh_label, zh_other, zh_tag_adv,
 +		// R2PORT RSX_FP_ANALYSIS_CACHE (RSXGraphEngine prefetch_fragment_program): analyses answered by the cache / run
 +		fpa_hits, fpa_runs,
++		// R2PORT draw split (VKDraw "draw" phase): r2aa_objmv_pre_draw / after_draw ns; RSX_RECORD_DEFER lane joins that
++		// found the job unfinished (any site): ns, waited for the helper, run on rsx::thread (RSX_LANE_STEAL)
++		om_pre_ns, om_post_ns, lj_ns, lj_wait, lj_steal,
 +		x_count
 +	};
 +	static_assert(x_count <= 208);
