@@ -1,0 +1,132 @@
+project\r2_native_list8.cpp|gate ignored
+    if (ok && ld8(ld32(gate) + 0xC80)) {
+=>
+    if (ok) {
+----
+project\r2_native_list8.cpp|183C prologue dropped
+s.st.reg[0x030C] = 0x80; s.st.reg[0x183C] = 0;
+=>
+s.st.reg[0x030C] = 0x80;
+----
+project\r2_native_list8.cpp|formats b4 shift 16->12
+(uint32_t)ld8(e + 4) << 16;
+=>
+(uint32_t)ld8(e + 4) << 12;
+----
+project\r2_native_list8.cpp|formats index masked 0x3F
+        s.st.reg[0x1740 + 4 * i] = ld8(e + 1)
+=>
+        s.st.reg[0x1740 + 4 * (i & 0x3F)] = ld8(e + 1)
+----
+project\r2_native_list8.cpp|formats slw bit 5 ignored
+        const uint32_t bit = (i & 0x20) ? 0 : 1u << (i & 0x1F);
+=>
+        const uint32_t bit = 1u << (i & 0x1F);
+----
+project\r2_native_list8.cpp|1FC0 not masked
+    s.st.reg[0x1FC0] = freq & 0xFFFF;
+=>
+    s.st.reg[0x1FC0] = freq;
+----
+project\r2_native_list8.cpp|freq b5 ignored
+        freq |= (i & 0x20) ? 0 : (uint32_t)ld8(e + 5) << (i & 0x1F);
+=>
+        freq |= (i & 0x20) ? 0 : 1u << (i & 0x1F);
+----
+project\r2_native_list8.cpp|disable without |7
+    uint32_t off = ((uint32_t)s.va_mask | 7) & ~now;
+=>
+    uint32_t off = ((uint32_t)s.va_mask) & ~now;
+----
+project\r2_native_list8.cpp|1684 +6 -> +8
+s.st.reg[0x1684] = v + 6;
+=>
+s.st.reg[0x1684] = v + 8;
+----
+project\r2_native_list8.cpp|168C from +0x58
+s.st.reg[0x168C] = ld32(obj + 0x5C);
+=>
+s.st.reg[0x168C] = ld32(obj + 0x58);
+----
+project\r2_native_list8.cpp|1FF8 from +0x1D
+    s.st.reg[0x1FF8] = ld8(mat + 0x1C);
+=>
+    s.st.reg[0x1FF8] = ld8(mat + 0x1D);
+----
+project\r2_native_list8.cpp|fixed rows b < 0x81 only
+    if (((b - 0x7F) & 0xFF) < 2) src
+=>
+    if (((b - 0x7F) & 0xFF) < 1) src
+----
+project\r2_native_list8.cpp|fixed rows +0x60
+    if (((b - 0x7F) & 0xFF) < 2) src = ld32(t - 0x7FE0) + 0x70;
+=>
+    if (((b - 0x7F) & 0xFF) < 2) src = ld32(t - 0x7FE0) + 0x60;
+----
+project\r2_native_list8.cpp|cache ignored
+    else if (ld32(obj + 0xB4) == ld32(ld32(t - 0x7FCC) + 0x6C) && !l.done.count(obj)) src = ld32(obj + 0xB0);
+=>
+    else if (false) src = ld32(obj + 0xB0);
+----
+project\r2_native_list8.cpp|no allocation
+            if (l8_room(l) > 0x2FF) l.end = (l8_end(l, l.end_ea) - 0x300) & ~0xFu;
+=>
+            (void)0;
+----
+project\r2_native_list8.cpp|allocation per repeat
+        if (!l.done.count(obj)) {
+            l.done[obj] = true;
+=>
+        {
+            l.done[obj] = true;
+----
+project\r2_native_list8.cpp|f1 without b
+        c2.fpr[1] = ppu_fmuls(dc_i2f(b), dc_lf(t - 0x7F3C));
+=>
+        c2.fpr[1] = dc_lf(t - 0x7F3C);
+----
+project\r2_native_list8.cpp|rows 47
+    for (uint32_t j = 0; j < 48; j++) s2_c_ea(s, 32 + j, src + 16 * j);
+=>
+    for (uint32_t j = 0; j < 47; j++) s2_c_ea(s, 32 + j, src + 16 * j);
+----
+project\r2_native_list8.cpp|c80 rows 2
+    for (uint32_t j = 0; j < 3; j++) s2_c_ea(s, 80 + j, obj + 16 * j);
+=>
+    for (uint32_t j = 0; j < 2; j++) s2_c_ea(s, 80 + j, obj + 16 * j);
+----
+project\r2_native_list8.cpp|room threshold 0x7FF0
+        for (uint32_t i = 0; ok && i != n && l8_room(l) > 0x7FFF; i++) {
+=>
+        for (uint32_t i = 0; ok && i != n && l8_room(l) >= 0x7FF0; i++) {
+----
+project\r2_native_list8.cpp|tex 1 not bound
+                s2_tex(s, 1, ld32(mat + 4));
+=>
+                (void)0;
+----
+project\r2_native_list8.cpp|mat stride 0x40
+                const uint32_t mat = ld32(ld32(t - 0x7F4C)) + ld16(obj + 0x32) * 0x80;
+=>
+                const uint32_t mat = ld32(ld32(t - 0x7F4C)) + ld16(obj + 0x32) * 0x40;
+----
+project\r2_native_list8.cpp|c88 rows 4
+            for (uint32_t j = 0; j < 5; j++) s2_c_ea(s, 88 + j, d + 0x60 + 16 * j);
+=>
+            for (uint32_t j = 0; j < 4; j++) s2_c_ea(s, 88 + j, d + 0x60 + 16 * j);
+----
+project\r2_native_list8.cpp|full words masked
+            for (uint32_t k = 0; k < full; k++) w.push_back(u + 0x100 * k);
+=>
+            for (uint32_t k = 0; k < full; k++) w.push_back(0xFF000000u | ((u + 0x100 * k) & 0xFFFFFFu));
+----
+project\r2_native_list8.cpp|prim 7
+            misc_draw(s, 8, true, w.data(), (uint32_t)w.size());
+=>
+            misc_draw(s, 7, true, w.data(), (uint32_t)w.size());
+----
+project\r2_native_list8.cpp|1714 dropped
+            s.st.reg[0x1714] = 0;
+=>
+            (void)0;
+----

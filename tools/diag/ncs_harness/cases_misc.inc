@@ -16,6 +16,7 @@ static bool misc_call(uint32_t emitter, ppu_context* g)
     case 0x00658E08u: func_00658E08(g); return true;
     case 0x0061C7B8u: func_0061C7B8(g); return true;
     case 0x006A028Cu: func_006A028C(g); return true;   /* §18 overlay: cases_overlay.inc */
+    case 0x00628A68u: func_00628A68(g); return true;   /* §19 bucket 8: cases_list8.inc */
     default: return false;
     }
 }
@@ -116,8 +117,12 @@ static void misc_recs(uint32_t k, uint32_t put0, uint32_t put1, int depth = 0)
         const uint32_t w = R32(a);
         if ((w & 3) == 2 && depth < 4) {
             uint32_t e = w & ~3u;
-            for (uint32_t i = 0; i < 0x4000 && (R32(e) & 0xFFFF0003u) != 0x00020000u; i++)
-                e += (R32(e) & 0xE0000003u) ? 4 : 4 + 4 * ((R32(e) >> 18) & 0x7FF);
+            /* jump / call / other subchannel: 4 bytes (s2_words_rd's test); every method header, 0x40000000
+               non-incrementing included, skips its data words */
+            for (uint32_t i = 0; i < 0x4000 && (R32(e) & 0xFFFF0003u) != 0x00020000u; i++) {
+                const uint32_t h = R32(e);
+                e += ((h & 3) || (h & 0xA003E000u)) ? 4 : 4 + 4 * ((h >> 18) & 0x7FF);
+            }
             misc_recs(k, w & ~3u, e, depth + 1);
             if (j == 0xFFFFFFFFu) return;
         }
