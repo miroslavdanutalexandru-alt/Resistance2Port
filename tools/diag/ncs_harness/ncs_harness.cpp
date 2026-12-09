@@ -67,7 +67,8 @@ static char g_dir[512];
 uint32_t r2fd_cur_seq(uint32_t* frame) { *frame = g_frame; return 1; }
 const char* r2fd_dir(void) { return g_dir; }
 static uint32_t g_nrec = 0;
-void r2nv_push_run(uint32_t, const struct r2nv_ndraw*, uint32_t n) { g_nrec += n; }
+static std::vector<r2nv_ndraw> g_recs;
+void r2nv_push_run(uint32_t, const struct r2nv_ndraw* d, uint32_t n) { g_nrec += n; g_recs.insert(g_recs.end(), d, d + n); }
 void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd, uint32_t r30);
 }
 
@@ -266,23 +267,29 @@ static void rec_out(uint32_t t, const std::vector<uint32_t>& head, const std::st
     g_bin += tail;
 }
 
+#include "cases_misc.inc"   /* NATIVE_RE §13: sky / bucket 9 / decals (frames 40+) */
+
 static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
 {
     g_frame = k;
     ppu_context ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.gpr[1] = STACK; ctx.gpr[2] = R2; ctx.gpr[3] = RECS; ctx.gpr[4] = n; ctx.gpr[13] = 0x0E000000;
+    g_recs.clear();
     r2nv_run(&ctx, 1, bucket, OPD, 0);
     const uint32_t put0 = R32(GCTX + 8);
     ppu_context g = ctx;
     if (emitter == 0x00670A78u) func_00670A78(&g);
     else if (emitter == 0x00671B88u) func_00671B88(&g);
     else if (emitter == 0x0066D830u) func_0066D830(&g);
+    else if (misc_call(emitter, &g)) {}
     else func_0066E324(&g);
     while (g_trampoline_fn) { auto f = g_trampoline_fn; g_trampoline_fn = nullptr; f(&g); }
     const uint32_t put1 = R32(GCTX + 8);
     if (put1 < put0 || put1 > FIFO_END) { fprintf(stderr, "harness: frame %u: bad put %08X\n", k, put1); return false; }
     std::string data((const char*)vm_base + put0, put1 - put0), late = data;
+    const char* em = getenv("R2_NATIVE_EMIT");
+    if (k >= 40 && em && *em && *em != '0') misc_recs(k, put0, put1);
     /* deferred draws: the guest leaves {EA, 13} in the patch list and 13 zero words for the SPU job to fill after the
        callback; stand in for it in the late copy (a draw of its own, 181C/1820 included, as the trim patch writes) */
     uint32_t ndef = 0;
@@ -411,6 +418,7 @@ int main(int argc, char** argv)
               {0, C, 0, 2, 7, 0x1F, 0}, {0, C, 2, 1, 0, 0x02, 0}});
         ok &= run(k++, 0x0066D830u, 0x35, 6);
     }
+    ok &= misc_cases();
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
 }

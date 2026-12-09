@@ -1,0 +1,189 @@
+project\r2_native_sky.cpp|dome VP slot 0x60->0x64
+s2_vp(s, ld32(vptab + 0x60));
+=>
+s2_vp(s, ld32(vptab + 0x64));
+----
+project\r2_native_sky.cpp|dome formats mask 3->all
+s2_formats(s, 0x2C, 0x28, 3);
+=>
+s2_formats(s, 0x2C, 0x28, 0xFFFFFFFFu);
+----
+project\r2_native_sky.cpp|dome FP patch src B0->A0
+sky_fp(s, ld32(fptab + 0x114), 1, 4, sky + 0xB0);
+=>
+sky_fp(s, ld32(fptab + 0x114), 1, 4, sky + 0xA0);
+----
+project\r2_native_sky.cpp|dome FP patch slots 4->3
+sky_fp(s, ld32(fptab + 0x114), 1, 4, sky + 0xB0);
+=>
+sky_fp(s, ld32(fptab + 0x114), 1, 3, sky + 0xB0);
+----
+project\r2_native_sky.cpp|dome FP first slot 1->0
+sky_fp(s, ld32(fptab + 0x114), 1, 4, sky + 0xB0);
+=>
+sky_fp(s, ld32(fptab + 0x114), 0, 4, sky + 0xB0);
+----
+project\r2_native_sky.cpp|dome draw last word count
+static const uint32_t w[3] = {0xFF000000u, 0xFF000100u, 0x57000200u};
+=>
+static const uint32_t w[3] = {0xFF000000u, 0xFF000100u, 0x56000200u};
+----
+project\r2_native_sky.cpp|dome prim 6->5
+misc_draw(s, 6, true, w, 3);
+=>
+misc_draw(s, 5, true, w, 3);
+----
+project\r2_native_sky.cpp|clouds blend test inverted
+if (ld32(m + 0x40) == 0)
+=>
+if (ld32(m + 0x40) != 0)
+----
+project\r2_native_sky.cpp|clouds FP 11C->118
+fp = ld32(fptab + 0x11C); }
+=>
+fp = ld32(fptab + 0x118); }
+----
+project\r2_native_sky.cpp|clouds 0310 0->1
+s.st.reg[0x0310] = 0; fp
+=>
+s.st.reg[0x0310] = 1; fp
+----
+project\r2_native_sky.cpp|clouds 1688 +0x14->+0x18
+s.st.reg[0x1688] = ld32(sky + 4) + 0x14;
+=>
+s.st.reg[0x1688] = ld32(sky + 4) + 0x18;
+----
+project\r2_native_sky.cpp|clouds VP 0x64->0x68
+s2_vp(s, ld32(vptab + 0x64));
+=>
+s2_vp(s, ld32(vptab + 0x68));
+----
+project\r2_native_sky.cpp|clouds 00659AC0 r5 swapped
+c2.gpr[5] = sky + (h ? 0x40 : 0x28);
+=>
+c2.gpr[5] = sky + (h ? 0x28 : 0x40);
+----
+project\r2_native_sky.cpp|clouds 00659AC0 r6 7C->80
+c2.gpr[6] = dat + (h ? 0x7C : 0x60);
+=>
+c2.gpr[6] = dat + (h ? 0x80 : 0x60);
+----
+project\r2_native_sky.cpp|clouds f1 halves swapped
+((uint64_t)ld32(sky + 0x10) << 32) | ld32(sky + 0x14)
+=>
+((uint64_t)ld32(sky + 0x14) << 32) | ld32(sky + 0x10)
+----
+project\r2_native_sky.cpp|clouds c36 rows 6->5
+for (uint32_t j = 0; j < 6; j++) s2_c_ea(s, 36 + j
+=>
+for (uint32_t j = 0; j < 5; j++) s2_c_ea(s, 36 + j
+----
+project\r2_native_sky.cpp|clouds tex5 EC->F0
+s2_tex(s, 5, ld32(dat + 0xEC));
+=>
+s2_tex(s, 5, ld32(dat + 0xF0));
+----
+project\r2_native_sky.cpp|clouds tex4 unit 4->3
+s2_tex(s, 4, ld32(dat + 0xE8));
+=>
+s2_tex(s, 3, ld32(dat + 0xE8));
+----
+project\r2_native_sky.cpp|items blend 0x1C args
+if (c) misc_blend(s, 0, 1, 0x302, 0x303);
+=>
+if (c) misc_blend(s, 1, 0, 0x302, 0x303);
+----
+project\r2_native_sky.cpp|blend dfactor halves
+s.st.reg[0x0318] = b | d << 16;
+=>
+s.st.reg[0x0318] = d | b << 16;
+----
+project\r2_native_sky.cpp|items 0310 1->0
+s.st.reg[0x0310] = 1;
+            if (c)
+=>
+s.st.reg[0x0310] = 0;
+            if (c)
+----
+project\r2_native_sky.cpp|items formats mask all->3
+s2_formats(s, 0x34, 0x30, 0xFFFFFFFFu);
+=>
+s2_formats(s, 0x34, 0x30, 3);
+----
+project\r2_native_sky.cpp|items 1684 +8->+4
+s.st.reg[0x1684] = v + 8;
+=>
+s.st.reg[0x1684] = v + 4;
+----
+project\r2_native_sky.cpp|items VP 0x68->0x64
+s2_vp(s, ld32(vptab + 0x68));
+=>
+s2_vp(s, ld32(vptab + 0x64));
+----
+project\r2_native_sky.cpp|items 181C mask
+s.st.reg[0x181C] = ib & 0x1FFFFFFFu;
+=>
+s.st.reg[0x181C] = ib & 0x7FFFFFFFu;
+----
+project\r2_native_sky.cpp|items 1820 no 0x10
+s.st.reg[0x1820] = (ib >> 31) | 0x10u;
+=>
+s.st.reg[0x1820] = (ib >> 31);
+----
+project\r2_native_sky.cpp|items 0x1C FP 124->120
+if (c) sky_fp(s, ld32(fptab + 0x124), 0, 1, sky + 0xA0);
+=>
+if (c) sky_fp(s, ld32(fptab + 0x120), 0, 1, sky + 0xA0);
+----
+project\r2_native_sky.cpp|items 0x1C patch src A0->B0
+if (c) sky_fp(s, ld32(fptab + 0x124), 0, 1, sky + 0xA0);
+=>
+if (c) sky_fp(s, ld32(fptab + 0x124), 0, 1, sky + 0xB0);
+----
+project\r2_native_sky.cpp|items tex unit 0->1
+s2_tex(s, 0, ld32(item + 8));
+=>
+s2_tex(s, 1, ld32(item + 8));
+----
+project\r2_native_sky.cpp|items remainder count
+if (rem) w.push_back((rem - 1) << 24 | (base & 0xFFFFFFu));
+=>
+if (rem) w.push_back(rem << 24 | (base & 0xFFFFFFu));
+----
+project\r2_native_sky.cpp|items full-word step
+for (uint32_t k = 0; k < full; k++) w.push_back(base + 0x100 * k);
+=>
+for (uint32_t k = 0; k < full; k++) w.push_back(base + 0xFF * k);
+----
+project\r2_native_sky.cpp|items count u16 -> u8
+const uint32_t cnt = ld16(item + 4)
+=>
+const uint32_t cnt = ld8(item + 5)
+----
+project\r2_native_sky.cpp|c32 row order
+s2_c_ea(s, 32 + j, m + 16 * j);
+=>
+s2_c_ea(s, 32 + j, m + 16 * (3 - j));
+----
+project\r2_native_sky.cpp|183C 0->1 at entry
+s.st.reg[0x183C] = 0;
+=>
+s.st.reg[0x183C] = 1;
+----
+project\r2_native_sky.cpp|0A70 0->1 at entry
+s.st.reg[0x0A70] = 0;
+=>
+s.st.reg[0x0A70] = 1;
+----
+project\r2_native_sky.cpp|draw token count
+w[i] & 0xFFFFFFu, (w[i] >> 24) + 1);
+        d += hb;
+=>
+w[i] & 0xFFFFFFu, (w[i] >> 24));
+        d += hb;
+----
+project\r2_native_sky.cpp|drop the unp token
+if (unp) tok(d, "unp=flags");
+=>
+if (0) tok(d, "unp=flags");
+----
