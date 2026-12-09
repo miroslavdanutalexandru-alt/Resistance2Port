@@ -15,6 +15,7 @@ static bool misc_call(uint32_t emitter, ppu_context* g)
     case 0x0065B15Cu: func_0065B15C(g); return true;
     case 0x00658E08u: func_00658E08(g); return true;
     case 0x0061C7B8u: func_0061C7B8(g); return true;
+    case 0x006A028Cu: func_006A028C(g); return true;   /* §18 overlay: cases_overlay.inc */
     default: return false;
     }
 }
@@ -104,13 +105,22 @@ static void sky_recs(const std::vector<std::pair<uint32_t, uint32_t>>& v)   /* {
 
 /* R2_NATIVE_EMIT=1, frames 400+: the records the model handed over against the guest's FIFO: one per SET_BEGIN_END
    (non-zero), an R2NV_D_FPH record's fp_len / fp_hash = FNV-1a 32 of the ring copy at the draw's 08E4, and R2NV_D_HAS1738 /
-   r1738 = whether / what the run wrote to 1738 before the draw (sky items and bucket 9 never write it) */
-static void misc_recs(uint32_t k, uint32_t put0, uint32_t put1)
+   r1738 = whether / what the run wrote to 1738 before the draw (sky items and bucket 9 never write it). CALLs are followed
+   to their RETURN (io offset == EA; the overlay's segment copies, the moby leaf's slots) */
+static void misc_recs(uint32_t k, uint32_t put0, uint32_t put1, int depth = 0)
 {
-    uint32_t j = 0, fp = 0, v1738 = 0;
-    bool has1738 = false;
+    static uint32_t j, fp, v1738;
+    static bool has1738;
+    if (!depth) { j = 0; fp = 0; v1738 = 0; has1738 = false; }
     for (uint32_t a = put0; a < put1;) {
         const uint32_t w = R32(a);
+        if ((w & 3) == 2 && depth < 4) {
+            uint32_t e = w & ~3u;
+            for (uint32_t i = 0; i < 0x4000 && (R32(e) & 0xFFFF0003u) != 0x00020000u; i++)
+                e += (R32(e) & 0xE0000003u) ? 4 : 4 + 4 * ((R32(e) >> 18) & 0x7FF);
+            misc_recs(k, w & ~3u, e, depth + 1);
+            if (j == 0xFFFFFFFFu) return;
+        }
         if ((w & 3) || (w & 0xE0000003u) == 0x20000000u || (w & 0xFFFF0003u) == 0x00020000u) { a += 4; continue; }
         const uint32_t m0 = w & 0xFFFC, cnt = (w >> 18) & 0x7FF;
         for (uint32_t i = 0; i < cnt; i++) {
@@ -118,7 +128,7 @@ static void misc_recs(uint32_t k, uint32_t put0, uint32_t put1)
             if (m == 0x08E4) fp = v;
             if (m == 0x1738) { has1738 = true; v1738 = v; }
             if (m != 0x1808 || !v) continue;
-            if (j >= g_recs.size()) { fprintf(stderr, "harness: frame %u: draw %u has no record\n", k, j); g_bad++; return; }
+            if (j >= g_recs.size()) { fprintf(stderr, "harness: frame %u: draw %u has no record\n", k, j); g_bad++; j = 0xFFFFFFFFu; return; }
             const r2nv_ndraw& r = g_recs[j++];
             if (!(r.flags & R2NV_D_HAS1738) != !has1738 || (has1738 && r.r1738 != v1738)) {
                 fprintf(stderr, "harness: frame %u: draw %u 1738 record %d:%08X, FIFO %d:%08X\n", k, j - 1, !!(r.flags & R2NV_D_HAS1738), r.r1738, has1738, v1738);
@@ -131,7 +141,7 @@ static void misc_recs(uint32_t k, uint32_t put0, uint32_t put1)
         }
         a += 4 + 4 * cnt;
     }
-    if (j != g_recs.size()) { fprintf(stderr, "harness: frame %u: %u draws, %zu records\n", k, j, g_recs.size()); g_bad++; }
+    if (!depth && j != 0xFFFFFFFFu && j != g_recs.size()) { fprintf(stderr, "harness: frame %u: %u draws, %zu records\n", k, j, g_recs.size()); g_bad++; }
 }
 
 /* ---- bucket 9 (00658E08 / 00658A40): r30 = [r2 - 0x6EA0] */

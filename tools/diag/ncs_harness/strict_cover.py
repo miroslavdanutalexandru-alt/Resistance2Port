@@ -4,11 +4,19 @@ present, and catches missing ones only when they change against draw 0 of the sa
 Exempt: SKIP methods, 0x1EFC, the VP program words when vpw= is present, and the UNP_SET registers once a draw at
 or before k carried unp=flags.
 usage: strict_cover.py <out dir> <oracle dir> [min frame]"""
+import importlib.util
 import os
 import sys
 
-sys.path.insert(0, sys.argv[2])
-import word_oracle as wo  # noqa: E402
+# run_harness.ps1's patched oracle copy (unk=seg, UNP_SET 0x1840-0x187F) when it made one, as the harness judges with it
+_loc = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gen', 'word_oracle_local.py')
+if os.path.exists(_loc):
+    _spec = importlib.util.spec_from_file_location('word_oracle', _loc)
+    wo = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(wo)
+else:
+    sys.path.insert(0, sys.argv[2])
+    import word_oracle as wo  # noqa: E402
 
 d, lo = sys.argv[1], int(sys.argv[3]) if len(sys.argv) > 3 else 400
 bad = total = 0
@@ -34,6 +42,8 @@ for frame, cbs in sorted(wo.read_frames(d).items()):
                     continue
                 miss.append(f'{m:04X}')
             for c, vec in sorted(fd.consts.items()):
+                if nd.get('unk'):  # unk=seg: the draw's constants come from a segment the model cannot know
+                    break
                 for i, x in enumerate(vec):
                     if x is not None and (c not in nd['consts'] or nd['consts'][c][i] is None):
                         miss.append(f'c{c}.{"xyzw"[i]}')

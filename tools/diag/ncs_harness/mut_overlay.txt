@@ -1,0 +1,117 @@
+project\r2_native_overlay.cpp|CLEAR_SURFACE dropped
+    g[0x1D94] = 1;
+=>
+    g[0x1D94] = 0;
+----
+project\r2_native_overlay.cpp|c246 id 246->245
+    s2_c(s, 246, fbits((float)((double)(float)W * (double)kc)), 0, 0, 0);
+=>
+    s2_c(s, 245, fbits((float)((double)(float)W * (double)kc)), 0, 0, 0);
+----
+project\r2_native_overlay.cpp|c246 H instead of W
+    s2_c(s, 246, fbits((float)((double)(float)W * (double)kc)), 0, 0, 0);
+=>
+    s2_c(s, 246, fbits((float)((double)(float)H * (double)kc)), 0, 0, 0);
+----
+project\r2_native_overlay.cpp|c246 cfg +0x114 -> +0x118
+    const float kc = (float)((double)bitsf(ld32(cfg + 0x114)) * (double)K);
+=>
+    const float kc = (float)((double)bitsf(ld32(cfg + 0x118)) * (double)K);
+----
+project\r2_native_overlay.cpp|0A20 fmsubs -> fmadds
+    g[0x0A20] = ovl_fmsubs((float)W, K, Z);
+=>
+    g[0x0A20] = ovl_fmsubs((float)W, K, -Z);
+----
+project\r2_native_overlay.cpp|0A24 W instead of H
+    g[0x0A24] = ovl_fmsubs((float)H, K, Z);
+=>
+    g[0x0A24] = ovl_fmsubs((float)W, K, Z);
+----
+project\r2_native_overlay.cpp|fmsubs double rounding (no round-to-odd)
+        if (!(u & 1)) r = std::nextafter(r, err > 0 ? HUGE_VAL : -HUGE_VAL);
+=>
+        if (!(u & 1)) r = r;
+----
+project\r2_native_overlay.cpp|blend factors swapped
+    g[0x0314] = 0x80018001u; g[0x0318] = 0x80028002u;
+=>
+    g[0x0314] = 0x80028002u; g[0x0318] = 0x80018001u;
+----
+project\r2_native_overlay.cpp|0A68 dropped
+    g[0x0A68] = 1;
+=>
+    g[0x0A68] = 0;
+----
+project\r2_native_overlay.cpp|1FF8 cfg +0x118 -> +0x114
+    g[0x1FF8] = ld32(cfg + 0x118);
+=>
+    g[0x1FF8] = ld32(cfg + 0x114);
+----
+project\r2_native_overlay.cpp|segment base select inverted
+        const uint32_t ea = (sv & 0x7FFFFFFFu) + ld32(seg_tab + (sv >> 31 ? 4u : 0u));
+=>
+        const uint32_t ea = (sv & 0x7FFFFFFFu) + ld32(seg_tab + (sv >> 31 ? 0u : 4u));
+----
+project\r2_native_overlay.cpp|0A7C -400 -> -1
+        g[0x0A78] = 0xBF800000u; g[0x0A7C] = 0xC3C80000u;
+=>
+        g[0x0A78] = 0xBF800000u; g[0x0A7C] = 0xBF800000u;
+----
+project\r2_native_overlay.cpp|terminator 0x41738 not recognised
+        if (v == 0x00020000u || v == 0x00041738u) break;
+=>
+        if (v == 0x00020000u) break;
+----
+project\r2_native_overlay.cpp|c18 relocation 0xF7 -> 0xD8+0x12
+            w.push_back(x == 0x12 ? 0xF7u : x + 0xD8u);
+=>
+            w.push_back(x == 0x12 ? 0xEAu : x + 0xD8u);
+----
+project\r2_native_overlay.cpp|bone relocation +0xD8 -> +0xD7
+            w.push_back(x == 0x12 ? 0xF7u : x + 0xD8u);
+=>
+            w.push_back(x == 0x12 ? 0xF7u : x + 0xD7u);
+----
+project\r2_native_overlay.cpp|5-word header not relocated
+        if (v == 0x00141EFCu || v == 0x00341EFCu) {
+=>
+        if (v == 0x00341EFCu) {
+----
+project\r2_native_overlay.cpp|SPU-path race not modelled
+        if (!nw || spu) {
+=>
+        if (!nw) {
+----
+project\r2_native_overlay.cpp|FP +0x1B4 -> +0x128
+    const uint32_t seg_tab = ld32(T - 0x7F38), fp = ld32(ld32(T - 0x7F24) + 0x1B4), vp_tab = ld32(T - 0x7F18);
+=>
+    const uint32_t seg_tab = ld32(T - 0x7F38), fp = ld32(ld32(T - 0x7F24) + 0x128), vp_tab = ld32(T - 0x7F18);
+----
+project\r2_native_overlay.cpp|location bit from inst +0x18
+        const uint32_t inst = ld32(ld32(rec + 8)), l = ld32(inst + 0x14) >> 31;
+=>
+        const uint32_t inst = ld32(ld32(rec + 8)), l = ld32(inst + 0x18) >> 31;
+----
+project\r2_native_overlay.cpp|formats mask all -> 0xF
+        s2_formats(s, (md + 0xC) * 8 + 4, (md + 0xC) * 8, 0xFFFFFFFFu);
+=>
+        s2_formats(s, (md + 0xC) * 8 + 4, (md + 0xC) * 8, 0xFu);
+----
+project\r2_native_overlay.cpp|formats md base 0xC -> 0xD
+        s2_formats(s, (md + 0xC) * 8 + 4, (md + 0xC) * 8, 0xFFFFFFFFu);
+=>
+        s2_formats(s, (md + 0xD) * 8 + 4, (md + 0xD) * 8, 0xFFFFFFFFu);
+----
+project\r2_native_overlay.cpp|VP table +0x290 -> +0x200
+        s2_vp(s, ld32(vp_tab + md * 4 + 0x290));
+=>
+        s2_vp(s, ld32(vp_tab + md * 4 + 0x200));
+----
+project\r2_native_overlay.cpp|leaf dropped
+        mob_leaf_rec(s, m, rec);
+    }
+=>
+        s.st.reg[0x1714] = 0;
+    }
+----
