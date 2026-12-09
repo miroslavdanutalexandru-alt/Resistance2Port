@@ -5338,7 +5338,7 @@ index 1945869..6e009dd 100644
  		// wpos equation is now as follows (ignoring pixel center offset):
  		// wpos.y = (frag_coord / resolution_scale) * ((window_origin!=top)?-1.: 1.) + ((window_origin!=top)? window_height : 0)
 diff --git a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
-index af17bac..4a39c6e 100644
+index af17bac..d38dd9a 100644
 --- a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 +++ b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 @@ -1,4 +1,5 @@
@@ -5563,7 +5563,7 @@ index af17bac..4a39c6e 100644
  		// Swizzled render does tight packing of bytes
  		bool packed_render = false;
  		u32 minimum_color_pitch = 64u;
-@@ -1000,12 +1185,29 @@ namespace rsx
+@@ -1000,12 +1185,37 @@ namespace rsx
  		auto data_ptr = vm::base(rsx::get_address(m_ctx, program_offset, program_location));
  		m_ctx->program.fp_metadata = program_hash_util::fragment_program_utils::analyse_fragment_program(data_ptr);
  
@@ -5574,7 +5574,15 @@ index af17bac..4a39c6e 100644
 +		m_guest_fp_total = m_ctx->program.fp_metadata.program_ucode_length + guest_start;
 +		m_guest_fp_textures = m_ctx->program.fp_metadata.referenced_textures_mask;
 +		m_guest_fp_kil = m_ctx->program.fp_metadata.has_kil_instructions;
++		const bool was_null_fs = m_null_fs;
 +		m_null_fs = null_fs_on() && null_fs_eligible(m_guest_fp_textures, m_guest_fp_kil);
++		if (was_null_fs != m_null_fs)
++		{
++			// A guest <-> null switch often comes with clean texture units (only the colour mask changed), so nothing else
++			// re-runs get_current_fragment_program: the program bound now would keep the other one's texture-derived
++			// control bits (format convert, alpha kill, early-Z / cyclic depth). Purple ADS in R3 with RSX_NULL_FS on.
++			m_ctx->graphics_state |= rsx::pipeline_state::fragment_program_state_dirty;
++		}
 +		if (m_null_fs)
 +		{
 +			// One END instruction (the program PR #19786 uses): every such draw shares one program / pipeline
@@ -5593,7 +5601,7 @@ index af17bac..4a39c6e 100644
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.fragment_textures_dirty & m_ctx->program.fp_metadata.referenced_textures_mask)
-@@ -1046,6 +1248,8 @@ namespace rsx
+@@ -1046,6 +1256,8 @@ namespace rsx
  		);
  
  		m_ctx->program.vertex_program.texture_state.import(m_ctx->program.vp_texture_state, m_ctx->program.vp_metadata.referenced_textures_mask);
@@ -5602,7 +5610,7 @@ index af17bac..4a39c6e 100644
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.vertex_textures_dirty & m_ctx->program.vp_metadata.referenced_textures_mask)
-@@ -1056,7 +1260,69 @@ namespace rsx
+@@ -1056,7 +1268,69 @@ namespace rsx
  
  	void graph_engine::analyse_current_rsx_pipeline()
  	{
@@ -5673,7 +5681,7 @@ index af17bac..4a39c6e 100644
  
  		if (u32 export_ctrl = get_fragment_program_export_config();
  			(m_ctx->program.fragment_program.ctrl & fs_export_config_mask) != export_ctrl)
-@@ -1069,8 +1335,78 @@ namespace rsx
+@@ -1069,8 +1343,78 @@ namespace rsx
  			m_ctx->graphics_state.set(rsx::pipeline_state::fragment_program_state_dirty);
  		}
  
@@ -5752,7 +5760,7 @@ index af17bac..4a39c6e 100644
  	}
  
  	void graph_engine::get_current_vertex_program(const std::array<std::unique_ptr<rsx::sampled_image_descriptor_base>, rsx::limits::vertex_textures_count>& sampler_descriptors)
-@@ -1148,6 +1484,10 @@ namespace rsx
+@@ -1148,6 +1492,10 @@ namespace rsx
  		m_ctx->program.fragment_program.ctrl &= fs_export_config_mask;
  		m_ctx->program.fragment_program.ctrl |= REGS(m_ctx)->shader_control() & (CELL_GCM_SHADER_CONTROL_32_BITS_EXPORTS | CELL_GCM_SHADER_CONTROL_DEPTH_EXPORT | RSX_SHADER_CONTROL_USES_KIL);
  		m_ctx->program.fragment_program.texcoord_control_mask = REGS(m_ctx)->texcoord_control_mask();
@@ -5763,7 +5771,7 @@ index af17bac..4a39c6e 100644
  		m_ctx->program.fragment_program.two_sided_lighting = REGS(m_ctx)->two_side_light_en();
  		m_ctx->program.fragment_program.mrt_buffers_count = rsx::utility::get_mrt_buffers_count(REGS(m_ctx)->surface_color_target());
  
-@@ -1350,7 +1690,7 @@ namespace rsx
+@@ -1350,7 +1698,7 @@ namespace rsx
  
  				if (sampler_descriptors[i]->is_cyclic_reference &&
  					m_ctx->fb.layout.zeta_address != 0 &&
@@ -5772,7 +5780,7 @@ index af17bac..4a39c6e 100644
  					g_cfg.video.shader_precision != gpu_preset_level::low)
  				{
  					m_ctx->graphics_state |= rsx::zeta_address_is_cyclic;
-@@ -1447,7 +1787,9 @@ namespace rsx
+@@ -1447,7 +1795,9 @@ namespace rsx
  			return false;
  		}
  
