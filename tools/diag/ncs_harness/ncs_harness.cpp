@@ -257,6 +257,8 @@ static void recs(const std::vector<Rec>& v)
     }
 }
 
+static void (*g_after)() = nullptr;
+
 /* ------------------------------------------------------------------ output for word_oracle.py */
 static std::string g_bin;
 static void put32(std::string& s, uint32_t v) { s.append((const char*)&v, 4); }
@@ -282,6 +284,10 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     if (emitter == 0x00670A78u) func_00670A78(&g);
     else if (emitter == 0x00671B88u) func_00671B88(&g);
     else if (emitter == 0x0066D830u) func_0066D830(&g);
+    else if (emitter == 0x0069C6C4u) func_0069C6C4(&g);
+    else if (emitter == 0x0069C200u) func_0069C200(&g);
+    else if (emitter == 0x0069CAECu) func_0069CAEC(&g);
+    else if (emitter == 0x0069FAECu) func_0069FAEC(&g);
     else if (emitter == 0x00668E18u) func_00668E18(&g);
     else if (emitter == 0x0066F764u) func_0066F764(&g);
     else if (emitter == 0x0066CD88u) func_0066CD88(&g);
@@ -292,6 +298,7 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     else if (misc_call(emitter, &g)) {}
     else func_0066E324(&g);
     while (g_trampoline_fn) { auto f = g_trampoline_fn; g_trampoline_fn = nullptr; f(&g); }
+    if (g_after) { g_after(); g_after = nullptr; }
     const uint32_t put1 = R32(GCTX + 8);
     if (put1 < put0 || put1 > FIFO_END) { fprintf(stderr, "harness: frame %u: bad put %08X\n", k, put1); return false; }
     std::string data((const char*)vm_base + put0, put1 - put0), late = data;
@@ -347,6 +354,7 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     return true;
 }
 
+#include "cases_moby.inc"
 /* ------------------------------------------------------------------ slice 3 (tie shadow buckets 0x45 / 0x46 / 0x47) */
 /* the c20.w fade constants (K, lo, hi), the epilogue's c5 source, and per mesh the fade distance u16 +0x20 and the
    alpha-test byte +0x2D; per instance the fade offset +0xFC (interior, clamped high / low, and 0/0 through d = 0) */
@@ -524,13 +532,14 @@ int main(int argc, char** argv)
               {0xC, B, 0, 1, 3, 0, 0}, {0xD, C, 2, 0, 0, 1, 1}, {0xE, D, 0, 2, 9, 2, 0}, {0xF, C, 1, 3, 1, 0, 0}});
         ok &= run(k++, 0x00671B88u, 0x34, 11);
     }
-    /* 0x34 starting in the handoff, phase 2 straight away */
+    /* 0x34 starting in the handoff: phase 1 without flags&2 (FP +0x46C), then phase 2 */
     {
         vm_reset(); common(0x00671B88u, false);
         const uint32_t A = mesh(0, 1, 2, 4, 0x24), B = mesh(1, 2, 3, 0xFFFF, 0x140);
         inst(0, false, 0xFFFF); inst(1, false, 2);
-        recs({{0xC, A, 0, 0, 0, 1, 1}, {0xD, B, 1, 1, 1, 0, 0}, {0xE, B, 0, 0, 2, 0, 0}, {0xF, A, 0, 1, 0, 0, 1}});
-        ok &= run(k++, 0x00671B88u, 0x34, 4);
+        recs({{0x8, A, 0, 0, 0, 1, 1}, {0x9, B, 1, 1, 1, 0, 0}, {0xC, A, 0, 0, 0, 1, 1}, {0xD, B, 1, 1, 1, 0, 0},
+              {0xE, B, 0, 0, 2, 0, 0}, {0xF, A, 0, 1, 0, 0, 1}});
+        ok &= run(k++, 0x00671B88u, 0x34, 6);
     }
     /* 0x35: alpha-test 0x14 (formats once, sel & 0x1F always, FP +0x80 with fallback, 006686E0 for every record) */
     {
@@ -545,6 +554,7 @@ int main(int argc, char** argv)
               {0, C, 0, 2, 7, 0x1F, 0}, {0, C, 2, 1, 0, 0x02, 0}});
         ok &= run(k++, 0x0066D830u, 0x35, 6);
     }
+    ok &= moby_cases();
 #include "ncs_harness_ties.inc"   /* native-re2: tie buckets 2/4 (+ 0x22/0x23/0x27), frames 40+ */
     ok &= misc_cases();
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);

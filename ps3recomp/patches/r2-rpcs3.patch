@@ -31370,10 +31370,10 @@ index 0000000..e50602a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Native.cpp b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 new file mode 100644
-index 0000000..038b5ea
+index 0000000..15d2364
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
-@@ -0,0 +1,1497 @@
+@@ -0,0 +1,1498 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +//
 +// R2_NATIVE: native renderer, Sprint 1 (tmp NATIVE_RE.md §6.1 / §9 / §10). Inert unless R2_NATIVE is set.
@@ -31429,7 +31429,7 @@ index 0000000..038b5ea
 +// Record / replay (NATIVE_RE §9.10): R2_NATIVE=shadow + R2_NATIVE_RECORD=<dir> (live run; implies R2_NATIVE_EMIT) has
 +// the PPU record every tie run with its own seq and cpu-replay capture one frame into <dir>\rsx_capture.rprx
 +// (rpcs3_shim/cpu_replay_rsx.cpp, R2_NATIVE_RECORD_AT=<flip>, default 3600, or Ctrl+Shift+F8); the records of that
-+// frame's runs go to <dir>\r2nv_records.bin ("R2NR" v2: u32 version, sizeof(r2nv_ndraw), R2NV_MAX_C; then per run
++// frame's runs go to <dir>\r2nv_records.bin ("R2NR" v3: u32 version, sizeof(r2nv_ndraw), R2NV_MAX_C; then per run
 +// u32 seq, bucket, emitter, n, n records), written at the run's begin marker while the RSX is capturing. With
 +// PORT_RSX_REPLAY=<dir>\rsx_capture.rprx + R2_NATIVE=shadow (+ R2_NATIVE_DUMP) the exe never runs the game: the
 +// captured FIFO (markers included) is replayed and every run that has records (R2_NATIVE_REPLAY_RECORDS, default the
@@ -31501,7 +31501,7 @@ index 0000000..038b5ea
 +	std::unordered_map<u32, rp_run> g_rp;  // replay: the recorded runs by seq (r2nv_records.bin)
 +	FILE* g_rec_out = nullptr;             // record: r2nv_records.bin
 +	std::string g_rec_path;
-+	constexpr u32 rec_version = 2; // v2: nw / wm / wv, fp_len / fp_hash (slice 2)
++	constexpr u32 rec_version = 3; // v2: nw / wm / wv, fp_len / fp_hash (slice 2); v3: R2NV_MAX_C 468, R2NV_D_CINC (mobys)
 +
 +	struct nat_t
 +	{
@@ -32300,6 +32300,7 @@ index 0000000..038b5ea
 +	if (r.flags & R2NV_D_DEFERRED) return skip("deferred index range (00664B54)");
 +	if (!(r.flags & R2NV_D_HAS181C)) return skip("index array unknown");
 +	if (r.flags & R2NV_D_COVF) return skip("more constants than R2NV_MAX_C");
++	if (r.flags & R2NV_D_CINC) return skip("constants the model cannot know (SPU guppy bones)");
 +	if (REGS(m_ctx)->current_draw_clause.pass_count() != 1) return skip("multi-pass draw");
 +	if (!d.indexed || d.instances != 1) return skip("not a plain indexed draw");
 +	const bool cond = !!(cmd.flags & vk::command_buffer::cb_has_conditional_render);

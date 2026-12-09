@@ -20,9 +20,10 @@ enum {
     R2NV_D_WOVF     = 1u << 9,   /* more register words than R2NV_MAX_W: wm/wv incomplete */
     R2NV_D_FPH      = 1u << 10,  /* fp_len / fp_hash valid: the FP ucode at SHADER_PROGRAM (a ring copy of the patched FP) */
     R2NV_D_COND     = 1u << 11,  /* the run wrote SET_RENDER_ENABLE (0x1E98) before this draw: it may render conditionally */
+    R2NV_D_CINC     = 1u << 12,  /* v3: the run wrote constants the model cannot know (moby guppy bones from the SPU) */
 };
 
-enum { R2NV_MAX_C = 64, R2NV_MAX_W = 128 };
+enum { R2NV_MAX_C = 468, R2NV_MAX_W = 128 };   /* v3: every transform constant (moby bone palettes) */
 
 struct r2nv_ndraw {
     uint32_t flags;
