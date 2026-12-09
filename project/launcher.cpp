@@ -814,12 +814,14 @@ static void register_testing_options()
                "Same results, same picture. Off: one stop per object (old).",
                "R2_COND_BATCH", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // RSXFIFO.cpp run_FIFO + port_fifo_direct.h: settings-only command packets written straight into the renderer state (R2_FIFO_DIRECT)
-    add_option(SEC_PC, "t_fifo_direct", "Direct renderer command path  (performance, test)",
+    // default on since wip/r2-fifo-direct-on (new key: a saved t_fifo_direct= was the old default Off); R2_FIFO_DIRECT_GUARD self-check
+    add_option(SEC_PC, "t_fifo_direct2", "Direct renderer command path  (performance, test)",
                "Most of the game's graphics command packets only store a setting. On: such a packet is written "
                "straight into the renderer's state in one step, and the renderer goes straight on to the next packet "
-               "when its main loop has nothing else to do. Every other command takes the normal path. Off: every "
+               "when its main loop has nothing else to do. Every other command takes the normal path, and one packet in "
+               "256 is checked against it (the direct path turns itself off if they ever differ). Off: every "
                "packet goes through the full command reader (old behaviour).",
-               "R2_FIFO_DIRECT", { {"Off  (old behaviour)", ""}, {"On  (test)", "1"} }, 0);
+               "R2_FIFO_DIRECT", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // RSXFIFO.cpp run_FIFO: next command packet read without the rsx::thread loop round trip (R2_FIFO_CHAIN, from R3)
     add_option(SEC_PC, "t_fifo_chain", "Read renderer commands in one go  (performance)",
                "The renderer reads the game's graphics commands one small packet at a time (about 100,000 per frame in "
