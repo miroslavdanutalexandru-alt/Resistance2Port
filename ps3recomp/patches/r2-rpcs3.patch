@@ -20266,7 +20266,7 @@ index 2bfead6..e787050 100644
  		}
  	};
 diff --git a/rpcs3/Emu/RSX/VK/VKProgramPipeline.cpp b/rpcs3/Emu/RSX/VK/VKProgramPipeline.cpp
-index 8687a68..db4b26b 100644
+index 8687a68..1cdbe35 100644
 --- a/rpcs3/Emu/RSX/VK/VKProgramPipeline.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKProgramPipeline.cpp
 @@ -5,8 +5,11 @@
@@ -20478,7 +20478,7 @@ index 8687a68..db4b26b 100644
  		}
  
  		VkDescriptorSet descriptor_table_t::allocate_descriptor_set()
-@@ -622,7 +708,282 @@ namespace vk
+@@ -622,7 +708,290 @@ namespace vk
  			return m_descriptor_set.value();
  		}
  
@@ -20664,6 +20664,7 @@ index 8687a68..db4b26b 100644
 +			}
 +			else if (cmd.r2_push_current(this, m_r2_push_gen, pipe_layout))
 +			{
++				r2rec::note_push(2, 0); // R2PORT record split (diag)
 +				return;
 +			}
 +
@@ -20726,11 +20727,17 @@ index 8687a68..db4b26b 100644
 +			{
 +				if (!m_r2_push_delta.empty())
 +				{
++					r2rec::note_push(1, ::size32(m_r2_push_delta)); // R2PORT record split (diag)
 +					_vkCmdPushDescriptorSetKHR(cmd, bind_point, pipe_layout, binding_set_index_fragment, ::size32(m_r2_push_delta), m_r2_push_delta.data());
++				}
++				else
++				{
++					r2rec::note_push(2, 0);
 +				}
 +			}
 +			else
 +			{
++				r2rec::note_push(0, n);
 +				_vkCmdPushDescriptorSetKHR(cmd, bind_point, pipe_layout, binding_set_index_fragment, n, m_r2_push_writes.data());
 +			}
 +			if (delta_on)
@@ -20755,6 +20762,7 @@ index 8687a68..db4b26b 100644
 +		void program::r2_repush(const vk::command_buffer& cmd, VkPipelineBindPoint bind_point, VkPipelineLayout layout, u32 set_id) const
 +		{
 +			const auto& s = m_sets[set_id];
++			r2rec::note_push(3, ::size32(s.m_r2_push_writes)); // R2PORT record split (diag)
 +			_vkCmdPushDescriptorSetKHR(cmd, bind_point, layout, set_id, ::size32(s.m_r2_push_writes), s.m_r2_push_writes.data());
 +		}
 +
@@ -20762,7 +20770,7 @@ index 8687a68..db4b26b 100644
  		{
  			ensure(m_descriptor_set_layout == VK_NULL_HANDLE);
  
-@@ -692,7 +1053,9 @@ namespace vk
+@@ -692,7 +1061,9 @@ namespace vk
  				m_descriptor_types[i] = descriptor_type_map[i];
  			}
  
@@ -53482,10 +53490,10 @@ index 0000000..6e892d7
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKRecordThread.cpp b/rpcs3/Emu/RSX/VK/VKRecordThread.cpp
 new file mode 100644
-index 0000000..7acb322
+index 0000000..56cab8d
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKRecordThread.cpp
-@@ -0,0 +1,979 @@
+@@ -0,0 +1,1222 @@
 +// R3PORT: RSX_RECORD_THREAD (see VKRecordThread.h)
 +#define R2REC_NO_REDIRECT
 +#include "stdafx.h"
@@ -53555,9 +53563,37 @@ index 0000000..7acb322
 +		struct alignas(16) header
 +		{
 +			u32 size;  // whole packet, header included, multiple of 16
-+			u32 pad;
++			u32 pad;   // R2PORT record split (diag): command kind (bits 0-15), descriptors written (16-30), redundant bind (31)
 +			replay_fn fn; // nullptr: wrap marker
 +		};
++
++		// R2PORT record split (R2_RSX_PROF=1 or RSX_RECORD_SPLIT=1, diag only): replay time per command kind
++		enum kind : u32
++		{
++			k_other, k_pipe, k_push_full, k_push_delta, k_push_re, k_push_other, k_bind_sets, k_vb, k_ib, k_pc,
++			k_draw, k_draw_idx, k_draw_multi, k_dyn, k_eds, k_rp_begin, k_rp_end, k_sync, k_query, k_xfer, k_upd_sets, k_dispatch,
++			k_count
++		};
++		const char* const c_kind_names[] =
++		{
++			"other", "pipeline", "push-full", "push-delta", "push-objmv", "push-other", "bind-sets", "vb-bind", "ib-bind", "push-const",
++			"draw", "draw-idx", "draw-multi", "dyn-state", "eds", "rp-begin", "rp-end", "barrier/event", "query/cond", "copy/clear",
++			"update-sets", "dispatch",
++		};
++		static_assert(std::size(c_kind_names) == k_count);
++		constexpr u32 tag_redundant = 1u << 31;
++		constexpr int c_slot_buckets = 6; // descriptors per push: 1, 2, 3, 4-7, 8-15, 16+
++		const char* const c_slot_names[c_slot_buckets] = { "1", "2", "3", "4-7", "8-15", "16+" };
++		int slot_bucket(u32 n) { return n <= 3 ? static_cast<int>(n ? n - 1 : 0) : n < 8 ? 3 : n < 16 ? 4 : 5; }
++
++		inline u64 ticks()
++		{
++#ifdef _WIN32
++			return __rdtsc();
++#else
++			return static_cast<u64>(std::chrono::steady_clock::now().time_since_epoch().count());
++#endif
++		}
 +		static_assert(sizeof(header) == 16);
 +
 +		constexpr size_t align16(size_t n) { return (n + 15) & ~size_t{15}; }
@@ -53617,9 +53653,58 @@ index 0000000..7acb322
 +			u64 win_t0 = 0, win_frames = 0;
 +			u64 last_packets = 0, last_bytes = 0, last_publishes = 0, last_busy = 0, last_wait = 0, last_stalls = 0, last_stall_ns = 0, last_fallbacks = 0, last_other = 0;
 +			u64 last_drains[static_cast<size_t>(reason::count)]{};
++
++			// R2PORT record split (diag). Producer: the next packet's tag, the last bound state per command buffer (reset at
++			// every producer drain, so a bind after a foreign recorder or a new command buffer is never called redundant)
++			bool split = false;
++			u32 next_tag = 0;
++			int next_push = -1;
++			VkCommandBuffer l_pipe_c[2]{}; VkPipeline l_pipe[2]{};
++			VkCommandBuffer l_ib_c{}; VkBuffer l_ib{}; VkDeviceSize l_ib_o = 0; VkIndexType l_ib_t{};
++			VkCommandBuffer l_vb_c{}; VkBuffer l_vb{}; VkDeviceSize l_vb_o = 0; u32 l_vb_f = 0;
++			u64 p_push[4]{}, p_push_slots[4]{}, last_push[4]{}, last_push_slots[4]{}; // full, delta, skipped (no push), objmv re-push
++			// Record thread (single writer; on_flip reads them racily, diag only)
++			alignas(64) std::atomic<u64> r_ticks[k_count]{}, r_count[k_count]{}, r_red_ticks[3]{}, r_red_count[3]{};
++			std::atomic<u64> r_slot_ticks[c_slot_buckets]{}, r_slot_count[c_slot_buckets]{}, r_slot_desc[c_slot_buckets]{};
++			std::atomic<u64> r_loop_ticks{0}, r_pk_ticks{0};
++			u64 last_ticks[k_count]{}, last_count[k_count]{}, last_red_ticks[3]{}, last_red_count[3]{};
++			u64 last_slot_ticks[c_slot_buckets]{}, last_slot_count[c_slot_buckets]{}, last_slot_desc[c_slot_buckets]{};
++			u64 last_loop_ticks = 0, last_pk_ticks = 0;
 +		};
 +
 +		ring_state g;
++
++		inline void bump(std::atomic<u64>& a, u64 v) { a.store(a.load(std::memory_order_relaxed) + v, std::memory_order_relaxed); }
++
++		void split_add(u32 tag, u64 dt)
++		{
++			const u32 k = (tag & 0xffff) < k_count ? (tag & 0xffff) : k_other;
++			bump(g.r_ticks[k], dt);
++			bump(g.r_count[k], 1);
++			if (tag & tag_redundant)
++			{
++				const int r = k == k_pipe ? 0 : k == k_ib ? 1 : 2;
++				bump(g.r_red_ticks[r], dt);
++				bump(g.r_red_count[r], 1);
++			}
++			if (k >= k_push_full && k <= k_push_other)
++			{
++				const u32 n = (tag >> 16) & 0x7fff;
++				const int b = slot_bucket(n);
++				bump(g.r_slot_ticks[b], dt);
++				bump(g.r_slot_count[b], 1);
++				bump(g.r_slot_desc[b], n);
++			}
++		}
++
++		inline void tag(u32 t) { g.next_tag = t; }
++
++		void forget_bound()
++		{
++			g.l_pipe_c[0] = g.l_pipe_c[1] = VK_NULL_HANDLE;
++			g.l_ib_c = VK_NULL_HANDLE;
++			g.l_vb_c = VK_NULL_HANDLE;
++		}
 +
 +		// Replays [tail, head). Mode 1: the record thread only. Mode 2: under replay_mtx.
 +		void replay_pending()
@@ -53632,12 +53717,27 @@ index 0000000..7acb322
 +			}
 +
 +			const u64 t0 = now_ns();
++			const bool split = g.split;
++			const u64 c0 = split ? ticks() : 0;
++			u64 pk_ticks = 0;
 +			while (t != h)
 +			{
 +				const header* hd = reinterpret_cast<const header*>(g.mem + (t & g.mask));
 +				if (hd->fn)
 +				{
-+					hd->fn(hd + 1);
++					if (split) [[unlikely]]
++					{
++						const u32 tg = hd->pad;
++						const u64 a = ticks();
++						hd->fn(hd + 1);
++						const u64 dt = ticks() - a;
++						pk_ticks += dt;
++						split_add(tg, dt);
++					}
++					else
++					{
++						hd->fn(hd + 1);
++					}
 +				}
 +				t += hd->size;
 +				g.tail.store(t, std::memory_order_release);
@@ -53645,6 +53745,11 @@ index 0000000..7acb322
 +				{
 +					h = g.head.load(std::memory_order_acquire);
 +				}
++			}
++			if (split) [[unlikely]]
++			{
++				bump(g.r_loop_ticks, ticks() - c0);
++				bump(g.r_pk_ticks, pk_ticks);
 +			}
 +			g.busy_ns.fetch_add(now_ns() - t0, std::memory_order_relaxed);
 +		}
@@ -53790,6 +53895,7 @@ index 0000000..7acb322
 +			const u64 n = align16(sizeof(header) + payload);
 +			if (n > g.size / 4)
 +			{
++				g.next_tag = 0;
 +				return nullptr;
 +			}
 +			const u64 off = g.local_head & g.mask;
@@ -53808,6 +53914,8 @@ index 0000000..7acb322
 +			}
 +			header* hd = reinterpret_cast<header*>(g.mem + (g.local_head & g.mask));
 +			hd->size = static_cast<u32>(n);
++			hd->pad = g.next_tag;
++			g.next_tag = 0;
 +			hd->fn = fn;
 +			g.local_head += n;
 +			g.p_packets++;
@@ -53987,6 +54095,7 @@ index 0000000..7acb322
 +		}
 +		if (t_defer)
 +		{
++			forget_bound(); // record split: a drain may precede foreign recording or a new command buffer
 +			publish_now(); // the producer: its batched packets are part of this drain
 +		}
 +		const u64 target = g.head.load(std::memory_order_acquire);
@@ -54060,6 +54169,9 @@ index 0000000..7acb322
 +		g.quit.store(false);
 +		g.spin_us = env_int("RSX_RECORD_SPIN_US", 250);
 +		g.stats = env_int("RSX_RECORD_STATS", 0) != 0; // R2PORT: [rec] line every 5 s only on request
++		// R2PORT record split (diag): [rec-split] line with the replay time per command kind; R2_RSX_PROF=1 turns it on too
++		g.split = env_int("RSX_RECORD_SPLIT", env_int("R2_RSX_PROF", 0)) != 0;
++		g.stats = g.stats || g.split;
 +		g.win_t0 = now_ns();
 +		g.running = true;
 +		g_mode = mode;
@@ -54142,33 +54254,129 @@ index 0000000..7acb322
 +			static_cast<unsigned long long>(fb), reasons);
 +		g.win_t0 = t;
 +		g.win_frames = 0;
++
++		if (!g.split)
++		{
++			return;
++		}
++		// Record split: ticks -> ns from this window's own busy_ns / loop ticks (the record thread's walks)
++		const u64 loop = take(g.r_loop_ticks, g.last_loop_ticks);
++		const u64 pkt = take(g.r_pk_ticks, g.last_pk_ticks);
++		const double ns_tick = loop ? static_cast<double>(busy) / loop : 0.0;
++		u64 kc[k_count], kt[k_count];
++		for (u32 i = 0; i < k_count; i++)
++		{
++			kc[i] = take(g.r_count[i], g.last_count[i]);
++			kt[i] = take(g.r_ticks[i], g.last_ticks[i]);
++		}
++		const double draws = static_cast<double>(kc[k_draw] + kc[k_draw_idx] + kc[k_draw_multi]);
++		char kinds[1400];
++		size_t kl = 0;
++		kinds[0] = 0;
++		for (u32 i = 0; i < k_count; i++)
++		{
++			if (kc[i] && kl < sizeof(kinds) - 80)
++			{
++				kl += std::snprintf(kinds + kl, sizeof(kinds) - kl, " %s %.0f/f %.2f ms/f (%.0f ns);", c_kind_names[i], kc[i] / f,
++					kt[i] * ns_tick / f / 1e6, kt[i] * ns_tick / kc[i]);
++			}
++		}
++		std::fprintf(stderr, "[rec-split] replay %.2f ms/f (%.2f us/draw, %.0f draws/f) = commands %.2f + ring walk/tail stores %.2f | per kind:%s\n",
++			busy / f / 1e6, draws ? busy / draws / 1e3 : 0.0, draws / f, pkt * ns_tick / f / 1e6,
++			std::max(0.0, static_cast<double>(busy) - pkt * ns_tick) / f / 1e6, kinds);
++
++		u64 pc[4], ps[4];
++		for (int i = 0; i < 4; i++)
++		{
++			pc[i] = take_p(g.p_push[i], g.last_push[i]);
++			ps[i] = take_p(g.p_push_slots[i], g.last_push_slots[i]);
++		}
++		char slots[400];
++		size_t sl = 0;
++		slots[0] = 0;
++		for (int b = 0; b < c_slot_buckets; b++)
++		{
++			const u64 c = take(g.r_slot_count[b], g.last_slot_count[b]);
++			const u64 tk = take(g.r_slot_ticks[b], g.last_slot_ticks[b]);
++			const u64 dsc = take(g.r_slot_desc[b], g.last_slot_desc[b]);
++			if (c) sl += std::snprintf(slots + sl, sizeof(slots) - sl, " %s: %.0f/f %.0f ns (%.1f desc);", c_slot_names[b], c / f, tk * ns_tick / c, static_cast<double>(dsc) / c);
++		}
++		u64 rc[3], rt[3];
++		for (int i = 0; i < 3; i++)
++		{
++			rc[i] = take(g.r_red_count[i], g.last_red_count[i]);
++			rt[i] = take(g.r_red_ticks[i], g.last_red_ticks[i]);
++		}
++		std::fprintf(stderr, "[rec-split]   push descriptors /f (R2_PUSH_DELTA): full %.0f (%.1f slots each), delta %.0f (%.1f slots each), nothing dirty (no push) %.0f, objmv re-push %.0f (%.1f slots) |"
++			" replayed pushes by descriptors written:%s | identical re-binds (same command buffer, no drain between) /f: pipeline %.0f (%.3f ms/f), index %.0f (%.3f ms/f), vertex %.0f (%.3f ms/f)\n",
++			pc[0] / f, pc[0] ? static_cast<double>(ps[0]) / pc[0] : 0.0, pc[1] / f, pc[1] ? static_cast<double>(ps[1]) / pc[1] : 0.0, pc[2] / f,
++			pc[3] / f, pc[3] ? static_cast<double>(ps[3]) / pc[3] : 0.0, slots,
++			rc[0] / f, rt[0] * ns_tick / f / 1e6, rc[1] / f, rt[1] * ns_tick / f / 1e6, rc[2] / f, rt[2] * ns_tick / f / 1e6);
++	}
++
++	// R2PORT record split (diag): r2_push / r2_repush report what they record (0 full, 1 delta, 2 nothing dirty, 3 objmv re-push)
++	void note_push(int what, uint32_t n)
++	{
++		if (!g.split || what < 0 || what > 3)
++		{
++			return;
++		}
++		g.p_push[what]++;
++		g.p_push_slots[what] += n;
++		g.next_push = (what == 2 || !(t_defer && g_mode)) ? -1 : what;
 +	}
 +
 +	// ---- Captured commands ----
 +
-+	void d_vkCmdBindPipeline(VkCommandBuffer c, VkPipelineBindPoint bp, VkPipeline p) { pod<vkCmdBindPipeline>(c, bp, p); }
-+	void d_vkCmdSetLineWidth(VkCommandBuffer c, float w) { pod<vkCmdSetLineWidth>(c, w); }
-+	void d_vkCmdSetDepthBias(VkCommandBuffer c, float a, float b, float s) { pod<vkCmdSetDepthBias>(c, a, b, s); }
-+	void d_vkCmdSetDepthBounds(VkCommandBuffer c, float a, float b) { pod<vkCmdSetDepthBounds>(c, a, b); }
-+	void d_vkCmdSetStencilCompareMask(VkCommandBuffer c, VkStencilFaceFlags f, uint32_t m) { pod<vkCmdSetStencilCompareMask>(c, f, m); }
-+	void d_vkCmdSetStencilWriteMask(VkCommandBuffer c, VkStencilFaceFlags f, uint32_t m) { pod<vkCmdSetStencilWriteMask>(c, f, m); }
-+	void d_vkCmdSetStencilReference(VkCommandBuffer c, VkStencilFaceFlags f, uint32_t m) { pod<vkCmdSetStencilReference>(c, f, m); }
-+	void d_vkCmdBindIndexBuffer(VkCommandBuffer c, VkBuffer b, VkDeviceSize o, VkIndexType t) { pod<vkCmdBindIndexBuffer>(c, b, o, t); }
-+	void d_vkCmdDraw(VkCommandBuffer c, uint32_t vc, uint32_t ic, uint32_t fv, uint32_t fi) { pod<vkCmdDraw>(c, vc, ic, fv, fi); }
-+	void d_vkCmdDrawIndexed(VkCommandBuffer c, uint32_t xc, uint32_t ic, uint32_t fx, int32_t vo, uint32_t fi) { pod<vkCmdDrawIndexed>(c, xc, ic, fx, vo, fi); }
-+	void d_vkCmdDispatch(VkCommandBuffer c, uint32_t x, uint32_t y, uint32_t z) { pod<vkCmdDispatch>(c, x, y, z); }
-+	void d_vkCmdFillBuffer(VkCommandBuffer c, VkBuffer b, VkDeviceSize o, VkDeviceSize sz, uint32_t v) { pod<vkCmdFillBuffer>(c, b, o, sz, v); }
-+	void d_vkCmdSetEvent(VkCommandBuffer c, VkEvent e, VkPipelineStageFlags m) { pod<vkCmdSetEvent>(c, e, m); }
-+	void d_vkCmdBeginQuery(VkCommandBuffer c, VkQueryPool p, uint32_t q, VkQueryControlFlags f) { pod<vkCmdBeginQuery>(c, p, q, f); }
-+	void d_vkCmdEndQuery(VkCommandBuffer c, VkQueryPool p, uint32_t q) { pod<vkCmdEndQuery>(c, p, q); }
-+	void d_vkCmdResetQueryPool(VkCommandBuffer c, VkQueryPool p, uint32_t f, uint32_t n) { pod<vkCmdResetQueryPool>(c, p, f, n); }
-+	void d_vkCmdWriteTimestamp(VkCommandBuffer c, VkPipelineStageFlagBits s, VkQueryPool p, uint32_t q) { pod<vkCmdWriteTimestamp>(c, s, p, q); }
++	void d_vkCmdBindPipeline(VkCommandBuffer c, VkPipelineBindPoint bp, VkPipeline p)
++	{
++		u32 t = k_pipe;
++		if (g.split) [[unlikely]]
++		{
++			const int i = bp == VK_PIPELINE_BIND_POINT_GRAPHICS ? 0 : 1;
++			if (g.l_pipe_c[i] == c && g.l_pipe[i] == p) t |= tag_redundant;
++			g.l_pipe_c[i] = c;
++			g.l_pipe[i] = p;
++		}
++		tag(t);
++		pod<vkCmdBindPipeline>(c, bp, p);
++	}
++	void d_vkCmdSetLineWidth(VkCommandBuffer c, float w) { tag(k_dyn); pod<vkCmdSetLineWidth>(c, w); }
++	void d_vkCmdSetDepthBias(VkCommandBuffer c, float a, float b, float s) { tag(k_dyn); pod<vkCmdSetDepthBias>(c, a, b, s); }
++	void d_vkCmdSetDepthBounds(VkCommandBuffer c, float a, float b) { tag(k_dyn); pod<vkCmdSetDepthBounds>(c, a, b); }
++	void d_vkCmdSetStencilCompareMask(VkCommandBuffer c, VkStencilFaceFlags f, uint32_t m) { tag(k_dyn); pod<vkCmdSetStencilCompareMask>(c, f, m); }
++	void d_vkCmdSetStencilWriteMask(VkCommandBuffer c, VkStencilFaceFlags f, uint32_t m) { tag(k_dyn); pod<vkCmdSetStencilWriteMask>(c, f, m); }
++	void d_vkCmdSetStencilReference(VkCommandBuffer c, VkStencilFaceFlags f, uint32_t m) { tag(k_dyn); pod<vkCmdSetStencilReference>(c, f, m); }
++	void d_vkCmdBindIndexBuffer(VkCommandBuffer c, VkBuffer b, VkDeviceSize o, VkIndexType t)
++	{
++		u32 tg = k_ib;
++		if (g.split) [[unlikely]]
++		{
++			if (g.l_ib_c == c && g.l_ib == b && g.l_ib_o == o && g.l_ib_t == t) tg |= tag_redundant;
++			g.l_ib_c = c;
++			g.l_ib = b;
++			g.l_ib_o = o;
++			g.l_ib_t = t;
++		}
++		tag(tg);
++		pod<vkCmdBindIndexBuffer>(c, b, o, t);
++	}
++	void d_vkCmdDraw(VkCommandBuffer c, uint32_t vc, uint32_t ic, uint32_t fv, uint32_t fi) { tag(k_draw); pod<vkCmdDraw>(c, vc, ic, fv, fi); }
++	void d_vkCmdDrawIndexed(VkCommandBuffer c, uint32_t xc, uint32_t ic, uint32_t fx, int32_t vo, uint32_t fi) { tag(k_draw_idx); pod<vkCmdDrawIndexed>(c, xc, ic, fx, vo, fi); }
++	void d_vkCmdDispatch(VkCommandBuffer c, uint32_t x, uint32_t y, uint32_t z) { tag(k_dispatch); pod<vkCmdDispatch>(c, x, y, z); }
++	void d_vkCmdFillBuffer(VkCommandBuffer c, VkBuffer b, VkDeviceSize o, VkDeviceSize sz, uint32_t v) { tag(k_xfer); pod<vkCmdFillBuffer>(c, b, o, sz, v); }
++	void d_vkCmdSetEvent(VkCommandBuffer c, VkEvent e, VkPipelineStageFlags m) { tag(k_sync); pod<vkCmdSetEvent>(c, e, m); }
++	void d_vkCmdBeginQuery(VkCommandBuffer c, VkQueryPool p, uint32_t q, VkQueryControlFlags f) { tag(k_query); pod<vkCmdBeginQuery>(c, p, q, f); }
++	void d_vkCmdEndQuery(VkCommandBuffer c, VkQueryPool p, uint32_t q) { tag(k_query); pod<vkCmdEndQuery>(c, p, q); }
++	void d_vkCmdResetQueryPool(VkCommandBuffer c, VkQueryPool p, uint32_t f, uint32_t n) { tag(k_query); pod<vkCmdResetQueryPool>(c, p, f, n); }
++	void d_vkCmdWriteTimestamp(VkCommandBuffer c, VkPipelineStageFlagBits s, VkQueryPool p, uint32_t q) { tag(k_query); pod<vkCmdWriteTimestamp>(c, s, p, q); }
 +	void d_vkCmdCopyQueryPoolResults(VkCommandBuffer c, VkQueryPool p, uint32_t f, uint32_t n, VkBuffer b, VkDeviceSize o, VkDeviceSize st, VkQueryResultFlags fl)
 +	{
++		tag(k_query);
 +		pod<vkCmdCopyQueryPoolResults>(c, p, f, n, b, o, st, fl);
 +	}
-+	void d_vkCmdEndRenderPass(VkCommandBuffer c) { pod<vkCmdEndRenderPass>(c); }
-+	void d__vkCmdEndConditionalRenderingEXT(VkCommandBuffer c) { pod<x_end_cond>(c); }
++	void d_vkCmdEndRenderPass(VkCommandBuffer c) { tag(k_rp_end); pod<vkCmdEndRenderPass>(c); }
++	void d__vkCmdEndConditionalRenderingEXT(VkCommandBuffer c) { tag(k_query); pod<x_end_cond>(c); }
 +
 +	// R2PORT: R2_PIPE_DYN_STATE
 +	void eds_apply(VkCommandBuffer c, const eds_state& s)
@@ -54184,11 +54392,12 @@ index 0000000..7acb322
 +		_vkCmdSetStencilOpEXT(c, VK_STENCIL_FACE_BACK_BIT, static_cast<VkStencilOp>(s.b_fail), static_cast<VkStencilOp>(s.b_pass),
 +			static_cast<VkStencilOp>(s.b_zfail), static_cast<VkCompareOp>(s.b_cmp));
 +	}
-+	void d_eds_apply(VkCommandBuffer c, const eds_state& s) { pod<x_eds>(c, s); }
++	void d_eds_apply(VkCommandBuffer c, const eds_state& s) { tag(k_eds); pod<x_eds>(c, s); }
 +
 +	void d_vkCmdSetViewport(VkCommandBuffer c, uint32_t f, uint32_t n, const VkViewport* v)
 +	{
 +		struct P { VkCommandBuffer c; uint32_t f, n; const VkViewport* v; };
++		tag(k_dyn);
 +		packet<P> pk(bytes(v, n), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdSetViewport(p->c, p->f, p->n, p->v); });
 +		if (!pk) { fallback(); return vkCmdSetViewport(c, f, n, v); }
 +		*pk.args = { c, f, n, pk.copy(v, n) };
@@ -54197,6 +54406,7 @@ index 0000000..7acb322
 +	void d_vkCmdSetScissor(VkCommandBuffer c, uint32_t f, uint32_t n, const VkRect2D* r)
 +	{
 +		struct P { VkCommandBuffer c; uint32_t f, n; const VkRect2D* r; };
++		tag(k_dyn);
 +		packet<P> pk(bytes(r, n), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdSetScissor(p->c, p->f, p->n, p->r); });
 +		if (!pk) { fallback(); return vkCmdSetScissor(c, f, n, r); }
 +		*pk.args = { c, f, n, pk.copy(r, n) };
@@ -54205,6 +54415,7 @@ index 0000000..7acb322
 +	void d_vkCmdSetBlendConstants(VkCommandBuffer c, const float k[4])
 +	{
 +		struct P { VkCommandBuffer c; float k[4]; };
++		tag(k_dyn);
 +		packet<P> pk(0, [](const void* d) { auto p = static_cast<const P*>(d); vkCmdSetBlendConstants(p->c, p->k); });
 +		if (!pk) { fallback(); return vkCmdSetBlendConstants(c, k); }
 +		pk.args->c = c;
@@ -54214,6 +54425,7 @@ index 0000000..7acb322
 +	void d_vkCmdBindDescriptorSets(VkCommandBuffer c, VkPipelineBindPoint bp, VkPipelineLayout l, uint32_t f, uint32_t n, const VkDescriptorSet* s, uint32_t dn, const uint32_t* dyn)
 +	{
 +		struct P { VkCommandBuffer c; VkPipelineBindPoint bp; VkPipelineLayout l; uint32_t f, n; const VkDescriptorSet* s; uint32_t dn; const uint32_t* dyn; };
++		tag(k_bind_sets);
 +		packet<P> pk(bytes(s, n) + bytes(dyn, dn), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdBindDescriptorSets(p->c, p->bp, p->l, p->f, p->n, p->s, p->dn, p->dyn); });
 +		if (!pk) { fallback(); return vkCmdBindDescriptorSets(c, bp, l, f, n, s, dn, dyn); }
 +		*pk.args = { c, bp, l, f, n, pk.copy(s, n), dn, pk.copy(dyn, dn) };
@@ -54222,6 +54434,17 @@ index 0000000..7acb322
 +	void d_vkCmdBindVertexBuffers(VkCommandBuffer c, uint32_t f, uint32_t n, const VkBuffer* b, const VkDeviceSize* o)
 +	{
 +		struct P { VkCommandBuffer c; uint32_t f, n; const VkBuffer* b; const VkDeviceSize* o; };
++		u32 tg = k_vb;
++		if (g.split) [[unlikely]]
++		{
++			// Single-binding calls only (the only form RPCS3 records)
++			if (n == 1 && b && o && g.l_vb_c == c && g.l_vb_f == f && g.l_vb == b[0] && g.l_vb_o == o[0]) tg |= tag_redundant;
++			g.l_vb_c = n == 1 && b && o ? c : VK_NULL_HANDLE;
++			g.l_vb_f = f;
++			g.l_vb = b && n ? b[0] : VK_NULL_HANDLE;
++			g.l_vb_o = o && n ? o[0] : 0;
++		}
++		tag(tg);
 +		packet<P> pk(bytes(b, n) + bytes(o, n), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdBindVertexBuffers(p->c, p->f, p->n, p->b, p->o); });
 +		if (!pk) { fallback(); return vkCmdBindVertexBuffers(c, f, n, b, o); }
 +		*pk.args = { c, f, n, pk.copy(b, n), pk.copy(o, n) };
@@ -54230,6 +54453,7 @@ index 0000000..7acb322
 +	void d_vkCmdCopyBuffer(VkCommandBuffer c, VkBuffer s, VkBuffer dst, uint32_t n, const VkBufferCopy* r)
 +	{
 +		struct P { VkCommandBuffer c; VkBuffer s, d; uint32_t n; const VkBufferCopy* r; };
++		tag(k_xfer);
 +		packet<P> pk(bytes(r, n), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdCopyBuffer(p->c, p->s, p->d, p->n, p->r); });
 +		if (!pk) { fallback(); return vkCmdCopyBuffer(c, s, dst, n, r); }
 +		*pk.args = { c, s, dst, n, pk.copy(r, n) };
@@ -54238,6 +54462,7 @@ index 0000000..7acb322
 +	void d_vkCmdCopyImage(VkCommandBuffer c, VkImage s, VkImageLayout sl, VkImage dst, VkImageLayout dl, uint32_t n, const VkImageCopy* r)
 +	{
 +		struct P { VkCommandBuffer c; VkImage s; VkImageLayout sl; VkImage d; VkImageLayout dl; uint32_t n; const VkImageCopy* r; };
++		tag(k_xfer);
 +		packet<P> pk(bytes(r, n), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdCopyImage(p->c, p->s, p->sl, p->d, p->dl, p->n, p->r); });
 +		if (!pk) { fallback(); return vkCmdCopyImage(c, s, sl, dst, dl, n, r); }
 +		*pk.args = { c, s, sl, dst, dl, n, pk.copy(r, n) };
@@ -54246,6 +54471,7 @@ index 0000000..7acb322
 +	void d_vkCmdBlitImage(VkCommandBuffer c, VkImage s, VkImageLayout sl, VkImage dst, VkImageLayout dl, uint32_t n, const VkImageBlit* r, VkFilter flt)
 +	{
 +		struct P { VkCommandBuffer c; VkImage s; VkImageLayout sl; VkImage d; VkImageLayout dl; uint32_t n; const VkImageBlit* r; VkFilter f; };
++		tag(k_xfer);
 +		packet<P> pk(bytes(r, n), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdBlitImage(p->c, p->s, p->sl, p->d, p->dl, p->n, p->r, p->f); });
 +		if (!pk) { fallback(); return vkCmdBlitImage(c, s, sl, dst, dl, n, r, flt); }
 +		*pk.args = { c, s, sl, dst, dl, n, pk.copy(r, n), flt };
@@ -54254,6 +54480,7 @@ index 0000000..7acb322
 +	void d_vkCmdCopyBufferToImage(VkCommandBuffer c, VkBuffer s, VkImage dst, VkImageLayout dl, uint32_t n, const VkBufferImageCopy* r)
 +	{
 +		struct P { VkCommandBuffer c; VkBuffer s; VkImage d; VkImageLayout dl; uint32_t n; const VkBufferImageCopy* r; };
++		tag(k_xfer);
 +		packet<P> pk(bytes(r, n), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdCopyBufferToImage(p->c, p->s, p->d, p->dl, p->n, p->r); });
 +		if (!pk) { fallback(); return vkCmdCopyBufferToImage(c, s, dst, dl, n, r); }
 +		*pk.args = { c, s, dst, dl, n, pk.copy(r, n) };
@@ -54262,6 +54489,7 @@ index 0000000..7acb322
 +	void d_vkCmdCopyImageToBuffer(VkCommandBuffer c, VkImage s, VkImageLayout sl, VkBuffer dst, uint32_t n, const VkBufferImageCopy* r)
 +	{
 +		struct P { VkCommandBuffer c; VkImage s; VkImageLayout sl; VkBuffer d; uint32_t n; const VkBufferImageCopy* r; };
++		tag(k_xfer);
 +		packet<P> pk(bytes(r, n), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdCopyImageToBuffer(p->c, p->s, p->sl, p->d, p->n, p->r); });
 +		if (!pk) { fallback(); return vkCmdCopyImageToBuffer(c, s, sl, dst, n, r); }
 +		*pk.args = { c, s, sl, dst, n, pk.copy(r, n) };
@@ -54270,6 +54498,7 @@ index 0000000..7acb322
 +	void d_vkCmdUpdateBuffer(VkCommandBuffer c, VkBuffer b, VkDeviceSize o, VkDeviceSize sz, const void* data)
 +	{
 +		struct P { VkCommandBuffer c; VkBuffer b; VkDeviceSize o, sz; const void* p; };
++		tag(k_xfer);
 +		packet<P> pk(align16(static_cast<size_t>(sz)), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdUpdateBuffer(p->c, p->b, p->o, p->sz, p->p); });
 +		if (!pk) { fallback(); return vkCmdUpdateBuffer(c, b, o, sz, data); }
 +		*pk.args = { c, b, o, sz, pk.copy_bytes(data, static_cast<size_t>(sz)) };
@@ -54278,6 +54507,7 @@ index 0000000..7acb322
 +	void d_vkCmdClearColorImage(VkCommandBuffer c, VkImage i, VkImageLayout l, const VkClearColorValue* v, uint32_t n, const VkImageSubresourceRange* r)
 +	{
 +		struct P { VkCommandBuffer c; VkImage i; VkImageLayout l; const VkClearColorValue* v; uint32_t n; const VkImageSubresourceRange* r; };
++		tag(k_xfer);
 +		packet<P> pk(bytes(v, 1) + bytes(r, n), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdClearColorImage(p->c, p->i, p->l, p->v, p->n, p->r); });
 +		if (!pk) { fallback(); return vkCmdClearColorImage(c, i, l, v, n, r); }
 +		*pk.args = { c, i, l, pk.copy(v, 1), n, pk.copy(r, n) };
@@ -54286,6 +54516,7 @@ index 0000000..7acb322
 +	void d_vkCmdClearDepthStencilImage(VkCommandBuffer c, VkImage i, VkImageLayout l, const VkClearDepthStencilValue* v, uint32_t n, const VkImageSubresourceRange* r)
 +	{
 +		struct P { VkCommandBuffer c; VkImage i; VkImageLayout l; const VkClearDepthStencilValue* v; uint32_t n; const VkImageSubresourceRange* r; };
++		tag(k_xfer);
 +		packet<P> pk(bytes(v, 1) + bytes(r, n), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdClearDepthStencilImage(p->c, p->i, p->l, p->v, p->n, p->r); });
 +		if (!pk) { fallback(); return vkCmdClearDepthStencilImage(c, i, l, v, n, r); }
 +		*pk.args = { c, i, l, pk.copy(v, 1), n, pk.copy(r, n) };
@@ -54294,6 +54525,7 @@ index 0000000..7acb322
 +	void d_vkCmdClearAttachments(VkCommandBuffer c, uint32_t an, const VkClearAttachment* a, uint32_t rn, const VkClearRect* r)
 +	{
 +		struct P { VkCommandBuffer c; uint32_t an; const VkClearAttachment* a; uint32_t rn; const VkClearRect* r; };
++		tag(k_xfer);
 +		packet<P> pk(bytes(a, an) + bytes(r, rn), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdClearAttachments(p->c, p->an, p->a, p->rn, p->r); });
 +		if (!pk) { fallback(); return vkCmdClearAttachments(c, an, a, rn, r); }
 +		*pk.args = { c, an, pk.copy(a, an), rn, pk.copy(r, rn) };
@@ -54308,6 +54540,7 @@ index 0000000..7acb322
 +			uint32_t mn; const VkMemoryBarrier* m; uint32_t bn; const VkBufferMemoryBarrier* b; uint32_t in; const VkImageMemoryBarrier* i;
 +		};
 +		if (!chain_free(m, mn) || !chain_free(b, bn) || !chain_free(i, in)) { fallback(); return vkCmdWaitEvents(c, en, e, s, dst, mn, m, bn, b, in, i); }
++		tag(k_sync);
 +		packet<P> pk(bytes(e, en) + bytes(m, mn) + bytes(b, bn) + bytes(i, in), [](const void* d)
 +		{
 +			auto p = static_cast<const P*>(d);
@@ -54326,6 +54559,7 @@ index 0000000..7acb322
 +			uint32_t mn; const VkMemoryBarrier* m; uint32_t bn; const VkBufferMemoryBarrier* b; uint32_t in; const VkImageMemoryBarrier* i;
 +		};
 +		if (!chain_free(m, mn) || !chain_free(b, bn) || !chain_free(i, in)) { fallback(); return vkCmdPipelineBarrier(c, s, dst, f, mn, m, bn, b, in, i); }
++		tag(k_sync);
 +		packet<P> pk(bytes(m, mn) + bytes(b, bn) + bytes(i, in), [](const void* d)
 +		{
 +			auto p = static_cast<const P*>(d);
@@ -54338,6 +54572,7 @@ index 0000000..7acb322
 +	void d_vkCmdPushConstants(VkCommandBuffer c, VkPipelineLayout l, VkShaderStageFlags s, uint32_t o, uint32_t sz, const void* v)
 +	{
 +		struct P { VkCommandBuffer c; VkPipelineLayout l; VkShaderStageFlags s; uint32_t o, sz; const void* v; };
++		tag(k_pc);
 +		packet<P> pk(align16(sz), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdPushConstants(p->c, p->l, p->s, p->o, p->sz, p->v); });
 +		if (!pk) { fallback(); return vkCmdPushConstants(c, l, s, o, sz, v); }
 +		*pk.args = { c, l, s, o, sz, pk.copy_bytes(v, sz) };
@@ -54347,6 +54582,7 @@ index 0000000..7acb322
 +	{
 +		struct P { VkCommandBuffer c; VkRenderPassBeginInfo i; VkSubpassContents s; };
 +		if (info->pNext) { fallback(); return vkCmdBeginRenderPass(c, info, s); }
++		tag(k_rp_begin);
 +		packet<P> pk(bytes(info->pClearValues, info->clearValueCount), [](const void* d) { auto p = static_cast<const P*>(d); vkCmdBeginRenderPass(p->c, &p->i, p->s); });
 +		if (!pk) { fallback(); return vkCmdBeginRenderPass(c, info, s); }
 +		pk.args->c = c;
@@ -54360,6 +54596,7 @@ index 0000000..7acb322
 +		struct P { VkDevice dev; uint32_t wn; const VkWriteDescriptorSet* w; uint32_t cn; const VkCopyDescriptorSet* cp; };
 +		const size_t wb = writes_bytes(w, wn);
 +		if (wb == SIZE_MAX || !chain_free(cp, cn)) { fallback(); return vkUpdateDescriptorSets(dev, wn, w, cn, cp); }
++		tag(k_upd_sets);
 +		packet<P> pk(wb + bytes(cp, cn), [](const void* d) { auto p = static_cast<const P*>(d); vkUpdateDescriptorSets(p->dev, p->wn, p->w, p->cn, p->cp); });
 +		if (!pk) { fallback(); return vkUpdateDescriptorSets(dev, wn, w, cn, cp); }
 +		pk.args->dev = dev;
@@ -54373,6 +54610,7 @@ index 0000000..7acb322
 +	{
 +		struct P { VkCommandBuffer c; VkConditionalRenderingBeginInfoEXT i; };
 +		if (i->pNext) { fallback(); return _vkCmdBeginConditionalRenderingEXT(c, i); }
++		tag(k_query);
 +		packet<P> pk(0, [](const void* d) { auto p = static_cast<const P*>(d); _vkCmdBeginConditionalRenderingEXT(p->c, &p->i); });
 +		if (!pk) { fallback(); return _vkCmdBeginConditionalRenderingEXT(c, i); }
 +		pk.args->c = c;
@@ -54390,6 +54628,7 @@ index 0000000..7acb322
 +	{
 +		struct P { VkCommandBuffer c; VkEvent e; VkDependencyInfo dep; };
 +		if (!dep_ok(*dep)) { fallback(); return _vkCmdSetEvent2KHR(c, e, dep); }
++		tag(k_sync);
 +		packet<P> pk(dep_bytes(*dep), [](const void* d) { auto p = static_cast<const P*>(d); _vkCmdSetEvent2KHR(p->c, p->e, &p->dep); });
 +		if (!pk) { fallback(); return _vkCmdSetEvent2KHR(c, e, dep); }
 +		pk.args->c = c;
@@ -54406,6 +54645,7 @@ index 0000000..7acb322
 +			if (!dep_ok(dep[k])) { fallback(); return _vkCmdWaitEvents2KHR(c, n, e, dep); }
 +			extra += dep_bytes(dep[k]);
 +		}
++		tag(k_sync);
 +		packet<P> pk(extra, [](const void* d) { auto p = static_cast<const P*>(d); _vkCmdWaitEvents2KHR(p->c, p->n, p->e, p->dep); });
 +		if (!pk) { fallback(); return _vkCmdWaitEvents2KHR(c, n, e, dep); }
 +		pk.args->c = c;
@@ -54422,6 +54662,7 @@ index 0000000..7acb322
 +	{
 +		struct P { VkCommandBuffer c; VkDependencyInfo dep; };
 +		if (!dep_ok(*dep)) { fallback(); return _vkCmdPipelineBarrier2KHR(c, dep); }
++		tag(k_sync);
 +		packet<P> pk(dep_bytes(*dep), [](const void* d) { auto p = static_cast<const P*>(d); _vkCmdPipelineBarrier2KHR(p->c, &p->dep); });
 +		if (!pk) { fallback(); return _vkCmdPipelineBarrier2KHR(c, dep); }
 +		pk.args->c = c;
@@ -54432,6 +54673,7 @@ index 0000000..7acb322
 +	{
 +		struct P { VkCommandBuffer c; uint32_t n; const VkMultiDrawInfoEXT* info; uint32_t ic, fi, st; };
 +		const size_t sz = (info && n) ? static_cast<size_t>(n - 1) * st + sizeof(VkMultiDrawInfoEXT) : 0;
++		tag(k_draw_multi);
 +		packet<P> pk(align16(sz), [](const void* d) { auto p = static_cast<const P*>(d); _vkCmdDrawMultiEXT(p->c, p->n, p->info, p->ic, p->fi, p->st); });
 +		if (!pk) { fallback(); return _vkCmdDrawMultiEXT(c, n, info, ic, fi, st); }
 +		*pk.args = { c, n, static_cast<const VkMultiDrawInfoEXT*>(pk.copy_bytes(info, sz)), ic, fi, st };
@@ -54441,6 +54683,7 @@ index 0000000..7acb322
 +	{
 +		struct P { VkCommandBuffer c; uint32_t n; const VkMultiDrawIndexedInfoEXT* info; uint32_t ic, fi, st; const int32_t* vo; };
 +		const size_t sz = (info && n) ? static_cast<size_t>(n - 1) * st + sizeof(VkMultiDrawIndexedInfoEXT) : 0;
++		tag(k_draw_multi);
 +		packet<P> pk(align16(sz) + bytes(vo, 1), [](const void* d)
 +		{
 +			auto p = static_cast<const P*>(d);
@@ -54454,7 +54697,15 @@ index 0000000..7acb322
 +	{
 +		struct P { VkCommandBuffer c; VkPipelineBindPoint bp; VkPipelineLayout l; uint32_t s, n; const VkWriteDescriptorSet* w; };
 +		const size_t wb = writes_bytes(w, n);
-+		if (wb == SIZE_MAX) { fallback(); return _vkCmdPushDescriptorSetKHR(c, bp, l, s, n, w); }
++		if (wb == SIZE_MAX) { g.next_push = -1; fallback(); return _vkCmdPushDescriptorSetKHR(c, bp, l, s, n, w); }
++		{
++			// push-full / push-delta / push-objmv from r2_push / r2_repush (note_push), anything else push-other
++			u32 desc = 0;
++			for (u32 i = 0; i < n; i++) desc += w[i].descriptorCount;
++			const int np = g.next_push;
++			g.next_push = -1;
++			tag((np == 0 ? k_push_full : np == 1 ? k_push_delta : np == 3 ? k_push_re : k_push_other) | (std::min<u32>(desc, 0x7fff) << 16));
++		}
 +		packet<P> pk(wb, [](const void* d) { auto p = static_cast<const P*>(d); _vkCmdPushDescriptorSetKHR(p->c, p->bp, p->l, p->s, p->n, p->w); });
 +		if (!pk) { fallback(); return _vkCmdPushDescriptorSetKHR(c, bp, l, s, n, w); }
 +		pk.args->c = c;
@@ -54467,10 +54718,10 @@ index 0000000..7acb322
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKRecordThread.h b/rpcs3/Emu/RSX/VK/VKRecordThread.h
 new file mode 100644
-index 0000000..5103477
+index 0000000..a5f68b2
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKRecordThread.h
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,277 @@
 +#pragma once
 +// R3PORT: RSX_RECORD_THREAD. Vulkan command recording moved off rsx::thread.
 +//
@@ -54549,6 +54800,9 @@ index 0000000..5103477
 +	void stop();
 +	// Called once per flip by the producer: stats window
 +	void on_flip();
++	// R2PORT record split (diag, R2_RSX_PROF / RSX_RECORD_SPLIT): what the next push descriptor call records
++	// (0 full, 1 delta, 2 nothing dirty: no call follows, 3 objmv re-push) and how many slots it writes
++	void note_push(int what, uint32_t n);
 +
 +	// Drain, then record directly on this thread until the scope ends (foreign recorders)
 +	struct direct_scope
