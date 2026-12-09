@@ -838,8 +838,20 @@
      "void func_001721C8(ppu_context* ctx) {"
     ],
     "add": [
+     "extern \"C\" double r2_lod_fov(uint32_t view, double fov);   /* R2: LOD scale ignores the port's FOV widening (r2_patches.cpp, R2_FOV_LOD_FIX) */",
      "extern \"C\" double r2_lod_scale(void);   /* R2: LOD distance multiplier (r2_patches.cpp) */",
      "void func_001721C8(ppu_context* ctx) {"
+    ]
+   },
+   {
+    "at": 213,
+    "ctx": "        ctx->fpr[1] = ppu_frsp(ctx->fpr[9]);",
+    "rm": [
+     "        ctx->lr = R_lr = 0x00172444; func_00652A60(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;"
+    ],
+    "add": [
+     "        ctx->fpr[2] = r2_lod_fov((uint32_t)R_5, ctx->fpr[2]);   /* R2: unwidened FOV for the LOD scale (R2_FOV_LOD_FIX) */",
+     "        ctx->lr = R_lr = 0x00172444; func_00652A60(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;"
     ]
    },
    {
@@ -1438,6 +1450,65 @@
      "        func_002C3054_body(ctx);",
      "}",
      "static void func_002C3054_body(ppu_context* ctx) {"
+    ]
+   }
+  ],
+  "func_0064E02C": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_0064E02C(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" double r2_lod_fov(uint32_t view, double fov);   /* R2: LOD scale ignores the port's FOV widening (r2_patches.cpp, R2_FOV_LOD_FIX) */",
+     "void func_0064E02C(ppu_context* ctx) {"
+    ]
+   },
+   {
+    "at": 232,
+    "ctx": "        ctx->fpr[1] = ppu_frsp(ctx->fpr[4]);",
+    "rm": [
+     "        ctx->lr = R_lr = 0x0064E2D8; func_00652A60(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;"
+    ],
+    "add": [
+     "        ctx->fpr[2] = r2_lod_fov((uint32_t)R_9, ctx->fpr[2]);   /* R2: unwidened FOV for the LOD scale (R2_FOV_LOD_FIX) */",
+     "        ctx->lr = R_lr = 0x0064E2D8; func_00652A60(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;"
+    ]
+   }
+  ],
+  "func_0065EA4C": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_0065EA4C(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" double r2_lod_fov(uint32_t view, double fov);   /* R2: LOD scale ignores the port's FOV widening (r2_patches.cpp, R2_FOV_LOD_FIX) */",
+     "void func_0065EA4C(ppu_context* ctx) {"
+    ]
+   },
+   {
+    "at": 138,
+    "ctx": "        { uint32_t tmp = vm_read32(R_10 + 0x10); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[2] = ftmp; }",
+    "rm": [
+     "        ctx->lr = R_lr = 0x0065EBF0; func_00652A60(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;"
+    ],
+    "add": [
+     "        ctx->fpr[2] = r2_lod_fov((uint32_t)R_10, ctx->fpr[2]);   /* R2: unwidened FOV for the LOD scale (R2_FOV_LOD_FIX) */",
+     "        ctx->lr = R_lr = 0x0065EBF0; func_00652A60(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;"
+    ]
+   },
+   {
+    "at": 381,
+    "ctx": "        ctx->fpr[1] = ppu_frsp(ctx->fpr[31]);",
+    "rm": [
+     "        ctx->lr = R_lr = 0x0065EF80; func_00652A60(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;"
+    ],
+    "add": [
+     "        ctx->fpr[2] = r2_lod_fov((uint32_t)R_10, ctx->fpr[2]);   /* R2: unwidened FOV for the LOD scale (R2_FOV_LOD_FIX) */",
+     "        ctx->lr = R_lr = 0x0065EF80; func_00652A60(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;"
     ]
    }
   ]

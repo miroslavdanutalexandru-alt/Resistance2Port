@@ -273,6 +273,7 @@ extern "C" uint32_t r2_timing_frames(uint32_t n, uint32_t maxv)
  *            =auto       follow the game window's client area (live)
  *            =21:9 | 32:9 | <w>:<h> | <w>x<h> | <float>   fixed */
 #include <cmath>
+#include <mutex>
 extern "C" void* g_kbm_hwnd;   /* the game window (rsx backends) */
 extern "C" __declspec(dllimport) int __stdcall GetClientRect(void* hwnd, long* rect);
 extern "C" __declspec(dllimport) unsigned long long __stdcall GetTickCount64(void);
@@ -407,7 +408,80 @@ static bool viewmodel_frustum(const ppu_context* ctx)
     return lr == 0x00712A28u || lr == 0x00712B4Cu || lr == 0x007132B8u;
 }
 
+/* R2_FOV_LOD_FIX (default on; 0 = old): widening a scene frustum (Hor+ ultrawide,
+ * safe-mode Extended FOV) must not move the LOD switches nearer. The setters store
+ * the full horizontal FOV at frustum+0x10, and the LOD projection scale
+ * func_00652A60(view+0x30 width, view+0x10 FOV) reads it from the same struct
+ * (func_001721C8, func_0064E02C, func_0065EA4C x2). The culling reads that frustum
+ * too, so the stored FOV stays widened; only those four LOD calls get the FOV the
+ * game asked for (hooks in tools/hooks/r2.json), as PORT_FOV's port_fov_lod_fix
+ * does in R1. Each record keeps the horizontal tangent ratio of one widened
+ * frustum; it is used when the struct still holds that frustum (near plane and
+ * aspect unchanged), or when a copy of it does (same near, aspect and widened FOV). */
+struct fov_lod_rec { uint32_t ptr, near_bits, aspect_bits; double ratio, fov_w; };
+static fov_lod_rec g_fov_lod[16];
+static std::mutex g_fov_lod_mx;
+
+static bool fov_lod_on(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        on = env_flag("R2_FOV_LOD_FIX") != 0;
+        fprintf(stderr, "[patch] LOD distances ignore the port's FOV widening (R2_FOV_LOD_FIX): %s\n", on ? "on" : "off");
+    }
+    return on != 0;
+}
+
+static void fov_lod_record(uint32_t ptr, double near_, double ratio, double aspect, double fov_w)
+{
+    std::lock_guard<std::mutex> lk(g_fov_lod_mx);
+    fov_lod_rec* slot = nullptr;
+    for (auto& r : g_fov_lod) if (r.ptr == ptr) { slot = &r; break; }
+    if (fabs(ratio - 1.0) < 1e-5) { if (slot) slot->ptr = 0; return; }
+    if (!slot) for (auto& r : g_fov_lod) if (!r.ptr) { slot = &r; break; }
+    if (!slot) { static unsigned rr; slot = &g_fov_lod[rr++ & 15]; }
+    *slot = { ptr, f2u((float)near_), f2u((float)aspect), ratio, fov_w };
+}
+
+extern "C" double r2_lod_fov(uint32_t view, double fov)
+{
+    if (!fov_lod_on() || !(fov > 0.0 && fov < 3.1)) return fov;
+    double ratio = 0.0;
+    {
+        std::lock_guard<std::mutex> lk(g_fov_lod_mx);
+        const uint32_t nb = vm_read32(view), ab = vm_read32(view + 0x0Cu);
+        for (const auto& r : g_fov_lod)
+            if (r.ptr && r.ptr == view) {
+                if (nb == r.near_bits && ab == r.aspect_bits) ratio = r.ratio;
+                break;
+            }
+        if (ratio == 0.0)
+            for (const auto& r : g_fov_lod)
+                if (r.ptr && nb == r.near_bits && ab == r.aspect_bits && fabs(fov - r.fov_w) < 2e-3) { ratio = r.ratio; break; }
+    }
+    if (!(ratio > 1.0 / 20.0 && ratio < 20.0)) return fov;
+    return (double)(float)(2.0 * atan(tan(fov * 0.5) / ratio));
+}
+
+static void frustum_aspect_body(ppu_context* ctx, int hfov);
+
 extern "C" void r2_frustum_aspect(ppu_context* ctx, int hfov)
+{
+    const double fov0 = ctx->fpr[3], a0 = ctx->fpr[4];
+    frustum_aspect_body(ctx, hfov);
+    if (!fov_lod_on()) return;
+    double ratio = 1.0, fov_w = 0.0;
+    const double fov1 = ctx->fpr[3], a1 = ctx->fpr[4];
+    if ((fov1 != fov0 || a1 != a0) && fov0 > 1.0 && fov0 < 170.0 && fov1 > 1.0 && fov1 < 170.0) {
+        /* tan of the horizontal half-FOV: hfov setter tan(f/2), vfov setter tan(f/2) * aspect */
+        const double d2r = 3.14159265358979323846 / 360.0;
+        const double t0 = tan(fov0 * d2r) * (hfov ? 1.0 : a0), t1 = tan(fov1 * d2r) * (hfov ? 1.0 : a1);
+        if (t0 > 0.0 && t1 > 0.0) { ratio = t1 / t0; fov_w = 2.0 * atan(t1); }
+    }
+    fov_lod_record((uint32_t)ctx->gpr[3], ctx->fpr[1], ratio, a1, fov_w);
+}
+
+static void frustum_aspect_body(ppu_context* ctx, int hfov)
 {
     const double a = ctx->fpr[4];
     if (!(a > 1.70 && a < 1.86)) return;   /* only the 16:9 scene frustums */
