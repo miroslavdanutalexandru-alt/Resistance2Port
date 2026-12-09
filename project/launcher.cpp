@@ -845,6 +845,12 @@ static void register_testing_options()
                "does not sleep out its timer (up to ~0.5 ms per wait). Off: the waits wake on their timer only (old "
                "behaviour).",
                "R2_LABEL_KICK", { {"On  (fix)", ""}, {"Off  (old behaviour)", "0"} }, 0);
+    // VKR2Upscaler.cpp om_cpu_scope: objmv CPU-time counter only read when printed (RSX_AA_QUIET_TIMERS)
+    add_option(SEC_PC, "t_quiet_timers", "Fewer clock reads per draw with DLSS/FSR  (performance)",
+               "With DLSS / FSR / XeSS and object motion on, the renderer read the clock twice for every moving-object "
+               "draw to fill a time counter that is only shown in diagnostic logs. On: the clock is only read when "
+               "those logs are on. Same picture; slightly less work per frame. Off: read on every draw (old).",
+               "RSX_AA_QUIET_TIMERS", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp jd_has / ps_add: cached jittered-content lookups in the DLSS/FSR draw hooks (R2_AA_HOOK_FAST)
     add_option(SEC_PC, "t_aahookfast", "Cheaper DLSS/FSR work per draw  (performance, test)",
                "With DLSS / FSR / XeSS on, every draw asks whether the images it reads or tests against hold jittered "

@@ -36263,10 +36263,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..d40b5e1
+index 0000000..5a62989
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13765 @@
+@@ -0,0 +1,13774 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -42485,11 +42485,20 @@ index 0000000..d40b5e1
 +		g_hko.pre_ns += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
 +	}
 +
++	// RSX_AA_QUIET_TIMERS (default 1; 0 = old: always timed): the objmv CPU counter is only printed by the summary lines
++	// (PORT_DIAG=1 / RSX_AA_DEBUG=1) and RSX_DLSS_OBJMV_LOG, so the two clock reads per objmv draw are skipped otherwise
++	bool om_cpu_timed()
++	{
++		static const bool on = [] { const char* v = std::getenv("RSX_AA_QUIET_TIMERS"); return (v && *v == '0') || r2log_diag() || r2cfg().om_log != 0; }();
++		return on;
++	}
++
 +	// Adds the render-thread time of a scope to the objmv CPU counter
 +	struct om_cpu_scope
 +	{
-+		const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-+		~om_cpu_scope() { g_om2.cpu_ns += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()); }
++		const bool on = om_cpu_timed();
++		const std::chrono::steady_clock::time_point t0 = on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
++		~om_cpu_scope() { if (on) g_om2.cpu_ns += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()); }
 +	};
 +
 +	// RSX_AA_OBJMV_DEFER_HIST: after om_defer_finish. Late starts get the history copy the inline path would have made:
