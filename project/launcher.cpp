@@ -476,6 +476,13 @@ static void register_testing_options()
                "one copy already under way. Same data, same picture. Off: always wait for the helper, as before. "
                "Does nothing with Renderer helper threads Off.",
                "RSX_SPLIT2_STEAL", on_off0, 0, {}, "rpcs3");
+    // RSXDrawCommands.cpp analyse_inputs_interleaved: RSX_VTX_LAYOUT_MEMO (keep the vertex stream grouping while its registers are unchanged)
+    add_option(SEC_PC, "t_vtxlayoutmemo", "Reuse the vertex stream layout between draws  (performance, test)",
+               "Before every draw the renderer works out again how the game's vertex streams are packed together, "
+               "even when the game draws with exactly the same streams as the draw before. On: it keeps the previous "
+               "answer while every setting it is worked out from is unchanged. Same data, same picture. Validate: also "
+               "works it out again and reports any difference (for testing). Off: worked out at every draw, as before.",
+               "RSX_VTX_LAYOUT_MEMO", { {"Off  (old behaviour)", ""}, {"On  (faster)", "1"}, {"Validate (test)", "2"} }, 0, {}, "rpcs3");
     // stubs.cpp r2_frame_period: R2_PACE_LATE (no wait for the next slot after a frame later than the locked step)
     add_option(SEC_PC, "t_pace_late", "Steady frame pacing: no extra wait after a very slow frame",
                "With steady frame pacing locked (30 fps at a 60 target), a late frame waited for the next 1/60 s slot. "
