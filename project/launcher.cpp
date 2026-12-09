@@ -468,6 +468,14 @@ static void register_testing_options()
                "until it did: in the Bay area that was up to 40% of the graphics thread's time. On: it does the work "
                "itself in that case (the same work, the same result). Off: it always waits, as before.",
                "RSX_LANE_STEAL", on_off0, 0, {}, "rpcs3");
+    // VKSplit2.h join_slow: RSX_SPLIT2_STEAL (a join copies the transform-constant jobs the stage-2 worker has not started)
+    add_option(SEC_PC, "t_split2steal", "No waiting for the constants helper",
+               "The renderer hands each draw's shader constants to a helper thread to copy, but the game changes them "
+               "again right after almost every draw, so the renderer often sat waiting for the helper to wake up and "
+               "copy. On: the renderer copies whatever the helper has not started yet itself and only waits for the "
+               "one copy already under way. Same data, same picture. Off: always wait for the helper, as before. "
+               "Does nothing with Renderer helper threads Off.",
+               "RSX_SPLIT2_STEAL", on_off0, 0, {}, "rpcs3");
     // stubs.cpp r2_frame_period: R2_PACE_LATE (no wait for the next slot after a frame later than the locked step)
     add_option(SEC_PC, "t_pace_late", "Steady frame pacing: no extra wait after a very slow frame",
                "With steady frame pacing locked (30 fps at a 60 target), a late frame waited for the next 1/60 s slot. "

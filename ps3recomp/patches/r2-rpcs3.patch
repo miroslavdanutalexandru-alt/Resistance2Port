@@ -55125,10 +55125,10 @@ index 19f3ce9..ddbc2d2 100644
  		if (compiler_options & COMPILER_OPT_ENABLE_PACKING)
 diff --git a/rpcs3/Emu/RSX/VK/VKSplit2.h b/rpcs3/Emu/RSX/VK/VKSplit2.h
 new file mode 100644
-index 0000000..4f0f4be
+index 0000000..b0475cb
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKSplit2.h
-@@ -0,0 +1,308 @@
+@@ -0,0 +1,397 @@
 +#pragma once
 +
 +// RSX_SPLIT2 (r11 staged rsx::thread split, stage 2): the transform-constant UBO fill of VKGSRender::load_program_env
@@ -55147,6 +55147,11 @@ index 0000000..4f0f4be
 +//
 +// RSX_SPLIT2=0 (default) off, 1 on, 2 validate (rsx::thread hashes the bytes the inline path would write at the kick,
 +// the worker hashes what it wrote; mismatches are counted and logged). RSX_SPLIT2_SPIN_US: worker spin before sleeping.
++//
++// R2PORT: RSX_SPLIT2_STEAL (default 1, 0 = old; port of R3 4c57262): a join no longer waits for the worker to wake up and copy. Jobs are claimed one by one
++// (CAS on 'claim'); the joining rsx::thread claims and copies every job the worker has not started itself, then waits
++// only for the one the worker may be copying. 'done' stays the contiguous completion mark (per-slot 'fin' flags), so
++// ring-full checks and foreign joins are unchanged. Same bytes, same destinations, same order of visibility before submit.
 +
 +#include <atomic>
 +#include <chrono>
@@ -55200,6 +55205,9 @@ index 0000000..4f0f4be
 +		alignas(64) std::atomic<uint32_t> head{ 0 };
 +		alignas(64) std::atomic<uint32_t> done{ 0 };
 +		alignas(64) std::atomic<uint32_t> sleeping{ 0 };
++		alignas(64) std::atomic<uint32_t> claim{ 0 }; // RSX_SPLIT2_STEAL: next job to start
++		std::atomic<uint32_t> fin[ring_size]{};       // RSX_SPLIT2_STEAL: seq + 1 once job seq is written
++		std::atomic<uint64_t> stolen{ 0 };
 +		std::atomic<uint64_t> work_ns{ 0 }, validated{ 0 }, mismatches{ 0 }, foreign{ 0 }; // foreign: no-op joins from other threads
 +
 +		// rsx::thread only
@@ -55283,8 +55291,82 @@ index 0000000..4f0f4be
 +#endif
 +	}
 +
++	inline bool steal()
++	{
++		static const bool on = [] { const char* e = std::getenv("RSX_SPLIT2_STEAL"); return !(e && *e == '0'); }();
++		return on;
++	}
++
++	inline void validate_job(const job& j)
++	{
++		g_s2.validated.fetch_add(1, std::memory_order_relaxed);
++		if (const uint64_t got = hash_dest(j); got != j.expect && g_s2.mismatches.fetch_add(1, std::memory_order_relaxed) < 16)
++			std::fprintf(stderr, "[split2] WARNING RSX_SPLIT2=2: job %u (%s, %u constants) wrote %016llx, the inline path %016llx\n",
++				j.seq, j.ids ? "relocated" : "full", j.ids ? j.count : 468u, static_cast<unsigned long long>(got),
++				static_cast<unsigned long long>(j.expect));
++	}
++
++	// RSX_SPLIT2_STEAL: run job k (claimed by the caller), mark it finished and advance 'done' over every finished job.
++	// fin store / done CAS / fin load are seq_cst: of two threads finishing neighbouring jobs, at least one sees the other's
++	// flag, so 'done' never stops short of a finished prefix.
++	inline void exec_claimed(uint32_t k, bool validate)
++	{
++		auto& S = g_s2;
++		const job& j = S.ring[k % ring_size];
++		run(j);
++		if (validate) validate_job(j);
++		S.fin[k % ring_size].store(k + 1, std::memory_order_seq_cst);
++		uint32_t d = S.done.load(std::memory_order_seq_cst);
++		while (S.fin[d % ring_size].load(std::memory_order_seq_cst) == d + 1)
++		{
++			if (S.done.compare_exchange_weak(d, d + 1, std::memory_order_seq_cst)) ++d;
++		}
++	}
++
++	inline void worker_main_steal()
++	{
++		auto& S = g_s2;
++		const bool validate = mode() == 2;
++		for (;;)
++		{
++			uint32_t k = S.claim.load(std::memory_order_acquire);
++			uint32_t h = S.head.load(std::memory_order_acquire);
++			auto t0 = std::chrono::steady_clock::now();
++			for (uint32_t n = 1; h == k; ++n)
++			{
++				cpu_pause();
++				k = S.claim.load(std::memory_order_acquire);
++				h = S.head.load(std::memory_order_acquire);
++				if (h != k || (n & 255) || std::chrono::steady_clock::now() - t0 < std::chrono::microseconds(S.spin_us)) continue;
++				S.sleeping.store(1, std::memory_order_seq_cst);
++				h = S.head.load(std::memory_order_seq_cst);
++				if (h == k) S.head.wait(h, std::memory_order_acquire);
++				S.sleeping.store(0, std::memory_order_relaxed);
++				k = S.claim.load(std::memory_order_acquire);
++				h = S.head.load(std::memory_order_acquire);
++				t0 = std::chrono::steady_clock::now();
++			}
++			const auto w0 = std::chrono::steady_clock::now();
++			while (k != h)
++			{
++				if (S.claim.compare_exchange_weak(k, k + 1, std::memory_order_seq_cst))
++				{
++					exec_claimed(k, validate);
++					++k;
++				}
++				else if (static_cast<int32_t>(h - k) <= 0)
++				{
++					break; // rsx::thread claimed the rest
++				}
++			}
++			S.work_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - w0).count()),
++				std::memory_order_relaxed);
++		}
++	}
++
 +	inline void worker_main()
 +	{
++		if (steal()) return worker_main_steal();
 +		auto& S = g_s2;
 +		const bool validate = mode() == 2;
 +		uint32_t seen = 0;
@@ -55310,14 +55392,7 @@ index 0000000..4f0f4be
 +			{
 +				const job& j = S.ring[seen % ring_size];
 +				run(j);
-+				if (validate)
-+				{
-+					S.validated.fetch_add(1, std::memory_order_relaxed);
-+					if (const uint64_t got = hash_dest(j); got != j.expect && S.mismatches.fetch_add(1, std::memory_order_relaxed) < 16)
-+						std::fprintf(stderr, "[split2] WARNING RSX_SPLIT2=2: job %u (%s, %u constants) wrote %016llx, the inline path %016llx\n",
-+							j.seq, j.ids ? "relocated" : "full", j.ids ? j.count : 468u, static_cast<unsigned long long>(got),
-+							static_cast<unsigned long long>(j.expect));
-+				}
++				if (validate) validate_job(j);
 +				S.done.store(++seen, std::memory_order_release);
 +			}
 +			S.work_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - w0).count()),
@@ -55348,6 +55423,20 @@ index 0000000..4f0f4be
 +		if (static_cast<int32_t>(S.done.load(std::memory_order_acquire) - target) < 0)
 +		{
 +			const auto t0 = std::chrono::steady_clock::now();
++			if (steal())
++			{
++				// Copy every job the worker has not claimed yet here, then wait only for the one it is copying
++				const bool validate = mode() == 2;
++				for (uint32_t k = S.claim.load(std::memory_order_acquire); static_cast<int32_t>(k - target) < 0;)
++				{
++					if (S.claim.compare_exchange_weak(k, k + 1, std::memory_order_seq_cst))
++					{
++						exec_claimed(k, validate);
++						S.stolen.fetch_add(1, std::memory_order_relaxed);
++						++k;
++					}
++				}
++			}
 +			while (static_cast<int32_t>(S.done.load(std::memory_order_acquire) - target) < 0) cpu_pause();
 +			S.stalls[reason]++;
 +			S.stall_ns[reason] += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
@@ -55424,11 +55513,11 @@ index 0000000..4f0f4be
 +		const uint64_t mism = S.mismatches.load(std::memory_order_relaxed);
 +		std::fprintf(stderr,
 +			"[split2] mode=%d fps=%.1f jobs/f=%.0f KB/f=%.1f moved=%.3f ms/f | joins/f=%.1f (unmap %.1f submit %.1f xform %.1f exit %.1f) "
-+			"stalls/f=%.2f (%.0f us/f; submit %.2f/%.0fus xform %.2f/%.0fus) ring-full=%llu foreign=%llu | validated=%llu mismatches=%llu\n",
++			"stalls/f=%.2f (%.0f us/f; submit %.2f/%.0fus xform %.2f/%.0fus) ring-full=%llu foreign=%llu stolen/f=%.0f | validated=%llu mismatches=%llu\n",
 +			mode(), S.frames / sec, S.jobs / f, S.bytes / f / 1024.0, S.work_ns.exchange(0, std::memory_order_relaxed) / f / 1e6,
 +			joins / f, S.joins[j_unmap] / f, S.joins[j_submit] / f, S.joins[j_xform] / f, S.joins[j_exit] / f,
 +			stalls / f, stall_ns / f / 1e3, S.stalls[j_submit] / f, S.stall_ns[j_submit] / f / 1e3, S.stalls[j_xform] / f, S.stall_ns[j_xform] / f / 1e3,
-+			static_cast<unsigned long long>(S.full_stalls), static_cast<unsigned long long>(S.foreign.exchange(0, std::memory_order_relaxed)), static_cast<unsigned long long>(S.validated.exchange(0, std::memory_order_relaxed)),
++			static_cast<unsigned long long>(S.full_stalls), static_cast<unsigned long long>(S.foreign.exchange(0, std::memory_order_relaxed)), S.stolen.exchange(0, std::memory_order_relaxed) / f, static_cast<unsigned long long>(S.validated.exchange(0, std::memory_order_relaxed)),
 +			static_cast<unsigned long long>(mism));
 +		if (mism != S.mism_seen) std::fprintf(stderr, "[split2] WARNING RSX_SPLIT2=2: %llu mismatching jobs so far\n", static_cast<unsigned long long>(mism));
 +		S.mism_seen = mism;
