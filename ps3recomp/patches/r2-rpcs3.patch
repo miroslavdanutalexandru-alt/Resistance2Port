@@ -13065,7 +13065,7 @@ index 3cc0855..3b1be32 100644
  	void clear_dma_resources();
  
 diff --git a/rpcs3/Emu/RSX/VK/VKDraw.cpp b/rpcs3/Emu/RSX/VK/VKDraw.cpp
-index 2c736de..3d73154 100644
+index 2c736de..07e224a 100644
 --- a/rpcs3/Emu/RSX/VK/VKDraw.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKDraw.cpp
 @@ -5,14 +5,224 @@
@@ -14019,13 +14019,13 @@ index 2c736de..3d73154 100644
  				{
  					// Round to nearest 0.5 to work around some broken games
  					// Unlike openGL, sampler parameters cannot be dynamically changed on vulkan, leading to many permutations
-@@ -516,7 +1270,51 @@ rsx::flags32_t VKGSRender::load_texture_env()
+@@ -516,8 +1270,52 @@ rsx::flags32_t VKGSRender::load_texture_env()
  				min_lod = max_lod = lod_bias = 0.f;
  				min_filter.mipmap_mode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
  			}
 +			r2texdiag::on_sampler(static_cast<f32>(mipmap_count), actual_mipmaps, min_lod, lod_bias); // R2PORT: [texcache]
-+		}
-+
+ 		}
+ 
 +		// R2PORT: RSX_LOD_EXACT (default on, 0 = upstream sampler LOD setup).
 +		// (1) The RSX bias is s4.8 fixed point (1/256 steps, RSXTexture.cpp bias()); upstream rounds it to 0.5 steps for
 +		//     NEAREST mip mode, which moves the mip switch by up to 0.25 LOD. Exact: keep 1/256 steps (the sampler pool key
@@ -14066,11 +14066,12 @@ index 2c736de..3d73154 100644
 +			p.wrap_r = wrap_r;
 +			p.border_color = border_color;
 +			s_r2_fs_sampler_memo[i].store(r2_smp_key, p);
- 		}
++		}
 +		} // R2PORT: end of the RSX_SAMPLER_CACHE miss path
- 
++
  		if (fs_sampler_handles[i] &&
  			fs_sampler_handles[i]->matches(wrap_s, wrap_t, wrap_r, false, lod_bias, af_level, min_lod, max_lod,
+ 				min_filter.filter, mag_filter, min_filter.mipmap_mode, border_color, compare_enabled, depth_compare_mode))
 @@ -547,6 +1345,7 @@ rsx::flags32_t VKGSRender::load_texture_env()
  			m_vs_sampler_descriptors[i] = std::make_unique<vk::texture_cache::sampled_image_descriptor>();
  		}
@@ -14168,7 +14169,7 @@ index 2c736de..3d73154 100644
  		do
  		{
  			draw_call.execute_pipeline_dependencies(m_ctx);
-@@ -1037,19 +1874,46 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1037,19 +1874,52 @@ void VKGSRender::emit_geometry(u32 sub_index)
  	}
  
  	// Programs data is dependent on vertex state
@@ -14207,23 +14208,38 @@ index 2c736de..3d73154 100644
 +
  	// Faults are allowed during vertex upload. Ensure consistent CB state after uploads.
  	// Queries are spawned and closed outside render pass scope for consistency reasons.
+-	if (m_current_command_buffer->flags & vk::command_buffer::cb_load_occluson_task)
 +	bool r2_cen_query = false; // R2PORT: draw-call reduction census
-+	u32 r2_occ_id = umax; // PORT: RSX_QUERY_INPASS, the slot allocated below, begun once the draw's pass is open
- 	if (m_current_command_buffer->flags & vk::command_buffer::cb_load_occluson_task)
++	// PORT: RSX_QUERY_INPASS. Vulkan scope rule: a query begun inside a render pass must end inside that same pass.
++	// Strict scopes (old path): allocate and begin here, outside any pass. Otherwise the report's query is allocated
++	// after the pass switch below and begun right before the draw, inside its pass: vk::end_renderpass_raw ends an
++	// open query before every pass end and re-arms the report (cb_load_occluson_task), and the re-armed flag is only
++	// sampled after this draw's own pass switch, so a draw that follows a switch inside a report is counted too.
++	const bool r2_occ_strict = vk::use_strict_query_scopes();
++	u32 r2_occ_id = umax;
++	auto r2_alloc_occ = [&]() -> u32
  	{
 +		r2_cen_query = true;
  		u32 occlusion_id = m_occlusion_query_manager->allocate_query(*m_current_command_buffer);
  		if (occlusion_id == umax)
  		{
-@@ -1075,16 +1939,32 @@ void VKGSRender::emit_geometry(u32 sub_index)
- 			emergency_query_cleanup(m_current_command_buffer);
+@@ -1064,27 +1934,42 @@ void VKGSRender::emit_geometry(u32 sub_index)
+ 				if (auto task = RSX(m_ctx)->zcull().get_current_query_task()) task->result = 1;
+ 			}
  		}
- 
-+		// PORT: RSX_QUERY_INPASS. Vulkan scope rule: a query begun inside a render pass must end inside the same pass
-+		// (and one begun outside must not end inside one). Without strict scopes, begin it after the pass switch below,
-+		// right before the draw; vk::end_renderpass_raw ends it before every pass end and re-arms the report.
-+		r2_occ_id = occlusion_id;
-+	}
+-
+-		// Before starting a query, we need to match RP scope (VK_1_0 rules).
+-		// We always want our queries to start outside a renderpass whenever possible.
+-		// We ignore this for performance reasons whenever possible of course and only do this for sensitive drivers.
+-		if (vk::use_strict_query_scopes() &&
+-			vk::is_renderpass_open(*m_current_command_buffer))
+-		{
+-			vk::end_renderpass(*m_current_command_buffer);
+-			emergency_query_cleanup(m_current_command_buffer);
+-		}
+-
++		return occlusion_id;
++	};
 +	auto r2_begin_occ = [&](u32 occlusion_id)
 +	{
  		// Begin query
@@ -14241,15 +14257,27 @@ index 2c736de..3d73154 100644
  
  		m_current_command_buffer->flags &= ~vk::command_buffer::cb_load_occluson_task;
  		m_current_command_buffer->flags |= (vk::command_buffer::cb_has_occlusion_task | vk::command_buffer::cb_has_open_query);
--	}
 +	};
-+	const bool r2_occ_inpass = r2_cen_query && !vk::use_strict_query_scopes();
-+	if (r2_cen_query && !r2_occ_inpass) r2_begin_occ(r2_occ_id);
++	if (r2_occ_strict && (m_current_command_buffer->flags & vk::command_buffer::cb_load_occluson_task))
++	{
++		const u32 occlusion_id = r2_alloc_occ();
++
++		// Before starting a query, we need to match RP scope (VK_1_0 rules).
++		// We always want our queries to start outside a renderpass whenever possible.
++		// We ignore this for performance reasons whenever possible of course and only do this for sensitive drivers.
++		if (vk::is_renderpass_open(*m_current_command_buffer))
++		{
++			vk::end_renderpass(*m_current_command_buffer);
++			emergency_query_cleanup(m_current_command_buffer);
++		}
++
++		r2_begin_occ(occlusion_id);
+ 	}
 +	m_r3_kick_draws++; // PORT: RSX_OCC_KICK
  
  	VkDescriptorBufferViewEx persistent_buffer = m_persistent_attribute_storage ? *m_persistent_attribute_storage : *null_buffer_view;
  	VkDescriptorBufferViewEx volatile_buffer = m_volatile_attribute_storage ? *m_volatile_attribute_storage : *null_buffer_view;
-@@ -1100,7 +1980,11 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1100,7 +1985,11 @@ void VKGSRender::emit_geometry(u32 sub_index)
  	}
  
  	// Update vertex fetch parameters
@@ -14262,7 +14290,28 @@ index 2c736de..3d73154 100644
  
  	if (update_descriptors)
  	{
-@@ -1152,10 +2036,16 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1128,6 +2017,20 @@ void VKGSRender::emit_geometry(u32 sub_index)
+ 
+ 		reload_state = true;
+ 	});
++	// PORT: RSX_QUERY_INPASS. Sampled after the pass switch above (which re-arms a report whose query it ended). With
++	// no pass open, a pool reset in allocate_query is legal as is; with the pass kept, allocate_query may end it (pool
++	// rollover) or a hard sync may flush, so reopen the pass below before the query begins.
++	bool r2_occ_inpass = false;
++	if (!r2_occ_strict && (m_current_command_buffer->flags & vk::command_buffer::cb_load_occluson_task))
++	{
++		r2_occ_id = r2_alloc_occ();
++		r2_occ_inpass = r2_occ_id != umax;
++		if (!reload_state && !vk::is_renderpass_open(*m_current_command_buffer))
++		{
++			m_current_command_buffer->flags |= vk::command_buffer::cb_reload_dynamic_state;
++			reload_state = true;
++		}
++	}
+ 
+ 	if (m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING)
+ 	{
+@@ -1152,10 +2055,16 @@ void VKGSRender::emit_geometry(u32 sub_index)
  
  	// Bind both pipe and descriptors in one go
  	// FIXME: We only need to rebind the pipeline when reload state is set. Flags?
@@ -14280,7 +14329,7 @@ index 2c736de..3d73154 100644
  		update_draw_state();
  		begin_render_pass();
  
-@@ -1166,18 +2056,42 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1166,18 +2075,42 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			VkConditionalRenderingBeginInfoEXT info{};
  			info.sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT;
  			info.buffer = m_cond_render_buffer->value;
@@ -14295,7 +14344,7 @@ index 2c736de..3d73154 100644
  		}
  	}
  
-+	if (r2_occ_inpass) r2_begin_occ(r2_occ_id); // PORT: RSX_QUERY_INPASS, inside the pass this draw records into
++	if (r2_occ_inpass) r2_begin_occ(r2_occ_id); // PORT: RSX_QUERY_INPASS, inside the pass this draw records into (left armed if no slot)
 +
  	// Bind the new set of descriptors for use with this draw call
  	m_ctx->stats.setup_time += m_profiler.duration();
@@ -14305,7 +14354,7 @@ index 2c736de..3d73154 100644
  	// The vertex shader uses the instance base as the draw parameters index
  	const u32 first_instance = m_device->get_shader_draw_parameters_support() ? m_draw_parameters_index : 0;
 +	static const bool r2_ibind_skip = vk::r2_ibind_skip_active();
-+
+ 
 +	if (r2prof::census_on) [[unlikely]] // R2PORT: draw-call reduction census (Vulkan state equal to the previous draw's)
 +	{
 +		struct r2_vk_prev { const void* cb; VkCommandBuffer h; u32 epoch, rp; VkPipeline pipe; VkDescriptorSet s0, s1; bool ok; };
@@ -14318,12 +14367,12 @@ index 2c736de..3d73154 100644
 +			r2prof::census_inc(r2prof::census.vk_same);
 +		prev = now;
 +	}
- 
++
 +	auto r2_issue = [&]() { // R2PORT: RSX_DLSS_OBJMV re-records the draw commands for its object-ID pass
  	if (!upload_info.index_info)
  	{
  		if (draw_call.is_trivial_instanced_draw)
-@@ -1210,15 +2124,30 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1210,15 +2143,30 @@ void VKGSRender::emit_geometry(u32 sub_index)
  		const VkIndexType index_type = std::get<1>(*upload_info.index_info);
  		const VkDeviceSize offset = std::get<0>(*upload_info.index_info);
  
@@ -14357,7 +14406,7 @@ index 2c736de..3d73154 100644
  		}
  		else if (m_device->get_multidraw_support())
  		{
-@@ -1229,7 +2158,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1229,7 +2177,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			m_multidraw_parameters_buffer.resize(allocation_size);
  			auto base_ptr = utils::bless<VkMultiDrawIndexedInfoEXT>(m_multidraw_parameters_buffer.data());
  
@@ -14366,7 +14415,7 @@ index 2c736de..3d73154 100644
  			auto _ptr = base_ptr;
  
  			for (const auto& range : subranges)
-@@ -1246,7 +2175,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1246,7 +2194,7 @@ void VKGSRender::emit_geometry(u32 sub_index)
  		}
  		else
  		{
@@ -14375,7 +14424,7 @@ index 2c736de..3d73154 100644
  			const auto& subranges = draw_call.get_subranges();
  			for (const auto& range : subranges)
  			{
-@@ -1256,6 +2185,70 @@ void VKGSRender::emit_geometry(u32 sub_index)
+@@ -1256,6 +2204,70 @@ void VKGSRender::emit_geometry(u32 sub_index)
  			}
  		}
  	}
@@ -14446,7 +14495,7 @@ index 2c736de..3d73154 100644
  
  	m_ctx->stats.draw_exec_time += m_profiler.duration();
  }
-@@ -1292,35 +2285,193 @@ bool VKGSRender::resolve_sampler_state(rsx::flags32_t& invalidated_programs)
+@@ -1292,35 +2304,193 @@ bool VKGSRender::resolve_sampler_state(rsx::flags32_t& invalidated_programs)
  		m_current_frame->flags &= ~frame_context_state::dirty;
  	}
  
@@ -14630,7 +14679,7 @@ index 2c736de..3d73154 100644
 -			ds->current_layout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
 +		vk::g_r3_keep_cyclic_skip = false;
 +		if (r3_defer)
-+		{
+ 		{
 +			m_r3_ds_restore_pending = true;
 +		}
 +		else if (!r3_dirty && m_r3_ds_restore_pending && m_ctx->graphics_state.test(rsx::zeta_address_is_cyclic))
@@ -14638,7 +14687,7 @@ index 2c736de..3d73154 100644
 +			// A sampling draw: its own texture barrier orders it; keep the restore pending
 +		}
 +		else if (ds->current_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
- 		{
++		{
 +			m_r3_ds_restore_pending = false;
 +		}
 +		else if (r3_restore_due)
@@ -14647,7 +14696,7 @@ index 2c736de..3d73154 100644
  			// We actually need to end the subpass as a minimum. Without this, early-Z optimiazations in following draws will clobber reads from previous draws and cause flickering.
  			// Since we're ending the subpass, might as well restore DCC/HiZ for extra performance
  			ds->change_layout(*m_current_command_buffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-@@ -1339,9 +2490,12 @@ bool VKGSRender::end_draw()
+@@ -1339,9 +2509,12 @@ bool VKGSRender::end_draw()
  		}
  	}
  
@@ -14660,7 +14709,7 @@ index 2c736de..3d73154 100644
  	for (int retry = 0; retry < 3; ++retry)
  	{
  		if (retry > 0 && m_samplers_dirty) [[ unlikely ]]
-@@ -1370,7 +2524,83 @@ bool VKGSRender::end_draw()
+@@ -1370,7 +2543,83 @@ bool VKGSRender::end_draw()
  		}
  	}
  
@@ -14744,7 +14793,7 @@ index 2c736de..3d73154 100644
  	m_ctx->stats.textures_upload_time += m_profiler.duration();
  
  	u32 sub_index = 0;               // RSX subdraw ID
-@@ -1392,6 +2622,7 @@ bool VKGSRender::end_draw()
+@@ -1392,6 +2641,7 @@ bool VKGSRender::end_draw()
  
  		if (draw_call.is_trivial_instanced_draw)
  		{
@@ -14752,7 +14801,7 @@ index 2c736de..3d73154 100644
  			// We already completed. End the draw.
  			draw_call.end();
  		}
-@@ -1400,11 +2631,17 @@ bool VKGSRender::end_draw()
+@@ -1400,11 +2650,17 @@ bool VKGSRender::end_draw()
  
  	if (m_current_command_buffer->flags & vk::command_buffer::cb_has_conditional_render)
  	{
