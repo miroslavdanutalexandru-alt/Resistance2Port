@@ -36890,10 +36890,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..84a2f91
+index 0000000..730060d
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13841 @@
+@@ -0,0 +1,13850 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -37283,12 +37283,14 @@ index 0000000..84a2f91
 +		float fx_value = 0.6f;
 +		float fx_add_value = -1.f; // PORT_DLSS_BIAS_MASK_ADD_VALUE: additive effects (pdq_is_additive); < 0: fx_value
 +		bool fx_dilate = true;     // PORT_DLSS_BIAS_MASK_DILATE (default 1): 3x3 max of the effect coverage (sub-pixel motes)
-+		// R2_CAUSTIC_BIAS (default 1; 0 = old): every scene draw that samples the game's 256x256 caustic texture (the
-+		// underwater caustic projector, FUN_006c16a8; the texture is re-rendered every frame) also goes into the effect
-+		// mask, whatever its blend / depth write, so DLSS takes the current frame there instead of accumulating the moving
-+		// pattern. R2_CAUSTIC_BIAS_VALUE (default 1.0) is its mask value. Needs PORT_DLSS_BIAS_MASK (DLSS backends).
-+		bool caustic_bias = true;
++		// R2_CAUSTIC_BIAS (test switch, default 0 = off; 1 = on): scene draws that sample the game's 256x256 caustic texture
++		// (the underwater caustic projector, FUN_006c16a8; the texture is re-rendered every frame) also go into the effect
++		// mask, so DLSS takes the current frame there instead of accumulating the moving pattern. Draws without depth writes
++		// (decal / projector passes) get R2_CAUSTIC_BIAS_VALUE (default 1.0); depth-writing (opaque world) draws that sample
++		// it get R2_CAUSTIC_BIAS_OPAQUE (default 0.5; 0 = not marked). Needs PORT_DLSS_BIAS_MASK (DLSS backends).
++		bool caustic_bias = false;
 +		float caustic_value = 1.f;
++		float caustic_opaque = 0.5f;
 +		// R2_FX_MASK_BATCH=1: the effect-mask redraws are queued and recorded together in one side pass (before the next
 +		// depth write, depth clear or pass end) instead of each splitting the scene pass in two. Same coverage. Default 0.
 +		int fx_batch = 0; // R2_FX_MASK_BATCH: 1 = on, 2 = on + flush statistics in the log
@@ -37812,8 +37814,9 @@ index 0000000..84a2f91
 +			unit("PORT_DLSS_BIAS_MASK_VALUE", r.fx_value);
 +			unit("PORT_DLSS_BIAS_MASK_ADD_VALUE", r.fx_add_value);
 +			r.fx_dilate = pdq_env_int("PORT_DLSS_BIAS_MASK_DILATE", 1) != 0;
-+			r.caustic_bias = pdq_env_int("R2_CAUSTIC_BIAS", 1) != 0;
++			r.caustic_bias = pdq_env_int("R2_CAUSTIC_BIAS", 0) != 0;
 +			unit("R2_CAUSTIC_BIAS_VALUE", r.caustic_value);
++			unit("R2_CAUSTIC_BIAS_OPAQUE", r.caustic_opaque);
 +			r.fx_batch = pdq_env_int("R2_FX_MASK_BATCH", 0);
 +			r.fx_unjit = std::max(0, std::min(2, pdq_env_int("RSX_FX_UNJITTER", 1)));
 +			r.reset_hitch_ms = std::fmax(pdq_env_float("PORT_DLSS_RESET_HITCH_MS", 250.f), 0.f);
@@ -40355,6 +40358,7 @@ index 0000000..84a2f91
 +		bool fx_unj = false;           // RSX_FX_UNJITTER: ... and is drawn unjittered
 +		u64 fx_unj_draws = 0, fx_unj_frames = 0; u32 fx_unj_frame = ~0u;
 +		float fx_val = 0.f;            // its mask value (PORT_DLSS_BIAS_MASK_VALUE / _ADD_VALUE)
++		bool fx_caus = false;          // R2_CAUSTIC_BIAS: the draw samples the caustic texture (MAX-blended value)
 +		bool fx_dw = false;            // R2_CAUSTIC_BIAS: ... and writes depth (the redraw tests LEQUAL / GEQUAL against it)
 +		u32 caus_frame = ~0u, caus_addr = 0; // R2_CAUSTIC_BIAS: this frame's caustic texture address (0: none)
 +		u64 caus_draws = 0, caus_frames = 0; u32 caus_frame_seen = ~0u;
@@ -43333,6 +43337,7 @@ index 0000000..84a2f91
 +	st.om_cur = -1;
 +	st.fx_cur = false;
 +	st.fx_dw = false;
++	st.fx_caus = false;
 +	st.fx_unj = false;
 +	if (!r2cfg().mode || !own_backend_ready()) return 0;
 +	if (st.aa_done && !g_om_def_running && !st.om_defer_q.empty()) om_defer_kick(); // RSX_AA_OBJMV_DEFER
@@ -43524,10 +43529,13 @@ index 0000000..84a2f91
 +					if (!(mask & 1) || !regs->fragment_textures[i].enabled()) continue;
 +					const auto& t = regs->fragment_textures[i];
 +					if (rsx::get_address(m_ctx, t.offset(), t.location()) != st.caus_addr) continue;
-+					// a depth-writing caustic draw is marked as well (its redraw tests LEQUAL / GEQUAL against its own depth)
-+					st.fx_val = st.fx_cur ? std::fmax(st.fx_val, r2cfg().caustic_value) : r2cfg().caustic_value;
++					// a depth-writing (opaque) caustic draw only with R2_CAUSTIC_BIAS_OPAQUE > 0 (its redraw tests LEQUAL / GEQUAL)
++					const float v = dwrite ? r2cfg().caustic_opaque : r2cfg().caustic_value;
++					if (v <= 0.f) break;
++					st.fx_val = st.fx_cur ? std::fmax(st.fx_val, v) : v;
 +					st.fx_cur = true;
 +					st.fx_dw = dwrite;
++					st.fx_caus = true;
 +					st.caus_draws++;
 +					if (st.caus_frame_seen != st.frame) { st.caus_frame_seen = st.frame; st.caus_frames++; }
 +					break;
@@ -45661,6 +45669,7 @@ index 0000000..84a2f91
 +	st.fx_draws = st.fx_skipped = st.fx_pending = 0;
 +	st.fx_cur = false;
 +	st.fx_dw = false;
++	st.fx_caus = false;
 +	st.occurrences.clear();
 +	st.tally.clear();
 +	st.sampled_rt.clear();
@@ -47993,9 +48002,9 @@ index 0000000..84a2f91
 +	if (static bool pdq_logged = false; !pdq_logged && (r2cfg().fx_mask || r2cfg().reset_cuts || r2cfg().reset_hitch_ms > 0.f))
 +	{
 +		pdq_logged = true;
-+		r2log("DLSS quality: PORT_DLSS_BIAS_MASK=%d (value %.2f, additive %.2f, dilate %d), R2_CAUSTIC_BIAS=%d (value %.2f), RSX_AA_JITTER_TIE=%.4f, PORT_DLSS_RESET_CUTS=%d, PORT_DLSS_RESET_HITCH_MS=%.0f",
++		r2log("DLSS quality: PORT_DLSS_BIAS_MASK=%d (value %.2f, additive %.2f, dilate %d), R2_CAUSTIC_BIAS=%d (value %.2f, opaque %.2f), RSX_AA_JITTER_TIE=%.4f, PORT_DLSS_RESET_CUTS=%d, PORT_DLSS_RESET_HITCH_MS=%.0f",
 +			r2cfg().fx_mask ? 1 : 0, r2cfg().fx_value, r2cfg().fx_add_value >= 0.f ? r2cfg().fx_add_value : r2cfg().fx_value,
-+			r2cfg().fx_dilate ? 1 : 0, r2cfg().caustic_bias ? 1 : 0, r2cfg().caustic_value, r2cfg().jit_tie, r2cfg().reset_cuts ? 1 : 0, r2cfg().reset_hitch_ms);
++			r2cfg().fx_dilate ? 1 : 0, r2cfg().caustic_bias ? 1 : 0, r2cfg().caustic_value, r2cfg().caustic_opaque, r2cfg().jit_tie, r2cfg().reset_cuts ? 1 : 0, r2cfg().reset_hitch_ms);
 +	}
 +	if (!st.prev_valid) st.reset_why |= 8;
 +	if (r2cfg().reset_hitch_ms > 0.f || r2cfg().reset_cuts)
@@ -50006,7 +50015,7 @@ index 0000000..84a2f91
 +			j.cmp = ps.ds.depthTestEnable ? ps.ds.depthCompareOp : VK_COMPARE_OP_ALWAYS;
 +			if (st.fx_dw && j.cmp == VK_COMPARE_OP_LESS) j.cmp = VK_COMPARE_OP_LESS_OR_EQUAL; // R2_CAUSTIC_BIAS: the draw wrote this depth
 +			else if (st.fx_dw && j.cmp == VK_COMPARE_OP_GREATER) j.cmp = VK_COMPARE_OP_GREATER_OR_EQUAL;
-+			j.fx_max = r2cfg().fx_add_value >= 0.f || (r2cfg().caustic_bias && st.fx_val == r2cfg().caustic_value); // unset: one value for all draws, the constant-colour replace as before
++			j.fx_max = r2cfg().fx_add_value >= 0.f || (r2cfg().caustic_bias && st.fx_caus); // unset: one value for all draws, the constant-colour replace as before
 +			j.fx_v = st.fx_val;
 +			u64 key = mix64(reinterpret_cast<u64>(j.vs), reinterpret_cast<u64>(j.layout));
 +			key = mix64(key, static_cast<u64>(ds->format()));
