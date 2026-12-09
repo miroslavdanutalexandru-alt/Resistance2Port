@@ -11,6 +11,8 @@ This is a **beta**. The campaign has been played through the opening Iceland lev
 ## Unreleased (after 0.3.2-beta)
 
 Launcher > Advanced > *Testing (new fixes)* turns each fix below on or off without test files, and *Testing (diagnostic logs)* holds the logs (all off by default).
+- **Minimizing pauses the game; restoring is instant (on by default).** Launcher *Display › Screen › Pause while minimized* (`RSX_MIN_PAUSE=0` = old). A minimized window was reported to the renderer as 1×1, so every frame tore the swapchain down, waited for the graphics card and retried for about a second with an error line each time. Now the game pauses while minimized (whatever `R2_BACKGROUND` says; benchmark runs, `R2_BENCH=1`, keep the old behaviour) and the renderer waits until the window is back. *Not yet tested in game.*
+- **Alt no longer opens the hidden window menu (on by default).** Launcher *Display › Screen › Alt key does not open the window menu* (`WIN_ALT_MENU_FIX=0` = old). A lone Alt tap (Alt can be bound to a game action) or Alt+Space opened the windowed game's system menu: the window stopped taking input until the next key, and that key went to the menu. Alt+F4 and Alt+Enter still work. *Not yet tested in game.*
 
 ### New
 - **DLSS / FSR / XeSS: slightly less render-thread work per frame (on by default).** With object motion on, the renderer no longer reads the clock twice for every moving-object draw just for a diagnostic counter. Same picture. Off: Launcher › Advanced › Testing (new fixes) › *Fewer clock reads per draw with DLSS/FSR* (`RSX_AA_QUIET_TIMERS=0`).

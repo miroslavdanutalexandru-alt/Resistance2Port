@@ -63,6 +63,18 @@ static void register_extra_options()
     add_option(SEC_X_DISPLAY, "altenter", "Alt+Enter",
                "Alt+Enter switches between windowed and borderless fullscreen in game.",
                "RSX_ALT_ENTER", { {"On", ""}, {"Off", "0"} }, 0);
+    // VKPresent.cpp present_frame + r2_pcport.cpp ui_tick: minimized = game paused, flip held (RSX_MIN_PAUSE)
+    add_option(SEC_X_DISPLAY, "minpause", "Pause while minimized",
+               "On: a minimized game window pauses the game and the renderer waits until the window is restored, "
+               "so it comes back at once. Off (old): the renderer tried to rebuild the picture for an empty window "
+               "for about a second per frame and filled the log with errors.",
+               "RSX_MIN_PAUSE", { {"On", ""}, {"Off  (old behaviour)", "0"} }, 0);
+    // r2_pcport.cpp game_subproc: WM_SYSCOMMAND SC_KEYMENU swallowed in the game window (WIN_ALT_MENU_FIX)
+    add_option(SEC_X_DISPLAY, "altmenu", "Alt key does not open the window menu",
+               "On: tapping Alt (it can be bound to a game action) or Alt+Space no longer opens the hidden window "
+               "menu, which froze the window until the next key and swallowed that key. Alt+F4 and Alt+Enter "
+               "still work. Off: Windows default (old).",
+               "WIN_ALT_MENU_FIX", { {"On", ""}, {"Off  (old behaviour)", "0"} }, 0);
     add_option(SEC_X_DISPLAY, "hdr", "HDR output",
                "Experimental. Needs Windows HDR on (Settings > Display > Use HDR). Draws the final image into an HDR10 "
                "(PQ) or scRGB swapchain: the game's SDR image stays at the paper-white brightness below and only "

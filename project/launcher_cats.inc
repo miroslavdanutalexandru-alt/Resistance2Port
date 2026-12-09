@@ -7,7 +7,7 @@
 // lists appears on the Advanced page under OTHER, so nothing can go missing.
 struct CatGroup { int page; const char* head; const char* keys; };
 static const CatGroup g_cat[] = {
-    { P_DISPLAY,  "SCREEN",                        "display window monitor winremember resizable altenter aspect hudfix gamma" },
+    { P_DISPLAY,  "SCREEN",                        "display window monitor winremember resizable altenter minpause altmenu aspect hudfix gamma" },
     { P_DISPLAY,  "FRAME RATE",                    "fps vsync menufps present dsync refreshswitch" },
     { P_DISPLAY,  "HDR",                           "hdr hdr_paper hdr_peak hdr_sat" },
     { P_GRAPHICS, "RESOLUTION",                    "res filter" },
