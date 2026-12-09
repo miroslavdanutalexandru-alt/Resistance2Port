@@ -36135,7 +36135,7 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..d2880a0
+index 0000000..d40b5e1
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 @@ -0,0 +1,13765 @@
@@ -49577,7 +49577,7 @@ index 0000000..d2880a0
 +				if (const VkPipelineLayout layout = om1_layout(*m_device, l0, l1))
 +				{
 +					bool pending = false;
-+					if (!om1_variant(layout, pending) && pending)
++					if (!om1_variant(layout, pending) && pending && r2cfg().debug)
 +					{
 +						static bool once = false;
 +						if (!once)
