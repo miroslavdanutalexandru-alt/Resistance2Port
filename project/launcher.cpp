@@ -710,6 +710,21 @@ static void register_testing_options()
                "surfaces (walkway undersides, ceilings) were skipped or drawn wrong. On: a slot is never reused before it "
                "is cleared. Off: the old slot reuse.",
                "R2_QUERY_FRESH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // port_display_sync.h pds_below_min_real: refresh / k within 2% of the 30 fps minimum (PORT_PACING_REFRESH_TOL)
+    add_option(SEC_PC, "t_pacing_tol", "Steady 30 fps step-down on 60 Hz screens",
+               "On a screen without working G-Sync / FreeSync, a PC that can't hold 60 fps is stepped down to a steady "
+               "30 (each frame two refreshes). The screen's measured refresh rate wanders a little (59.9 instead of 60), "
+               "so 30 came out a hair under 30 and was refused: the game flipped back to 60 after each step-down, "
+               "switching between 60 and 30 every few seconds (uneven game steps, e.g. elevators bouncing). On: a "
+               "refresh within 2% counts. Off: the old check.",
+               "PORT_PACING_REFRESH_TOL", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // cellAudio.c / audio_limit.h: the output limiter's gain stays continuous (AUDIO_LIMIT_SMOOTH)
+    add_option(SEC_PC, "t_audio_limit_smooth", "Audio crackle fix: smooth loudness limiter",
+               "In loud scenes (explosions, a movie's bass, surround sound folded into stereo) the volume limiter "
+               "turned the sound down in a jump at the start of each 5 ms block, again and again while it was "
+               "working: a train of clicks that sounds like crackle. On: the volume glides down and up smoothly "
+               "(one short step only where a loud sound starts suddenly) and nothing clips. Off: the old jumps.",
+               "AUDIO_LIMIT_SMOOTH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // VKR2Upscaler.cpp r2_fxq_flush: effect-mask redraws recorded together in one side pass (R2_FX_MASK_BATCH)
     add_option(SEC_PC, "t_fx_mask_batch", "Fewer render passes for effect masks  (performance, test)",
                "For the DLSS effect mask, every smoke, spark or muzzle-flash draw was drawn a second time into the mask "
@@ -774,6 +789,13 @@ static void register_testing_options()
                "12-29 ms to that frame (for example at the first explosion). On: all of them are prepared in the "
                "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
                "RSX_CS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
+    // main.cpp R2_MOVIE_LFE -> AUDIO_P1_LFE=game (cellAudio.c): Bink movie LFE kept, as on PS3 (#12)
+    add_option(SEC_PC, "t_movie_lfe", "Movie bass channel (LFE) on 5.1 / 7.1  (sound)",
+               "Movies on a 5.1 or 7.1 setup played without their bass (LFE) channel: a workaround for Resistance 1, "
+               "whose movie mixer writes a broken bass channel, also applied here. Resistance 2 plays its movies with "
+               "a different player whose bass channel is fine. On: the movie bass plays on the subwoofer as on PS3 "
+               "(half level when the port folds 5.1 to stereo, like the game sound). Off: movie bass dropped (old).",
+               "R2_MOVIE_LFE", { {"On  (as on PS3)", ""}, {"Off  (old)", "0"} }, 0);
     // RSXOffload.cpp: Offloader idle poll only after real jobs; 30 us below 8 logical CPUs (R2_OFFLOAD_SPINFIX, from R3 #33)
     add_option(SEC_PC, "t_offload_spin", "Less idle spinning on 4-core CPUs  (performance)",
                "A renderer helper thread kept a CPU core busy while it waited for work: 200 microseconds after each "
@@ -814,13 +836,15 @@ static void register_testing_options()
                "now also with RSX_AA_OBJMV_DEFER=0. Needs Object motion vectors on. Off: old behaviour (also turns the "
                "deferred-classification hold copy off).",
                "RSX_AA_OBJMV_DEFER_HOLD_HIST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
-    // port_guest_kick.h: RSX label / REF / flip writes wake parked guest polls (R2_LABEL_KICK)
+    // port_guest_kick.h: RSX label / REF / flip / GET-reached-PUT writes wake parked guest polls (R2_LABEL_KICK,
+    // default on since perf-r2-labelkick; load_settings migrates files without labelkick_default=)
     add_option(SEC_PC, "t_label_kick", "Wake the game when the renderer signals  (performance, test)",
                "The game often waits for the renderer to reach a marker (for example the end of the previous frame) "
-               "by checking it in a loop, and after a short while it sleeps between checks. On: the renderer wakes "
-               "those waits as soon as it writes the marker, so the game does not sleep out its timer (up to ~0.5 ms "
-               "per wait). Off: the waits wake on their timer only (old behaviour).",
-               "R2_LABEL_KICK", { {"Off  (old behaviour)", ""}, {"On  (test)", "1"} }, 0);
+               "or finish its commands by checking in a loop, and after a short while it sleeps between checks. On: "
+               "the renderer wakes those waits as soon as it writes the marker or runs out of commands, so the game "
+               "does not sleep out its timer (up to ~0.5 ms per wait). Off: the waits wake on their timer only (old "
+               "behaviour).",
+               "R2_LABEL_KICK", { {"On  (fix)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // VKR2Upscaler.cpp jd_has / ps_add: cached jittered-content lookups in the DLSS/FSR draw hooks (R2_AA_HOOK_FAST)
     add_option(SEC_PC, "t_aahookfast", "Cheaper DLSS/FSR work per draw  (performance, test)",
                "With DLSS / FSR / XeSS on, every draw asks whether the images it reads or tests against hold jittered "
@@ -920,6 +944,12 @@ static void register_testing_options()
                "truncated the double-precision results by one last bit. On: round to nearest, as on a PS3 (RPCS3 truncates here). "
                "Off: truncate, as before.",
                "PS3_SPU_DP_NEAREST", on_off0, 0);
+    // spu_helpers.h spu__dp_enter, PS3_SPU_DP_DENORM (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_dpdenorm", "CPU maths: SPU double precision keeps tiny results (as on a PS3)",
+               "Accuracy fix. The SPU co-processors produce very small (denormal) double-precision results, and only treat such "
+               "tiny numbers as zero when they are inputs. The port flushed the results to zero as well. "
+               "On: keep tiny results, as on a PS3 (RPCS3 flushes them to zero). Off: flush them to zero, as before.",
+               "PS3_SPU_DP_DENORM", on_off0, 0);
     // ppu_loader.cpp ppu_guest_text_protect, main.cpp vm_commit_veh
     add_option(SEC_PC, "t_guest_text_ro", "Game code memory read-only (PS3 accurate)",
                "On a PS3 the memory holding the game's program code and constant data (including the code "
@@ -973,6 +1003,13 @@ static void register_testing_options()
                "(window resize, fullscreen or HDR switch); it was left on. On: DLSS Frame Generation is switched off "
                "for the rebuild and back on with the next frame. Off: the old behaviour.",
                "R2_DLSS_FG_RECREATE_OFF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om2_pipes / r2aa_objmv draw hook: RSX_DLSS_OBJMV_PREWARM (R3 parity)
+    add_option(SEC_PC, "t_objmv_prewarm", "Frame Generation / DLSS: character motion ready at cutscene starts",
+               "With DLSS / FSR object motion, each character material needs a motion copy of its shader. "
+               "It was only built once the character started to move, one at a time, so at a cutscene or level start "
+               "animating characters smeared for the first moments (camera motion only). On: the copy is queued "
+               "the first time the character is drawn and built on several threads. Off: the old behaviour.",
+               "RSX_DLSS_OBJMV_PREWARM", on_off0, 0, {}, "rpcs3");
     // VKVertexProgram.cpp (patch): R2_WATER_SPIKE_GUARD / R2_WATER_SPIKE_HMAX
     add_option(SEC_PC, "t_water_spike", "Water streak fix  (SRPA Station Igloo)",
                "The water near the big machine at the start of the game showed tall see-through streaks running up "
@@ -1269,6 +1306,13 @@ static void register_testing_options()
                "of the scene drew and writes the result to logs\\r2native_shadow.log (costs a short stutter each "
                "time). Changes nothing on screen. Off: the normal renderer, nothing changed.",
                "R2_NATIVE", { {"Off", ""}, {"Markers", "1"}, {"Self-check  (writes a log)", "shadow"} }, 0);
+    // r2_native_verify.cpp: live per-draw check of the native prediction against the game's own GPU commands (tmp NATIVE_RE.md §9.16)
+    add_option(SEC_PC, "native_verify", "Native renderer live check  (writes a log)",
+               "For developers. Compares, for every tagged part of the scene and every draw, the GPU commands the "
+               "native renderer predicts with the ones the game really writes, during normal play. Writes one line per "
+               "part to logs\\r2native_verify.txt (every 30 seconds and at exit). Changes nothing on screen; costs some "
+               "speed while on. Off: nothing checked, nothing written.",
+               "R2_NATIVE_VERIFY", { {"Off", ""}, {"On  (writes a log)", "1"} }, 0);
     // cpu_profile.inc port_pgo_start; build_cpu.bat pgo-gen
     add_option(SEC_PC, "t_pgo_train", "PGO training run  (record a speed profile)",
                "Plays the special measuring build build_pgo_gen\\Resistance2.exe instead of the normal game, which "

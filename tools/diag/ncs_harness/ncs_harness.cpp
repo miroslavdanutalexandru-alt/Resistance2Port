@@ -12,6 +12,11 @@
 #include "ppu_recomp.h"
 #include "r2_native_rec.h"
 
+void px_run_begin();
+void px_push(const r2nv_ndraw* d, uint32_t n);
+bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late, const char* outdir, bool corrupt);
+bool px_summary(const char* outdir, bool corrupt);
+
 /* ------------------------------------------------------------------ guest memory: 4 GB reserved, committed on touch */
 extern "C" {
 uint8_t* vm_base = nullptr;
@@ -67,8 +72,13 @@ static char g_dir[512];
 uint32_t r2fd_cur_seq(uint32_t* frame) { *frame = g_frame; return 1; }
 const char* r2fd_dir(void) { return g_dir; }
 static uint32_t g_nrec = 0;
-void r2nv_push_run(uint32_t, const struct r2nv_ndraw*, uint32_t n) { g_nrec += n; }
+static std::vector<r2nv_ndraw> g_recs;
+static int g_px = 0, g_pxbad = 0;   /* -Pixels (NCS_HARNESS_PIXELS=1, =2 negative control): pixel_replay.cpp */
+void r2nv_push_run(uint32_t, const struct r2nv_ndraw* d, uint32_t n) { g_nrec += n; g_recs.insert(g_recs.end(), d, d + n); if (g_px) px_push(d, n); }
 void r2nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd, uint32_t r30);
+/* r2_native_verify.cpp (R2_NATIVE_VERIFY=1): io offset == EA here (as the follow records below) */
+uint32_t gcm_io_offset_to_ea(uint32_t io) { return io; }
+uint32_t cellGcm_flip_request_count(void) { return g_frame; }
 }
 
 /* ------------------------------------------------------------------ synthetic guest data */
@@ -143,15 +153,18 @@ static uint32_t vpobj(uint32_t k, uint32_t ni, uint32_t nc, const uint32_t* ids)
 }
 
 /* prebuilt block p (006B7E4C CALL target, 006B7EBC packets) */
-static void block(uint32_t p)
+static void block(uint32_t p, bool shrub = false)
 {
     const uint32_t base = BLK + p * 0x1000;
     W32(CALLTAB + 8 * p, base); W16(CALLTAB + 8 * p + 4, 0x100);
     for (uint32_t sel = 0; sel < 16; sel++) {
         const uint32_t a = base + sel * 0x20;
+        /* shrub packets leave 0304-030C to the callbacks (their prologue / blend writes stay observable) */
         const uint32_t w[7] = {hdr(0x0304, 3), 0x1000u + sel + p * 0x100, 0x2000u + sel, 0x3000u + p,
                                hdr(0x0A60, 2), 0x4000u + sel, 0x5000u + p};
-        for (int i = 0; i < 7; i++) W32(a + 4 * i, w[i]);
+        const uint32_t ws[7] = {hdr(0x0A60, 2), 0x1000u + sel + p * 0x100, 0x2000u + sel, hdr(0x0A6C, 1), 0x0200u + (sel & 7),
+                                hdr(0x0A64, 1), 0x4000u + sel};
+        for (int i = 0; i < 7; i++) W32(a + 4 * i, shrub ? ws[i] : w[i]);
     }
     uint32_t a = base + 0x400;
     auto put = [&](uint32_t v) { W32(a, v); a += 4; };
@@ -268,13 +281,23 @@ static void rec_out(uint32_t t, const std::vector<uint32_t>& head, const std::st
     g_bin += tail;
 }
 
+#include "cases_misc.inc"   /* NATIVE_RE §13: sky / bucket 9 / decals (frames 400+) */
+
 static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
 {
     g_frame = k;
     ppu_context ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.gpr[1] = STACK; ctx.gpr[2] = R2; ctx.gpr[3] = RECS; ctx.gpr[4] = n; ctx.gpr[13] = 0x0E000000;
-    r2nv_run(&ctx, 1, bucket, OPD, 0);
+    /* R2_NATIVE_VERIFY=1: an r30 whose [[r30-0x7FEC]] is GCTX (TOC-0x8000 -> GCTXP -> GCTX), so the live verifier
+       sees the gcm context, and the end hook after the emitter; NCS_HARNESS_CORRUPT=1 then breaks the first draw's
+       SET_BEGIN_END value in guest memory before the end hook (the verifier must FAIL that run) */
+    static const bool vfy = getenv("R2_NATIVE_VERIFY") && *getenv("R2_NATIVE_VERIFY") != '0';
+    static const bool corrupt = getenv("NCS_HARNESS_CORRUPT") && *getenv("NCS_HARNESS_CORRUPT") != '0';
+    const uint32_t r30 = vfy ? TOC - 0x14 : 0;
+    g_recs.clear();
+    if (g_px) px_run_begin();
+    r2nv_run(&ctx, 1, bucket, OPD, r30);
     const uint32_t put0 = R32(GCTX + 8);
     ppu_context g = ctx;
     if (emitter == 0x00670A78u) func_00670A78(&g);
@@ -291,12 +314,37 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     else if (emitter == 0x006703D0u) func_006703D0(&g);
     else if (emitter == 0x0066DD88u) func_0066DD88(&g);
     else if (emitter == 0x006688ACu) func_006688AC(&g);
+    else if (misc_call(emitter, &g)) {}
+    else if (emitter == 0x00675F70u) func_00675F70(&g);
+    else if (emitter == 0x00679760u) func_00679760(&g);
+    else if (emitter == 0x0067BB94u) func_0067BB94(&g);
+    else if (emitter == 0x00677A6Cu) func_00677A6C(&g);
+    else if (emitter == 0x0067B5C4u) func_0067B5C4(&g);
+    else if (emitter == 0x00674D98u) func_00674D98(&g);
+    else if (emitter == 0x00675228u) func_00675228(&g);
+    else if (emitter == 0x006773B4u) func_006773B4(&g);
+    else if (emitter == 0x0067AFC0u) func_0067AFC0(&g);
+    else if (emitter == 0x0067472Cu) func_0067472C(&g);
+    else if (emitter == 0x00678F18u) func_00678F18(&g);
+    else if (emitter == 0x0067AA3Cu) func_0067AA3C(&g);
     else func_0066E324(&g);
     while (g_trampoline_fn) { auto f = g_trampoline_fn; g_trampoline_fn = nullptr; f(&g); }
     if (g_after) { g_after(); g_after = nullptr; }
     const uint32_t put1 = R32(GCTX + 8);
     if (put1 < put0 || put1 > FIFO_END) { fprintf(stderr, "harness: frame %u: bad put %08X\n", k, put1); return false; }
     std::string data((const char*)vm_base + put0, put1 - put0), late = data;
+    const char* em = getenv("R2_NATIVE_EMIT");
+    if (k >= 300 && em && *em && *em != '0') misc_recs(k, put0, put1);   /* shrubs 300-399 + misc 400-499 */
+    if (vfy) {
+        if (corrupt)
+            for (uint32_t a = put0; a + 4 < put1;) {
+                const uint32_t w = R32(a);
+                if ((w & 0xE0000003u) || (w & 0xFFFF0003u) == 0x00020000u) { a += 4; continue; }
+                if ((w & 0xFFFC) == 0x1808 && ((w >> 18) & 0x7FF) && R32(a + 4)) { W32(a + 4, R32(a + 4) ^ 1); break; }
+                a += 4 + 4 * ((w >> 18) & 0x7FF);
+            }
+        r2nv_run(&ctx, 0, bucket, 0, r30);
+    }
     /* deferred draws: the guest leaves {EA, 13} in the patch list and 13 zero words for the SPU job to fill after the
        callback; stand in for it in the late copy (a draw of its own, 181C/1820 included, as the trim patch writes) */
     uint32_t ndef = 0;
@@ -307,6 +355,7 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
                                 0x0B000000u | ndef * 0x30, hdr(0x1808, 1), 0, 0x40000000u | hdr(0x0100, 3), 0, 0, 0};
         for (uint32_t i = 0; i < 13; i++) { const uint32_t be = _byteswap_ulong(w[i]); memcpy(&late[ea - put0 + 4 * i], &be, 4); }
     }
+    if (g_px && !px_frame(k, put0, put1, late, g_dir, g_px == 2)) g_pxbad++;
     g_bin.clear();
     const uint32_t hd[5] = {0x44463252u, 1, k, 0, 0};
     g_bin.append((const char*)hd, 20);
@@ -348,6 +397,7 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
 }
 
 #include "cases_moby.inc"
+#include "cases_shrub.inc"
 /* ------------------------------------------------------------------ slice 3 (tie shadow buckets 0x45 / 0x46 / 0x47) */
 /* the c20.w fade constants (K, lo, hi), the epilogue's c5 source, and per mesh the fade distance u16 +0x20 and the
    alpha-test byte +0x2D; per instance the fade offset +0xFC (interior, clamped high / low, and 0/0 through d = 0) */
@@ -387,6 +437,7 @@ int main(int argc, char** argv)
 {
     if (argc < 2) { fprintf(stderr, "usage: ncs_harness <out dir>\n"); return 2; }
     snprintf(g_dir, sizeof g_dir, "%s", argv[1]);
+    if (const char* p = getenv("NCS_HARNESS_PIXELS")) g_px = atoi(p);
     vm_base = (uint8_t*)VirtualAlloc(nullptr, VM_SIZE, MEM_RESERVE, PAGE_NOACCESS);
     if (!vm_base) { fprintf(stderr, "reserve failed\n"); return 1; }
     AddVectoredExceptionHandler(1, commit_on_touch);
@@ -548,7 +599,10 @@ int main(int argc, char** argv)
         ok &= run(k++, 0x0066D830u, 0x35, 6);
     }
     ok &= moby_cases();
-#include "ncs_harness_ties.inc"   /* native-re2: tie buckets 2/4 (+ 0x22/0x23/0x27), frames 40+ */
+#include "ncs_harness_ties.inc"   /* native-re2: tie buckets 2/4 (+ 0x22/0x23/0x27, TRUNC), frames 40-53 */
+    ok &= misc_cases();
+    ok &= shrub_cases();
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
+    if (g_px && !px_summary(g_dir, g_px == 2)) ok = false;
     return ok && !g_bad ? 0 : 1;
 }

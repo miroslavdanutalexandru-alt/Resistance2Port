@@ -31,6 +31,7 @@
 #include "audio_elastic.h"
 #include "audio_chmap.h"
 #include "audio_rate.h"
+#include "audio_limit.h"
 
 /* Event-queue push/lookup (runtime/syscalls/sys_event.c). Forward-declared
  * rather than including sys_event.h to avoid pulling PPU context/syscall
@@ -1361,11 +1362,16 @@ static void audio_mix_one_block(void)
          * 12x for the first 43 samples of EVERY 256-sample block -- a
          * 187.5 Hz rasp under every bass line (the movie "static"). The bug is
          * in the game's lifted channel-strip code; dropping LFE is also what a
-         * standard Dolby stereo downmix does. AUDIO_P1_LFE=<gain> (0.5 = old). */
+         * standard Dolby stereo downmix does. AUDIO_P1_LFE=<gain> (0.5 = old).
+         * AUDIO_P1_LFE=game: port 1 is treated like port 0 (LFE 0.5 in the stereo fold, its own speaker
+         * in surround) -- for titles whose port 1 is not that mixer (R2: Bink movies, R2_MOVIE_LFE). */
         float lfe_gain = 0.5f;
-        if (p == 1) { static float g1 = -1.0f;
-                      if (g1 < 0.0f) { const char* e = getenv("AUDIO_P1_LFE"); g1 = e ? (float)atof(e) : 0.0f; }
-                      lfe_gain = g1; }
+        int p1_lfe_game = 0;
+        if (p == 1) { static float g1 = -1.0f; static int game = 0;
+                      if (g1 < 0.0f) { const char* e = getenv("AUDIO_P1_LFE");
+                                       game = e && !strcmp(e, "game");
+                                       g1 = game ? 0.5f : e ? (float)atof(e) : 0.0f; }
+                      lfe_gain = g1; p1_lfe_game = game; }
         /* v140/v141 late-block tolerance (see s_lt_last): classify the block
          * at its read, snapshot it into the delay line, and pick the block
          * this tick OUTPUTS (D blocks older with the delayed snapshot). */
@@ -1427,7 +1433,7 @@ static void audio_mix_one_block(void)
              * speaker (audio_chmap.h), no fold. Port 1 keeps its movie-LFE gain (AUDIO_P1_LFE). */
             float rows[AUDIO_CHMAP_MAX][AUDIO_CHMAP_MAX];
             audio_chmap_rows(&s_chmap, nch, rows);
-            if (p == 1 && nch >= 4)
+            if (p == 1 && nch >= 4 && !p1_lfe_game)
                 for (u32 o = 0; o < AUDIO_CHMAP_MAX; o++) rows[3][o] *= lfe_gain;
             memset(pst, 0, sizeof(pst));
             for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES; s++)
@@ -1620,29 +1626,21 @@ static void audio_mix_one_block(void)
      * above adds centre, LFE and four surrounds into each side (gains summing
      * to ~3), so loud passages -- explosions, a movie's bass line -- went far
      * past full scale and the hard clip below turned them into crackle. A
-     * block whose peak would clip has its gain pulled down to fit (ramped over
-     * the first 64 samples, the block is known in full before output), then
-     * recovers over ~0.3 s. AUDIO_LIMIT=0 = hard clip only. Peak reductions
-     * are counted in the 5 s [audio] line. */
-    { static int lim = -1; static float g = 1.0f;
-      if (lim < 0) { const char* e = getenv("AUDIO_LIMIT"); lim = e ? atoi(e) : 1; }
-      if (lim) {
-          float pk = 0.0f;
-          for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * oc; i++) {
-              const float a2 = s_mix_buffer[i] < 0 ? -s_mix_buffer[i] : s_mix_buffer[i];
-              if (a2 > pk) pk = a2;
-          }
-          float target = (pk * g > 0.97f) ? 0.97f / pk : g;
-          if (target >= g) target = g + (1.0f - g) * 0.02f;     /* release */
-          else g_audio_limited++;
-          if (target > 1.0f) target = 1.0f;
-          for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES; i++) {
-              const float t = i < 64 ? (float)i / 64.0f : 1.0f;
-              const float gg = target < g ? target : g + (target - g) * t;   /* down: at once */
-              for (u32 o = 0; o < oc; o++) s_mix_buffer[i * oc + o] *= gg;
-          }
-          g = target;
-      } }
+     * block whose peak would clip has its gain pulled down to fit (the block
+     * is known in full before output), then recovers over ~0.3 s
+     * (audio_limit.h). AUDIO_LIMIT=0 = hard clip only. Peak reductions are
+     * counted in the 5 s [audio] line.
+     * AUDIO_LIMIT_SMOOTH (default on; 0 = old): the gain stays continuous --
+     * the old limiter dropped it at sample 0 of each block it turned down, a
+     * step of up to several dB at every 256-sample boundary while it held:
+     * a click train in loud passages (GitHub R2 #12 crackle). */
+    { static int lim = -1, smooth = -1; static float g = 1.0f;
+      if (lim < 0) { const char* e = getenv("AUDIO_LIMIT"); lim = e ? atoi(e) : 1;
+                     e = getenv("AUDIO_LIMIT_SMOOTH"); smooth = !(e && e[0] == '0' && !e[1]);
+                     if (lim && !smooth) fprintf(stderr, "[audio] limiter: per-block gain steps (AUDIO_LIMIT_SMOOTH=0)%c", 10); }
+      if (lim && (smooth ? audio_limit_block_smooth(s_mix_buffer, CELL_AUDIO_BLOCK_SAMPLES, oc, &g)
+                         : audio_limit_block_step(s_mix_buffer, CELL_AUDIO_BLOCK_SAMPLES, oc, &g)))
+          g_audio_limited++; }
     /* PC port: master volume (PORT_VOLUME=0..100, default 100) and mono downmix (PORT_AUDIO_MONO=1),
      * ps3emu/port_pc_extras.h; the F9 menu changes them live (cellaudio_set_pc_mix). */
     if (g_port_volume_pct < 0) {
@@ -2757,7 +2755,7 @@ s32 cellAudioPortOpen(const CellAudioPortParam* param, u32* portNum)
             else if (nch == CELL_AUDIO_PORT_8CH)
                 printf("[dialogue] audio port %d: 8 ch -> host stereo: L/R + C x0.707 + LFE x%s + Ls/Rs x0.5 "
                        "+ back x0.3 (PORT_SPEAKERS=%s)\n", (int)found,
-                       found == 1 ? (getenv("AUDIO_P1_LFE") ? getenv("AUDIO_P1_LFE") : "0") : "0.5",
+                       found == 1 ? (getenv("AUDIO_P1_LFE") ? (!strcmp(getenv("AUDIO_P1_LFE"), "game") ? "0.5" : getenv("AUDIO_P1_LFE")) : "0") : "0.5",
                        sp && *sp ? sp : "unset");
             else
                 printf("[dialogue] audio port %d: 2 ch -> host stereo as is (PORT_SPEAKERS=%s)\n",
