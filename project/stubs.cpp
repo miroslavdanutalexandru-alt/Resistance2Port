@@ -1585,7 +1585,7 @@ extern "C" double r2_frame_period(double f1)
         if (late_free < 0) {
             const char* e = getenv("R2_PACE_LATE");
             late_free = !(e && (*e == '0' || !_stricmp(e, "off") || !_stricmp(e, "false") || !_stricmp(e, "no")));
-            fprintf(stderr, "[fps] no slot wait after a frame later than the locked step (R2_PACE_LATE): %s\n", late_free ? "on" : "off");
+            if (r2_diag()) fprintf(stderr, "[fps] no slot wait after a frame later than the locked step (R2_PACE_LATE): %s\n", late_free ? "on" : "off");
         }
         /* locked cadence: a late frame waits for the next refresh slot, as the PS3 flip does */
         if (lock_div > 1 && next > 0.0 && (double)now > next && (double)now - next < 79800000.0 &&

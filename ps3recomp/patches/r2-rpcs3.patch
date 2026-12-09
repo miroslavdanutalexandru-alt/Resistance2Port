@@ -36896,10 +36896,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..4d3b45b
+index 0000000..6bb489c
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13837 @@
+@@ -0,0 +1,13857 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -36971,6 +36971,7 @@ index 0000000..4d3b45b
 +
 +// R2PORT (PORT_DLSS_RESET_HITCH_MS): bumped by the port (project/stubs.cpp r2_frame_period) on every pause and resume
 +extern "C" volatile long g_port_pause_gen;
++extern "C" int ps3_host_prio_boost(); // sys_ppu_thread.c: 0 = low core count (RSX_LANE_PRIO stays off)
 +volatile long g_port_pause_gen = 0;
 +
 +extern bool g_r2_trace_now;
@@ -42832,8 +42833,9 @@ index 0000000..4d3b45b
 +		auto& L = g_lane;
 +#ifdef _WIN32
 +		SetThreadDescription(GetCurrentThread(), L"rsx objmv lane");
-+		if (L.prio_set) SetThreadPriority(GetCurrentThread(), L.prio);
 +#endif
++		// RSX_LANE_PRIO: raised only from a claimed job until the helper has been idle ~20 us, so its idle spin runs at NORMAL
++		bool raised = false;
 +		u32 seen = 0;
 +		for (;;)
 +		{
@@ -42843,7 +42845,16 @@ index 0000000..4d3b45b
 +			{
 +				om_lane_pause();
 +				p = L.posted.load(std::memory_order_acquire);
-+				if (p != seen || (n & 255) || std::chrono::steady_clock::now() - t0 < std::chrono::microseconds(L.spin_us)) continue;
++				if (p != seen || (n & 255)) continue;
++				const auto idle = std::chrono::steady_clock::now() - t0;
++#ifdef _WIN32
++				if (raised && idle >= std::chrono::microseconds(20))
++				{
++					SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
++					raised = false;
++				}
++#endif
++				if (idle < std::chrono::microseconds(L.spin_us)) continue;
 +				// Idle (between scenes): sleep. Dekker with the kick: sleeping (seq_cst) then posted / posted (seq_cst) then sleeping.
 +				L.sleeping.store(1, std::memory_order_seq_cst);
 +				p = L.posted.load(std::memory_order_seq_cst);
@@ -42855,6 +42866,13 @@ index 0000000..4d3b45b
 +			seen = p;
 +			// RSX_LANE_STEAL: the join may have taken this job already (it then publishes 'done' itself)
 +			if (u32 c = p - 1; !L.claimed.compare_exchange_strong(c, p, std::memory_order_acq_rel)) continue;
++#ifdef _WIN32
++			if (L.prio_set && !raised)
++			{
++				SetThreadPriority(GetCurrentThread(), L.prio);
++				raised = true;
++			}
++#endif
 +			const auto w0 = std::chrono::steady_clock::now();
 +			om_lane_job(L.job_i, L.job_hint);
 +			L.work_ns.fetch_add(static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - w0).count()),
@@ -42884,13 +42902,15 @@ index 0000000..4d3b45b
 +			// RSX_LANE_PRIO (default 1; 0 = old, NORMAL): the render thread spin-waits for every job at its join, so a
 +			// helper at NORMAL lost its core to the guest threads / SPUs above it (ABOVE_NORMAL / HIGHEST with
 +			// PS3_PRIO_BOOST) while rsx::thread spun (r2_1147 heavy Bay: om_lane_join_slow 21-41% of rsx::thread).
-+			// 1: one level above the render thread (at most HIGHEST); it sleeps after RSX_RECORD_DEFER_SPIN_US idle.
-+			if (const char* v = std::getenv("RSX_LANE_PRIO"); !(v && *v == '0'))
++			// 1: one level above the render thread, at most ABOVE_NORMAL, and only with ps3_host_prio_boost() (>= 8 logical
++			// CPUs; a spinning thread above the NORMAL main PPU thread starves it on small CPUs, see sys_ppu_thread.c).
++			// Raised only while a job runs (and ~20 us after); the idle spin and the sleep after RSX_RECORD_DEFER_SPIN_US run at NORMAL.
++			if (const char* v = std::getenv("RSX_LANE_PRIO"); !(v && *v == '0') && ps3_host_prio_boost())
 +			{
 +				const int rp = GetThreadPriority(GetCurrentThread());
 +				if (rp != THREAD_PRIORITY_ERROR_RETURN)
 +				{
-+					L.prio = std::min(rp + 1, static_cast<int>(THREAD_PRIORITY_HIGHEST));
++					L.prio = std::min(rp + 1, static_cast<int>(THREAD_PRIORITY_ABOVE_NORMAL));
 +					L.prio_set = true;
 +				}
 +			}
