@@ -32031,10 +32031,10 @@ index 0000000..e50602a
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Native.cpp b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 new file mode 100644
-index 0000000..1ea95a4
+index 0000000..091a24a
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
-@@ -0,0 +1,1530 @@
+@@ -0,0 +1,1548 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +//
 +// R2_NATIVE: native renderer, Sprint 1 (tmp NATIVE_RE.md §6.1 / §9 / §10). Inert unless R2_NATIVE is set.
@@ -33034,8 +33034,23 @@ index 0000000..1ea95a4
 +		if (n.rec[k].count) return fallback("guest draws merged into one backend draw");
 +	const u32 k = k0 + cov - 1;
 +	const r2nv_ndraw& r = n.rec[k];
-+	if (r.flags & R2NV_D_DEFERRED) return fallback("deferred index range (00664B54)");
-+	if (!(r.flags & R2NV_D_HAS181C)) return fallback("index array unknown");
++	// 00664B54 deferred-patch draw: the SPU index-trim job writes its 181C / 1820 / DRAW_INDEX_ARRAY after the PPU callback,
++	// so the record has no index range. RPCS3 has decoded exactly those patched words for this draw: with
++	// R2_NATIVE_DEFER=1 the native draw takes them from the registers and the draw clause (one guest draw, one range only)
++	static const bool defer_live = env_u32("R2_NATIVE_DEFER", 0) != 0;
++	const bool deferred = !!(r.flags & R2NV_D_DEFERRED);
++	u32 i181c = r.r181c, i1820 = r.r1820, ifirst = r.first, icnt = r.count;
++	if (deferred)
++	{
++		const auto& dc = REGS(m_ctx)->current_draw_clause;
++		if (!defer_live) return fallback("deferred index range (00664B54)");
++		if (cov != 1 || dc.draw_command_ranges.size() != 1) return fallback("deferred index range (00664B54), not one range");
++		i181c = REGS(m_ctx)->registers[0x181C >> 2];
++		i1820 = REGS(m_ctx)->registers[0x1820 >> 2];
++		ifirst = dc.draw_command_ranges[0].first;
++		icnt = dc.draw_command_ranges[0].count;
++	}
++	else if (!(r.flags & R2NV_D_HAS181C)) return fallback("index array unknown");
 +	if (r.flags & R2NV_D_COVF) return fallback("more constants than R2NV_MAX_C");
 +	if (r.flags & R2NV_D_CINC) return fallback("constants the model cannot know (SPU guppy bones)");
 +	if (r.flags & R2NV_D_WOVF) return fallback("more register words than R2NV_MAX_W");
@@ -33057,8 +33072,11 @@ index 0000000..1ea95a4
 +	};
 +	if (r.flags & R2NV_D_HAS1738) word(0x1738, r.r1738);
 +	if (r.flags & R2NV_D_HAS1690) word(0x1690, r.r1690);
-+	word(0x181C, r.r181c);
-+	word(0x1820, r.r1820);
++	if (!deferred)
++	{
++		word(0x181C, r.r181c);
++		word(0x1820, r.r1820);
++	}
 +	if (r.flags & R2NV_D_HAS1834) word(0x1834, r.r1834);
 +	if (r.flags & R2NV_D_HAS183C) word(0x183C, r.r183c);
 +	// v2: every register word the run wrote (1E9C / 1EFC are load pointers RPCS3 advances as it loads)
@@ -33125,14 +33143,14 @@ index 0000000..1ea95a4
 +		nat_note(n.c_mis, 1, n.wfirst, t);
 +	}
 +
-+	// native indices: the record's range of the guest index array, converted as RPCS3 converts them
-+	const bool u16i = !!(r.r1820 & 0x10);
++	// native indices: the record's range of the guest index array (a deferred draw's: the patched one), converted as RPCS3 converts them
++	const bool u16i = !!(i1820 & 0x10);
 +	const u32 isz = u16i ? 2 : 4;
-+	if (!r.count) { n.drawn += cov; return; } // nothing to draw (RPCS3 drew the covered draws' empty ranges as nothing too)
-+	const u32 addr = rsx::get_address(m_ctx, r.r181c, r.r1820 & 0xF);
++	if (!icnt) { n.drawn += cov; return; } // nothing to draw (RPCS3 drew the covered draws' empty ranges as nothing too)
++	const u32 addr = rsx::get_address(m_ctx, i181c, i1820 & 0xF);
 +	if (!addr) return fallback("index array address");
-+	const auto* src = vm::_ptr<const std::byte>(addr + r.first * isz);
-+	std::vector<std::byte> idx(usz{r.count} * isz);
++	const auto* src = vm::_ptr<const std::byte>(addr + ifirst * isz);
++	std::vector<std::byte> idx(usz{icnt} * isz);
 +	const auto [imin, imax, icount] = write_index_array_data_to_buffer(idx, std::span<const std::byte>(src, idx.size()),
 +		u16i ? rsx::index_array_type::u16 : rsx::index_array_type::u32, rsx::primitive_type::triangles,
 +		m_ctx->draw_state.input_assembly.restart_index_enabled, m_ctx->draw_state.input_assembly.restart_index,

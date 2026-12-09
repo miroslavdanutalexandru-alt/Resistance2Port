@@ -56,8 +56,9 @@ struct Img { std::vector<uint32_t> col; std::vector<float> z; Img() : col(W * H,
 std::vector<r2nv_ndraw> g_recs;
 uint32_t g_ovr_m = 0, g_ovr_v = 0, g_kt[18] = {}, g_kc[18] = {};   /* a mutation of inherited (RPCS3-side) state for the native draw */
 bool g_zoff = false;   /* both sides: depth test off (a draw its own depth state hides when drawn alone, see px_frame) */
+const bool g_defer = [] { const char* e = getenv("R2_NATIVE_DEFER"); return e && *e && *e != '0'; }();   /* VKR2Native.cpp's switch */
 uint32_t g_frames = 0, g_fail = 0, g_draws = 0, g_native = 0, g_fallback = 0, g_mut = 0, g_mut_caught = 0, g_empty = 0, g_neg = 0, g_neg_caught = 0,
-         g_zoff_draws = 0, g_hidden = 0;
+         g_zoff_draws = 0, g_hidden = 0, g_defn = 0;
 std::string g_lines;
 
 uint32_t fnv(uint32_t h, uint32_t v) { for (int i = 0; i < 4; i++) { h ^= (v >> (8 * i)) & 0xFF; h *= 16777619u; } return h; }
@@ -274,15 +275,25 @@ bool walk(uint32_t put0, uint32_t put1, const std::string& late, std::vector<Dra
 /* the native draw k from record r over the run's inherited state (zero registers / constants here, as the walk's) */
 bool native_draw(const r2nv_ndraw& r, const Draw& g, Draw& d)
 {
-    if (r.flags & (R2NV_D_DEFERRED | R2NV_D_COVF | R2NV_D_WOVF | R2NV_D_CINC) || !(r.flags & R2NV_D_HAS181C)) return false;
+    if (r.flags & (R2NV_D_COVF | R2NV_D_WOVF | R2NV_D_CINC)) return false;
+    /* a deferred (00664B54) draw: with R2_NATIVE_DEFER=1 the VK side takes 181C / 1820 and the one draw-clause range RPCS3
+       decoded from the SPU-patched words (the late copy's); else it falls back */
+    const bool def = (r.flags & R2NV_D_DEFERRED) != 0;
+    std::vector<std::pair<uint32_t, uint32_t>> dr;
+    if (def) {
+        if (!g_defer || !g.indexed) return false;
+        for (const auto& [f, c] : g.ranges)   /* RPCS3's draw clause appends a contiguous range to the last one */
+            if (!dr.empty() && dr.back().first + dr.back().second == f) dr.back().second += c; else dr.emplace_back(f, c);
+        if (dr.size() != 1) return false;
+    } else if (!(r.flags & R2NV_D_HAS181C)) return false;
     d.prim = g.prim;   /* the primitive type comes from RPCS3 on the VK side too */
     d.indexed = true;
-    d.ranges = {{r.first, r.count}};
+    d.ranges = def ? dr : std::vector<std::pair<uint32_t, uint32_t>>{{r.first, r.count}};
     d.reg = r.nw ? inherited() : g.reg;   /* slice-1 records (nw 0): fixed fields only, as the VK side */
     for (uint32_t j = 0; j < r.nw && j < R2NV_MAX_W; j++) if (!unp_reg(r.wm[j])) d.reg[r.wm[j] / 4] = r.wv[j];
     for (uint32_t m = 0; m < 0x10000; m += 4) if (unp_reg(m)) d.reg[m / 4] = g.reg[m / 4];   /* from RPCS3 on the VK side */
     d.reg[0x1738 / 4] = (r.flags & R2NV_D_HAS1738) ? r.r1738 : g.reg[0x1738 / 4];   /* sky / bucket 9 never write 1738: RPCS3's */
-    d.reg[0x181C / 4] = r.r181c; d.reg[0x1820 / 4] = r.r1820;
+    d.reg[0x181C / 4] = def ? g.reg[0x181C / 4] : r.r181c; d.reg[0x1820 / 4] = def ? g.reg[0x1820 / 4] : r.r1820;
     if (r.flags & R2NV_D_HAS1690) d.reg[0x1690 / 4] = r.r1690;
     if (r.flags & R2NV_D_HAS1834) d.reg[0x1834 / 4] = r.r1834;
     if (r.flags & R2NV_D_HAS183C) d.reg[0x183C / 4] = r.r183c;
@@ -306,7 +317,7 @@ void render(const std::vector<Draw>& gd, const std::vector<r2nv_ndraw>& recs, Im
         if (k < n && native_draw(recs[k], gd[k], nd)) {
             raster(g, fp_key_guest(g, &nd), gi);
             raster(nd, nd.fph ? nd.fp_hash : nd.reg[0x08E4 / 4], ni);
-            if (nat) ++*nat;
+            if (nat) { ++*nat; if (recs[k].flags & R2NV_D_DEFERRED) g_defn++; }
         } else if (k < n) {
             raster(g, fp_key_guest(g, nullptr), gi);
             raster(g, fp_key_guest(g, nullptr), ni);   /* VKR2Native.cpp's fallback: RPCS3's own draw */
@@ -348,7 +359,7 @@ bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late,
     if (corrupt)
         for (size_t d = 0; d < std::min(gd.size(), recs.size()); d++) {
             Draw probe;   /* the first natively drawn record that puts pixels down alone (a NEVER / EQUAL-vs-clear depth draw cannot show a diff) */
-            if (native_draw(recs[d], gd[d], probe) && solo(d)) { recs[d].first += 1; cdone = true; break; }
+            if (!(recs[d].flags & R2NV_D_DEFERRED) && native_draw(recs[d], gd[d], probe) && solo(d)) { recs[d].first += 1; cdone = true; break; }
         }
     Img gi, ni;
     uint32_t nat = 0, fb = 0;
@@ -392,8 +403,8 @@ bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late,
                 const bool zvis = !g_zoff && P(0x0A74) && P(0x0A70);
                 uint32_t mm = 0, mv = 0;
                 switch (kind) {
-                case 0: r.first += 1; break;   /* + 3 would only drop one triangle and add one: often hidden */
-                case 1: r.count += 30; break;
+                case 0: if (r.flags & R2NV_D_DEFERRED) ok = false; else r.first += 1; break;   /* + 3 would only drop one triangle and add one: often hidden; a deferred draw's range is the guest's */
+                case 1: if (r.flags & R2NV_D_DEFERRED) ok = false; else r.count += 30; break;
                 case 2: if (!(r.flags & R2NV_D_HAS1834) || !probe.reg[0x183C / 4]) ok = false; else r.r1834 = r.r1834 == 0x901 ? 0x900 : 0x901; break;
                 case 3: if (!r.nc) ok = false; else r.cv[r.nc - 1][0] ^= 0x00400000u; break;
                 case 4: {
@@ -462,8 +473,8 @@ bool px_summary(const char* outdir, bool corrupt)
 {
     char t[512];
     snprintf(t, sizeof t, "pixel replay%s: %u frames, %u draws compared (%u native, %u fallback), %u frames with pixel diffs/misses, "
-             "record mutations caught %u/%u, frames with no covered pixel %u, draws tested with depth off %u, draws invisible alone %u\n",
-             corrupt ? " (NEGATIVE CONTROL: first native record visible alone, first + 1)" : "", g_frames, g_draws, g_native, g_fallback, g_fail, g_mut_caught, g_mut, g_empty, g_zoff_draws, g_hidden);
+             "record mutations caught %u/%u, frames with no covered pixel %u, draws tested with depth off %u, draws invisible alone %u, deferred drawn natively %u (R2_NATIVE_DEFER %s)\n",
+             corrupt ? " (NEGATIVE CONTROL: first native record visible alone, first + 1)" : "", g_frames, g_draws, g_native, g_fallback, g_fail, g_mut_caught, g_mut, g_empty, g_zoff_draws, g_hidden, g_defn, g_defer ? "on" : "off");
     g_lines += t;
     if (!corrupt) {
         std::string ks = "record mutations by kind (first, count, 1834, constant, vertex array, 1738, 0A00, 0A04, 0A20, 0A24, 0A30, 0A34, 0A38, 0A28, 0398, 0394, 08C0, 08C4):";

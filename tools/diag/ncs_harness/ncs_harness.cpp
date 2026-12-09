@@ -351,8 +351,13 @@ static bool run(uint32_t k, uint32_t emitter, uint32_t bucket, uint32_t n)
     for (uint32_t e = PLBUF; e < R32(PL + 0x18); e += 8, ndef++) {
         const uint32_t ea = R32(e), nw = R32(e + 4);
         if (nw != 13 || ea < put0 || ea + 4 * nw > put1) { fprintf(stderr, "harness: odd patch-list entry %08X %08X\n", ea, nw); return false; }
-        const uint32_t w[13] = {hdr(0x181C, 2), 0x00377000u + ndef * 0x100, 0x11, hdr(0x1808, 1), 5, hdr(0x1824, 1),
-                                0x0B000000u | ndef * 0x30, hdr(0x1808, 1), 0, 0x40000000u | hdr(0x0100, 3), 0, 0, 0};
+        /* every other patch: 268 indices as two contiguous non-incrementing 1824 bursts (RPCS3's draw clause merges them) */
+        const uint32_t w1[13] = {hdr(0x181C, 2), 0x00377000u + ndef * 0x100, 0x11, hdr(0x1808, 1), 5, 0x40000000u | hdr(0x1824, 2),
+                                 0xFF000000u | ndef * 0x30, 0x0B000000u | (ndef * 0x30 + 256), hdr(0x1808, 1), 0, 0x40000000u | hdr(0x0100, 2), 0, 0};
+        const uint32_t w0[13] = {hdr(0x181C, 2), 0x00377000u + ndef * 0x100, 0x11, hdr(0x1808, 1), 5, hdr(0x1824, 1),
+                                 0x0B000000u | ndef * 0x30, hdr(0x1808, 1), 0, 0x40000000u | hdr(0x0100, 3), 0, 0, 0};
+        static uint32_t npatch = 0;   /* alternates across runs: most frames carry a single deferred patch */
+        const uint32_t* w = (npatch++ & 1) ? w1 : w0;
         for (uint32_t i = 0; i < 13; i++) { const uint32_t be = _byteswap_ulong(w[i]); memcpy(&late[ea - put0 + 4 * i], &be, 4); }
     }
     if (g_px && !px_frame(k, put0, put1, late, g_dir, g_px == 2)) g_pxbad++;
