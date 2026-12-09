@@ -37152,10 +37152,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..ade2ecc
+index 0000000..f02350a
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13965 @@
+@@ -0,0 +1,14011 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -42937,6 +42937,10 @@ index 0000000..ade2ecc
 +		bool prio_set = false;
 +		alignas(64) std::atomic<u32> posted{0};
 +		std::atomic<u32> sleeping{0};
++		// R2_OMLANE_SPIN (test switch, default 0): mid-frame the idle helper spins up to 2 ms (not RSX_RECORD_DEFER_SPIN_US)
++		// before it parks; frame_end is set at the flip and cleared by the next kick
++		std::atomic<u32> frame_end{1};
++		u32 mid_spin_us = 0; // 0: off
 +		alignas(64) std::atomic<u32> done{0};
 +		std::atomic<u32> claimed{0}; // RSX_LANE_STEAL: the last job taken (by the helper or by the join), CAS from seq - 1
 +		std::atomic<u64> work_ns{0};
@@ -42950,6 +42954,13 @@ index 0000000..ade2ecc
 +		u64 jobs = 0, waited = 0, wait_ns = 0, early = 0, bad = 0;
 +		u64 stolen = 0, stolen_ns = 0; // RSX_LANE_STEAL: jobs the join ran itself (the helper had not started them)
 +		int steal = -1;
++		// R2_OMLANE_INLINE_FALLBACK (test switch, default 0): once this frame's join waits for a running helper job exceed
++		// R2_OMLANE_INLINE_US, the rest of the frame's jobs run inline at the kick (the RSX_LANE_STEAL / RECORD_DEFER=0 path)
++		int fb_on = -1;
++		u64 fb_limit_ns = 500000;
++		u64 fb_wait_ns = 0;  // this frame
++		bool fb_inline = false;
++		u64 fb_frames = 0, fb_jobs = 0;
 +		const char* early_where = nullptr;
 +		// RSX_PIPE_SPLIT: this job's stage-1 snapshot (written before 'posted'; ps.j_* / e fields by the helper before 'done')
 +		struct ps_job_t
@@ -43165,7 +43176,7 @@ index 0000000..ade2ecc
 +					raised = false;
 +				}
 +#endif
-+				if (idle < std::chrono::microseconds(L.spin_us)) continue;
++				if (idle < std::chrono::microseconds(L.mid_spin_us && !L.frame_end.load(std::memory_order_relaxed) ? L.mid_spin_us : L.spin_us)) continue;
 +				// Idle (between scenes): sleep. Dekker with the kick: sleeping (seq_cst) then posted / posted (seq_cst) then sleeping.
 +				L.sleeping.store(1, std::memory_order_seq_cst);
 +				p = L.posted.load(std::memory_order_seq_cst);
@@ -43209,6 +43220,19 @@ index 0000000..ade2ecc
 +				L.steal = v && *v == '0' ? 0 : 1;
 +			}
 +			if (const char* v = std::getenv("RSX_RECORD_DEFER_SPIN_US"); v && *v) L.spin_us = static_cast<u32>(std::strtoul(v, nullptr, 0));
++			{
++				const char* v = std::getenv("R2_OMLANE_INLINE_FALLBACK");
++				L.fb_on = v && *v == '1' ? 1 : 0;
++				if (const char* sp = std::getenv("R2_OMLANE_SPIN"); sp && *sp == '1')
++				{
++					L.mid_spin_us = 2000;
++					r2log("R2_OMLANE_SPIN=1: the objmv helper spins up to %u us between jobs inside a frame before it parks (%u us after the flip)", L.mid_spin_us, L.spin_us);
++				}
++				if (const char* u = std::getenv("R2_OMLANE_INLINE_US"); u && *u) L.fb_limit_ns = 1000ull * std::strtoull(u, nullptr, 0);
++				if (L.fb_on)
++					r2log("R2_OMLANE_INLINE_FALLBACK=1: a frame whose lane joins waited > %llu us for the helper runs its remaining objmv jobs inline",
++						static_cast<unsigned long long>(L.fb_limit_ns / 1000));
++			}
 +#ifdef _WIN32
 +			// RSX_LANE_PRIO (default 1; 0 = old, NORMAL): the render thread spin-waits for every job at its join, so a
 +			// helper at NORMAL lost its core to the guest threads / SPUs above it (ABOVE_NORMAL / HIGHEST with
@@ -43230,6 +43254,15 @@ index 0000000..ade2ecc
 +			std::thread(om_lane_main).detach(); // never joined: it may outlive the renderer at exit (as om_defer_worker)
 +		}
 +		t_lane_owner = true;
++		if (L.mid_spin_us && L.frame_end.load(std::memory_order_relaxed)) L.frame_end.store(0, std::memory_order_relaxed); // R2_OMLANE_SPIN
++		if (L.fb_inline)
++		{
++			// R2_OMLANE_INLINE_FALLBACK: the same job, run here before the kick returns (nothing is posted; the join is a no-op)
++			if (L.ps.on) L.ps_jobs++;
++			L.fb_jobs++;
++			om_lane_job(ei, hint);
++			return;
++		}
 +		L.job_i = ei;
 +		L.job_hint = hint;
 +		if (L.mode == 2) L.qsz = g_r2.om_defer_q.size();
@@ -43272,7 +43305,13 @@ index 0000000..ade2ecc
 +				while (L.done.load(std::memory_order_acquire) != L.seq) om_lane_pause();
 +				L.waited++;
 +				if (r2prof::enabled) [[unlikely]] r2prof::addx(r2prof::lj_wait);
-+				L.wait_ns += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
++				const u64 w = static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
++				L.wait_ns += w;
++				if (L.fb_on == 1 && (L.fb_wait_ns += w) > L.fb_limit_ns && !L.fb_inline)
++				{
++					L.fb_inline = true;
++					L.fb_frames++;
++				}
 +			}
 +		}
 +		L.running = false;
@@ -45382,6 +45421,9 @@ index 0000000..ade2ecc
 +void VKGSRender::r2aa_on_flip()
 +{
 +	om_lane_join("r2aa_on_flip"); // RSX_RECORD_DEFER
++	g_lane.fb_wait_ns = 0; // R2_OMLANE_INLINE_FALLBACK: per frame
++	g_lane.fb_inline = false;
++	if (g_lane.mid_spin_us) g_lane.frame_end.store(1, std::memory_order_relaxed); // R2_OMLANE_SPIN
 +	if (r2_fxq_pending()) { vk::g_r2_fxq_why = vk::fxq_why_upscaler; r2_fxq_flush(); } // R2_FX_MASK_BATCH
 +	g_r2.fast_gen++; // RSX_AA_FAST_EXIT
 +	om_defer_late_flush(m_current_command_buffer); // RSX_AA_OBJMV_DEFER: before the stats and the frame swap
@@ -45560,6 +45602,10 @@ index 0000000..ade2ecc
 +						100.0 * static_cast<double>(L.waited) / static_cast<double>(L.jobs), L.stolen / fr, static_cast<double>(L.stolen_ns) / 1000.0 / fr, L.steal,
 +						static_cast<unsigned long long>(L.early), L.early_where ? L.early_where : "-",
 +						static_cast<unsigned long long>(L.bad), pipe_split_mode() ? "" : osp_txt);
++					if (L.fb_on == 1)
++						r2log("[rec-defer] R2_OMLANE_INLINE_FALLBACK: %.2f of frames fell back to inline after > %llu us of waits, %.0f jobs/frame run inline",
++							static_cast<double>(L.fb_frames) / fr, static_cast<unsigned long long>(L.fb_limit_ns / 1000), static_cast<double>(L.fb_jobs) / fr);
++					L.fb_frames = L.fb_jobs = 0;
 +					L.jobs = L.waited = L.wait_ns = L.early = L.stolen = L.stolen_ns = 0;
 +					L.early_where = nullptr;
 +				}

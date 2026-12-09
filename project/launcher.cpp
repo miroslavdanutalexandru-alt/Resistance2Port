@@ -468,6 +468,22 @@ static void register_testing_options()
                "until it did: in the Bay area that was up to 40% of the graphics thread's time. On: it does the work "
                "itself in that case (the same work, the same result). Off: it always waits, as before.",
                "RSX_LANE_STEAL", on_off0, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om_lane_kick / om_lane_join_slow: R2_OMLANE_INLINE_FALLBACK (test: per-frame inline fallback)
+    add_option(SEC_PC, "t_omlane_inline", "Busy-scene test: stop waiting for a late graphics helper",
+               "Test switch for busy scenes with DLSS object motion vectors. The graphics thread hands each object's "
+               "motion-vector work to a helper thread and waits for it before the draw. When the helper is slow or "
+               "pushed off its core, that wait can cost more than the helper saves. On: once the graphics thread has "
+               "waited more than 0.5 ms in a frame (R2_OMLANE_INLINE_US), it does the rest of that frame's work itself "
+               "(the same work, the same result); the next frame tries the helper again. Off: the old behaviour (default until tested).",
+               "R2_OMLANE_INLINE_FALLBACK", { {"Off  (old behaviour)", ""}, {"On  (test)", "1"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om_lane_main: R2_OMLANE_SPIN (test: the helper spins up to 2 ms mid-frame before it parks)
+    add_option(SEC_PC, "t_omlane_spin", "Busy-scene test: keep the graphics helper awake during a frame",
+               "Test switch for busy scenes with DLSS object motion vectors. The helper thread that does the "
+               "motion-vector work goes to sleep after 0.2 ms without work, also in the middle of a frame, and then "
+               "needs time to wake up for the next draw. On: during a frame it keeps waiting for work for up to 2 ms "
+               "before it sleeps (it sleeps as before after the frame is shown). Uses a bit more processor time; the "
+               "picture is unchanged. Off: the old behaviour (default until tested).",
+               "R2_OMLANE_SPIN", { {"Off  (old behaviour)", ""}, {"On  (test)", "1"} }, 0, {}, "rpcs3");
     // VKSplit2.h join_slow: RSX_SPLIT2_STEAL (a join copies the transform-constant jobs the stage-2 worker has not started)
     add_option(SEC_PC, "t_split2steal", "No waiting for the constants helper",
                "The renderer hands each draw's shader constants to a helper thread to copy, but the game changes them "
