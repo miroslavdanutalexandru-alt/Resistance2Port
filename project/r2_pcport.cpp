@@ -41,6 +41,7 @@
 #include <string>
 #include "port_osd.h"
 #include "port_ini_migrate.h"
+#include "port_access_keys.h"   /* WIN_ACCESS_HOTKEYS_FIX: no Sticky / Filter Keys dialog while in game */
 #pragma comment(lib, "xinput.lib")
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
@@ -785,7 +786,7 @@ static LRESULT CALLBACK game_subproc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         break;
     case WM_ACTIVATEAPP:
-        if (!w) ClipCursor(NULL);
+        if (!w) { ClipCursor(NULL); port_access_keys_focus(0); }   /* shortcuts back at once */
         else InterlockedIncrement(&g_port_audio_focus_gen);
         break;
     case WM_KILLFOCUS:
@@ -819,6 +820,7 @@ static void ui_tick(void* hwnd_)
     }
     const ULONGLONG now = GetTickCount64();
     const int focused = host_focused();
+    port_access_keys_focus(focused);   /* WIN_ACCESS_HOTKEYS_FIX: off while focused, back otherwise */
 
     /* focus: release the mouse at once; pause / mute as configured */
     { static int was = 1;
