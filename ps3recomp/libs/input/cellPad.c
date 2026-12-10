@@ -377,7 +377,8 @@ enum { KA_NONE = 0, KA_BTN, KA_LS_UP, KA_LS_DOWN, KA_LS_LEFT, KA_LS_RIGHT,
        KA_RS_UP, KA_RS_DOWN, KA_RS_LEFT, KA_RS_RIGHT, KA_INTERACT };
 typedef struct { int vk; int act; u16 btn; int role; } KbmBind;   /* role: KBM_ROLE_* (an L2 key's action) */
 static KbmBind s_kbm[96]; static int s_kbm_n = 0;
-static double s_kbm_sens = 1.0, s_kbm_dz = 0.28, s_kbm_smooth = 0.03;
+static double s_kbm_sens = 1.0, s_kbm_ads_sens = 1.0, s_kbm_zoom_slowdown = 1.0;
+static double s_kbm_dz = 0.28, s_kbm_smooth = 0.03;
 static int s_kbm_invert = 0, s_kbm_toggle_vk = VK_F8;
 #define KBM_WHEEL_UP   0x1001
 #define KBM_WHEEL_DOWN 0x1002
@@ -476,6 +477,8 @@ static const char* s_kbm_default =
     "\n"
     "# Mouse\n"
     "mouse_sensitivity = 1.00\n"
+    "mouse_ads_sensitivity = 1.00\n"
+    "mouse_zoom_slowdown = 1.00\n"
     "mouse_invert_y = 0\n"
     "mouse_look = direct        # direct: the mouse turns the camera 1:1 on foot; stick: old stick emulation\n"
     "mouse_degrees_per_count = 0.050   # direct look speed (x mouse_sensitivity, x the game's Look Sensitivity)\n"
@@ -667,6 +670,7 @@ static void kbm_load(void)
     }
     char line[256];
     s_kbm_n = 0;
+    s_kbm_ads_sens = 1.0; s_kbm_zoom_slowdown = 1.0;
     while (f && fgets(line, sizeof line, f)) {
         /* the comment names the launcher row: an L2 key is "Crouch" or "Sprint" */
         int role = KBM_ROLE_NONE;
@@ -680,6 +684,8 @@ static void kbm_load(void)
         char k[64], v[64];
         if (sscanf(line, " %63s", k) != 1 || sscanf(eq + 1, " %63s", v) != 1) continue;
         if (!_stricmp(k, "mouse_sensitivity")) { s_kbm_sens = atof(v); continue; }
+        if (!_stricmp(k, "mouse_ads_sensitivity")) { s_kbm_ads_sens = atof(v); continue; }
+        if (!_stricmp(k, "mouse_zoom_slowdown")) { s_kbm_zoom_slowdown = atof(v); continue; }
         if (!_stricmp(k, "mouse_invert_y"))    { s_kbm_invert = atoi(v); continue; }
         if (!_stricmp(k, "mouse_deadzone"))    { s_kbm_dz = atof(v); continue; }
         if (!_stricmp(k, "mouse_smoothing"))   { s_kbm_smooth = atof(v); continue; }
@@ -696,6 +702,8 @@ static void kbm_load(void)
             s_kbm[s_kbm_n].role = (act == KA_BTN && btn == CELL_PAD_CTRL_L2) ? role : KBM_ROLE_NONE; s_kbm_n++; }
     }
     if (f) fclose(f);
+    if (s_kbm_ads_sens < 0.05) s_kbm_ads_sens = 0.05; if (s_kbm_ads_sens > 3.0) s_kbm_ads_sens = 3.0;
+    if (s_kbm_zoom_slowdown < 0.0) s_kbm_zoom_slowdown = 0.0; if (s_kbm_zoom_slowdown > 2.0) s_kbm_zoom_slowdown = 2.0;
     g_ml_deg_per_count = s_ml_deg * s_kbm_sens;
     g_ml_invert_y = s_kbm_invert;
     pad_feat_init();
@@ -1212,6 +1220,30 @@ void cellpad_set_mouse_sens(double s)
     if (s > 4.0) s = 4.0;
     s_kbm_sens = s;
     g_ml_deg_per_count = s_ml_deg * s;
+}
+double cellpad_mouse_ads_sens(void)
+{
+    if (!s_kbm_loaded) { s_kbm_loaded = 1; kbm_load(); }
+    return s_kbm_ads_sens;
+}
+void cellpad_set_mouse_ads_sens(double s)
+{
+    if (!s_kbm_loaded) { s_kbm_loaded = 1; kbm_load(); }
+    if (s < 0.05) s = 0.05;
+    if (s > 3.0) s = 3.0;
+    s_kbm_ads_sens = s;
+}
+double cellpad_mouse_zoom_slowdown(void)
+{
+    if (!s_kbm_loaded) { s_kbm_loaded = 1; kbm_load(); }
+    return s_kbm_zoom_slowdown;
+}
+void cellpad_set_mouse_zoom_slowdown(double s)
+{
+    if (!s_kbm_loaded) { s_kbm_loaded = 1; kbm_load(); }
+    if (s < 0.0) s = 0.0;
+    if (s > 2.0) s = 2.0;
+    s_kbm_zoom_slowdown = s;
 }
 static int pad_state_active(const PadHostState* s)
 {

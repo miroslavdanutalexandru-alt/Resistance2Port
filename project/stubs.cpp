@@ -1507,6 +1507,46 @@ static int r2ml_is_pad0(uint32_t slot)
     return slot - base < 0x1AC4u;
 }
 extern "C" volatile double g_ml_sens_y;   /* cellPad.c: PAD_MOUSE_SENS_Y */
+extern "C" double cellpad_mouse_ads_sens(void);
+extern "C" double cellpad_mouse_zoom_slowdown(void);
+static SRWLOCK s_r2ml_opt_lock = SRWLOCK_INIT;
+/* Effective ADS / zoom multipliers: controls.txt by default, overridden by R2_ADS_SENS / R2_ZOOM_SENS when set. */
+static void r2ml_zoom_opts(double* out_ads, double* out_zoom)
+{
+    double ads = cellpad_mouse_ads_sens();
+    double zoom = cellpad_mouse_zoom_slowdown();
+    const char* ads_src = "controls.txt";
+    const char* zoom_src = "controls.txt";
+
+    AcquireSRWLockExclusive(&s_r2ml_opt_lock);
+    static int env_init = 0, env_has_ads = 0, env_has_zoom = 0;
+    static double env_ads = 1.0, env_zoom = 1.0;
+    if (!env_init) {
+        env_init = 1;
+        if (const char* e = getenv("R2_ADS_SENS"); e && *e) { env_has_ads = 1; env_ads = atof(e); }
+        if (const char* e = getenv("R2_ZOOM_SENS"); e && *e) { env_has_zoom = 1; env_zoom = atof(e); }
+    }
+    if (env_has_ads) { ads = env_ads; ads_src = "env R2_ADS_SENS"; }
+    if (env_has_zoom) { zoom = env_zoom; zoom_src = "env R2_ZOOM_SENS"; }
+    if (ads < 0.05) ads = 0.05; else if (ads > 3.0) ads = 3.0;
+    if (zoom < 0.0) zoom = 0.0; else if (zoom > 2.0) zoom = 2.0;
+
+    static int logged = 0;
+    static double last_ads = -1.0, last_zoom = -1.0;
+    static const char *last_ads_src = NULL, *last_zoom_src = NULL;
+    if (!logged || fabs(ads - last_ads) > 1e-6 || fabs(zoom - last_zoom) > 1e-6 ||
+        ads_src != last_ads_src || zoom_src != last_zoom_src) {
+        logged = 1;
+        last_ads = ads; last_zoom = zoom;
+        last_ads_src = ads_src; last_zoom_src = zoom_src;
+        fprintf(stderr, "[mouselook] ads %.2f (%s), zoom %.2f (%s)%c", ads, ads_src, zoom, zoom_src, 10);
+    }
+    ReleaseSRWLockExclusive(&s_r2ml_opt_lock);
+
+    if (out_ads) *out_ads = ads;
+    if (out_zoom) *out_zoom = zoom;
+}
+extern "C" void r2_mouselook_log_opts(void) { r2ml_zoom_opts(NULL, NULL); }
 /* cellPad.c (SDL3): gyro aiming with player 1's controller, taken here like
  * the mouse so it is not limited to the stick's resolution. */
 extern "C" int cellpad_gyro_active(void);
@@ -1637,13 +1677,10 @@ extern "C" void r2_mouselook_pre(ppu_context* ctx, uint32_t hero, uint32_t slot,
     }
     s_r2ml_zoom = 1.0f;
     if (vm_read16(hero + 0xAEC)) {   /* zoomed: the game scales the stick's yaw rate by f29 */
+        double zs = 1.0, ads = 1.0;
+        r2ml_zoom_opts(&ads, &zs);
         const double z = ctx->fpr[29];
-        static double zs = -1.0; if (zs < 0.0) { const char* e = getenv("R2_ZOOM_SENS"); zs = e ? atof(e) : 1.0;
-                                                 if (zs < 0.0) zs = 0.0; if (zs > 2.0) zs = 2.0; }
         if (z > 0.01 && z < 1.0) s_r2ml_zoom = (float)pow(z, zs);
-        /* R2_ADS_SENS: extra multiplier while aiming / scoped (1 = as before) */
-        static double ads = -1.0; if (ads < 0.0) { const char* e = getenv("R2_ADS_SENS"); ads = e && *e ? atof(e) : 1.0;
-                                                   if (ads < 0.1) ads = 0.1; if (ads > 3.0) ads = 3.0; }
         s_r2ml_zoom = (float)(s_r2ml_zoom * ads);
     }
     if (mouse) {
@@ -3023,6 +3060,7 @@ extern "C" void ps3_load_prx_modules(void)
 {
     ps3_hle_register_ctx(0xFC52A7A9u, "sys_game_process_exitspawn", hle_game_process_exitspawn);
     cellUserInfo_register_select();   /* local co-op: player 2 sign-in dialogs */
+    r2ml_zoom_opts(NULL, NULL);
     menu_probe_start();   /* v160b diag */
 #ifdef _WIN32
     { static char dbgpath[1024];
