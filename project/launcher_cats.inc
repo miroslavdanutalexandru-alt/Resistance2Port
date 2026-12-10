@@ -25,7 +25,7 @@ static const CatGroup g_cat[] = {
     { P_CONTROLS, "CONTROLLER",                    "padbackend padglyphs nswap enterbtn rumble p1pad lightbar pad_disconnect_pause pad_southpaw" },
     { P_CONTROLS, "GYRO",                          "gyro gyrosens gyroinvy gyrospace gyrocal" },
     { P_CONTROLS, "LOCAL CO-OP",                   "coop p2pad p2kb" },
-    { P_CONTROLS, "PC REMASTER (OFF = PS3 LOOK)",  "sixaxis adtrig" },
+    { P_CONTROLS, "PC REMASTER (OFF = PS3 LOOK)",  "sixaxis adtrig wkeys" },
     { P_CONTROLS, "CONTROLLER BUTTONS",            "padmap_*" },
     { P_AUDIO,    "SOUND",                         "volume audio_mono speakers audio_channels audio_buffer" },
     { P_AUDIO,    "IN THE BACKGROUND",             "background padbg" },

@@ -761,6 +761,8 @@ static void kbm_load(void)
         f = fopen("controls.txt", "r");
     }
     char line[256], aim_keys[48] = "", alt_keys[48] = "";
+    const char* wk = getenv("PORT_WEAPON_KEYS");
+    const int wkeys = wk && *wk && *wk != '0';
     s_kbm_n = 0;
     s_kbm_ads_sens = 1.0; s_kbm_zoom_slowdown = 1.0;
     while (f && fgets(line, sizeof line, f)) {
@@ -789,6 +791,9 @@ static void kbm_load(void)
         if (!_stricmp(k, "menu_mouse_step"))  { s_menu_step = atol(v); continue; }
         int vk = kbm_key(k); u16 btn = 0; int act = kbm_action(v, &btn);
         if (!vk || !act) { printf("[controls] ignored line: %s = %s\n", k, v); continue; }
+        /* PORT_WEAPON_KEYS (project/r2_weaponkeys.cpp): keys 1 and 2 pick the weapon slots instead */
+        if ((vk == '1' || vk == '2') && wkeys) {
+            printf("[controls] key %s = %s not used: Number keys pick weapons (PORT_WEAPON_KEYS) is on\n", k, v); continue; }
         if (act == KA_INTERACT) g_port_kbm_interact_bound = 1;
         if (act == KA_BTN && (btn == CELL_PAD_CTRL_L1 || btn == CELL_PAD_CTRL_R2)) {
             char* dst = btn == CELL_PAD_CTRL_L1 ? aim_keys : alt_keys;

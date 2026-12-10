@@ -27,13 +27,14 @@ These need more research into how the game works before they can be built. All o
 - **Contact shadows** and **volumetric fog / god rays.** Both need the sun or light direction, which hasn't been found in the game's data yet.
 - **Full-rate animation for far-away characters** (they animate at a lower rate at a distance; no switch for it has been found yet).
 - **Subtitle background box** and **recolouring the game's own crosshair.**
-- **Weapon hotkeys 1-9** on the keyboard (needs the game's inventory to be understood).
 - **Higher-precision depth** (32-bit / reversed-Z), to reduce flicker on far surfaces. Not safe yet.
 - **Skin shading** (subsurface scattering) for characters.
 - **More detail in trophies and Discord status** (difficulty, chapter), once the right values are confirmed.
 - **Ray-traced shadows and reflections**: a large project (estimated 8-12 weeks).
 - **Longer-lasting shell casings and decals.**
 - **Two-monitor split-screen** with mixed keyboard / controller input.
+
+Done: **Weapon hotkeys** — *Number keys pick weapons* (`PORT_WEAPON_KEYS=1`, off by default): keys 1 / 2 pick the two weapon slots (Resistance 2 has only two), through the game's own weapon swap. See [Controls](CONTROLS.md).
 
 ## Features
 

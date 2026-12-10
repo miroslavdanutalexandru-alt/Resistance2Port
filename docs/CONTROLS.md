@@ -6,6 +6,7 @@
 
 Keyboard and mouse are supported out of the box (WASD, mouse look, Mouse1 fire, Mouse2 aim, R reload, G grenade, E use, V/Mouse4 melee, Q / wheel switch weapon, T flashlight, M map, Esc pause). Controllers work too. All keyboard and mouse bindings can be changed in the launcher.
 
+**Number keys pick weapons** (remaster, off by default; launcher *Controls › PC remaster*, F9 menu, `PORT_WEAPON_KEYS=1`): **1** picks your first weapon slot and **2** the second (Resistance 2 carries two weapons; slot 1 is the weapon in hand when the level or checkpoint loads, and a weapon you pick up takes the slot of the one it replaced). Whatever `controls.txt` binds to 1 and 2 is ignored while it is on — by default 1 is *Switch grenade type*, so bind that to another key.
 **Button prompts follow the device you used last.** Touch the keyboard or mouse and the on-screen prompts (hints, menu legends, tutorial text) show your keys; press a button or move a stick on a controller and they switch to that controller's buttons. Switching is instant and works mid-game. With an Xbox / XInput controller (or any non-PlayStation pad) the prompts show Xbox buttons, drawn by the port as simple coloured letters (no copied artwork):
 
 | PS3 | Xbox | PS3 | Xbox |

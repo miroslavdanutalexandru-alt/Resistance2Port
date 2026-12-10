@@ -321,6 +321,7 @@ add_executable(${PROJECT_NAME}
     r2_menurows.cpp
     r2_swfpatch.cpp
     r2_cheats.cpp
+    r2_weaponkeys.cpp     # PORT_WEAPON_KEYS: number keys 1 / 2 pick the weapon slots (off by default)
     r2_fifodiff.cpp       # R2_FIFO_DIFF: FIFO-diff trace for the native-renderer research (off by default)
     r2_native.cpp         # R2_NATIVE: native-renderer run markers (off by default)
     r2_native_verify.cpp  # R2_NATIVE_VERIFY: live word check of the native predictors (off by default)

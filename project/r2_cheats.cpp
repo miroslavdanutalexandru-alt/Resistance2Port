@@ -305,8 +305,10 @@ static void god_death(int god, int ndead)
     was = god && ndead;
 }
 
+extern "C" void r2_weapon_keys_frame(ppu_context* ctx);   /* r2_weaponkeys.cpp: PORT_WEAPON_KEYS (benchmark runs too) */
 extern "C" void r2_cheats_frame(ppu_context* ctx)
 {
+    r2_weapon_keys_frame(ctx);
     static int init = 0;
     if (!init) {
         init = 1;

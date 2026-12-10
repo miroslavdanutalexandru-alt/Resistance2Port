@@ -751,7 +751,10 @@ extern "C" void cellaudio_set_full_range(int on);                       /* cellA
 static void live_fullrange(const std::string& v) { cellaudio_set_full_range(v == "1"); }
 static void live_sixaxis(const std::string& v) { cellpad_set_pad_opt("PAD_SIXAXIS", v.c_str()); }
 static void live_adtrig(const std::string& v) { cellpad_set_pad_opt("PAD_ADAPTIVE_TRIGGERS", v.c_str()); }
+extern "C" void r2_weapon_keys_set(int on);   /* r2_weaponkeys.cpp */
+static void live_wkeys(const std::string& v) { r2_weapon_keys_set(!v.empty() && v != "0"); }
 static const struct { const char* ini; const char* env; } s_remaster_keys[] = {
+    { "wkeys", "PORT_WEAPON_KEYS" },
     { "lut", ENVN("LUT") }, { "lutmix", ENVN("LUT_MIX") }, { "spatial", "PORT_SPATIAL_AUDIO" },
     { "fullrange", "PORT_AUDIO_FULL_RANGE" }, { "sixaxis", "PAD_SIXAXIS" }, { "adtrig", "PAD_ADAPTIVE_TRIGGERS" },
     { "mblur", "PORT_MBLUR" },
@@ -789,7 +792,7 @@ static void opts_init(void)
             { {L"Off", ""}, {L"Protanopia (red)", "1"}, {L"Deuteranopia (green)", "2"}, {L"Tritanopia (blue)", "3"} }, "", live_cvd);
     /* PC remaster (same keys / values as the launcher rows; Off = the PS3 look) */
     opt_add(L"Original PS3 look", L"Turns every PC remaster option off at once (colour grading, 3D audio, full range, Sixaxis, "
-            L"adaptive triggers, motion blur, HD textures). Choose Apply.", "ps3look", "PORT_PS3LOOK", 0,
+            L"adaptive triggers, number keys for weapons, motion blur, HD textures). Choose Apply.", "ps3look", "PORT_PS3LOOK", 0,
             { {L"\u2014", ""}, {L"Apply", "1"} }, "", live_ps3look);
     opt_add(L"Colour grading (LUT)", L"Remaster: grade the picture with a .cube LUT from the luts folder. Takes effect on restart.",
             "lut", ENVN("LUT"), 1, { {L"Off (PS3 look)", ""}, {L"Original (identity)", "original"}, {L"Custom (luts\\custom.cube)", "custom"} }, "", NULL);
@@ -803,6 +806,8 @@ static void opts_init(void)
             "sixaxis", "PAD_SIXAXIS", 0, { {L"Off", ""}, {L"On", "1"} }, "", live_sixaxis);
     opt_add(L"DualSense adaptive triggers", L"Remaster: R2 resistance wall, L2 light resistance during play (DualSense, SDL3 controller support).",
             "adtrig", "PAD_ADAPTIVE_TRIGGERS", 0, { {L"Off", ""}, {L"On", "1"} }, "", live_adtrig);
+    opt_add(L"Number keys pick weapons", L"Remaster: keyboard 1 picks the first weapon slot, 2 the second (what controls.txt puts on 1 / 2 is not used then).",
+            "wkeys", "PORT_WEAPON_KEYS", 0, { {L"Off", ""}, {L"On", "1"} }, "", live_wkeys);
     /* same key, values and env as launcher.cpp "gamma"; title / help as R1's row (R2/R3 apply it at the next start) */
     opt_add(L"Brightness", L"Picture gamma on top of the game's own brightness option (SDR; in HDR use HDR paper white). Takes effect on restart.",
             "gamma", "PS3_DISPLAY_GAMMA", 1,

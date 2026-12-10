@@ -1648,6 +1648,11 @@ static void register_input_options()
     add_option(SEC_INPUT, "sixaxis", "Sixaxis motion (tilt / shake prompts)",
                "Uses your controller's motion sensors for the game's tilt and shake prompts.",
                "PAD_SIXAXIS", { {"Off", ""}, {"On", "1"} }, 0);
+    // r2_weaponkeys.cpp: keys 1 / 2 set the game's pending weapon (player+0x3E2C); cellPad.c drops 1 / 2 from controls.txt
+    add_option(SEC_INPUT, "wkeys", "Number keys pick weapons",
+               "Keyboard: 1 picks the first weapon slot, 2 the second. Whatever controls.txt puts on 1 and 2 "
+               "(by default 1 = grenade type) is not used while this is on.",
+               "PORT_WEAPON_KEYS", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_INPUT, "lightbar", "Light bar",
                "Lights the PlayStation controller's light bar in the player's colour.",
                "PAD_LIGHTBAR", { {"Player colour", ""}, {"Off", "0"} }, 0);
