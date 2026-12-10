@@ -7,7 +7,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 
 A small hotfix and extras update.
 
-- **Compendium**: Setup now builds a local page of the game's weapons, enemies and intel (text, pictures and stats) from *your own* game files. Open it with the new **Compendium** button in the launcher. Nothing from the game is shipped or downloaded.
+- **Compendium**: Setup now builds a local page of the game's weapons, enemies and intel (text, pictures and stats) from *your own* game files. Open it from the launcher's new **Extras** page. Nothing from the game is shipped or downloaded.
 - **Better mouse (thanks guitaripod and 3941701)**: mice that send absolute positions now work; left click chooses, right click goes back and the wheel scrolls in the menus; new *Aiming sensitivity* and *Zoom slowdown* sliders replace the old ADS preset.
 - **Clearer Setup**: the first-install time estimate now depends on your CPU, and Setup prints it at the start.
 - **Fewer antivirus false alarms**: developer-only scripts are no longer in the player zip, and the launcher and installer now carry proper version information.
