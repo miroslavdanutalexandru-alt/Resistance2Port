@@ -6893,7 +6893,7 @@ index 8452579..6a46cc6 100644
  
  				auto convert = [](u32 input) -> u16
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-index 7cb1137..f022cd5 100644
+index 7cb1137..0569a4d 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 @@ -3,22 +3,81 @@
@@ -6978,13 +6978,14 @@ index 7cb1137..f022cd5 100644
  		}
  
  		void semaphore_acquire(context* ctx, u32 /*reg*/, u32 arg)
-@@ -38,8 +97,39 @@ namespace rsx
+@@ -38,8 +97,54 @@ namespace rsx
  			RSX(ctx)->last_sema_cmd = RSX(ctx)->fifo_ctrl->get_pos() - 4;
  			RSX(ctx)->last_sema_addr = addr;
  
 +			// R2PORT: deferred labels whose reports are done land first; the rest always drain before the compare.
 +			// A queued release to this label can sit behind a stale value that already equals arg (label reset /
 +			// SPU clear, R3 label 77); passing on it would let that release land after the RSX moved on.
++			bool r2_acq_passed_own = false; // R2_ACQ_LABEL_KEEP
 +			RSX(ctx)->r2_poll_deferred_labels(false);
 +			if (RSX(ctx)->r2_has_deferred_labels())
 +			{
@@ -7001,14 +7002,28 @@ index 7cb1137..f022cd5 100644
 +				{
 +					r2prof::addx(r2prof::zc_acq_kept);
 +				}
++				else if (keep && RSX(ctx)->r2_deferred_label_value_at(addr) == std::optional<u32>(arg))
++				{
++					// The acquire waits for a release already queued in front of it: on the RSX that release has
++					// happened (commands run in order), so the acquire passes. Memory keeps the old value until the
++					// label lands in order; the guest sees nothing new.
++					r2prof::addx(r2prof::zc_acq_own);
++					r2_acq_passed_own = true;
++				}
 +				else
 +				{
++					r2prof::addx(RSX(ctx)->r2_has_deferred_label_at(addr) ? r2prof::zc_acq_own_other : r2prof::zc_acq_notyet);
 +					RSX(ctx)->r2_poll_deferred_labels(true, 1);
 +				}
 +			}
 +
 +			// R3_SEMFIX: an SPU clear of this label that a late RSX release overwrote counts as landed
 +			semfix_set_base(ctx->fw.label_addr);
++			if (r2_acq_passed_own)
++			{
++				RSX(ctx)->fifo_wake_delay(2);
++				return;
++			}
 +			if (sema != arg && g_semfix_base) semfix_try_acquire(addr, arg);
 +
  			if (sema == arg)
@@ -7018,7 +7033,7 @@ index 7cb1137..f022cd5 100644
  				// Flip semaphore doesnt need wake-up delay
  				if (addr != ctx->fw.label_addr + 0x10)
  				{
-@@ -49,13 +139,25 @@ namespace rsx
+@@ -49,13 +154,25 @@ namespace rsx
  
  				return;
  			}
@@ -7048,7 +7063,7 @@ index 7cb1137..f022cd5 100644
  
  			while (sema != arg)
  			{
-@@ -71,6 +173,37 @@ namespace rsx
+@@ -71,6 +188,37 @@ namespace rsx
  					break;
  				}
  
@@ -7086,7 +7101,7 @@ index 7cb1137..f022cd5 100644
  				if (const auto tdr = static_cast<u64>(g_cfg.video.driver_recovery_timeout))
  				{
  					const u64 current = get_system_time();
-@@ -89,6 +222,14 @@ namespace rsx
+@@ -89,6 +237,14 @@ namespace rsx
  					{
  						// If longer than driver timeout force exit
  						rsx_log.error("nv406e::semaphore_acquire has timed out. semaphore_address=0x%X", addr);
@@ -7101,7 +7116,7 @@ index 7cb1137..f022cd5 100644
  						break;
  					}
  				}
-@@ -106,6 +247,8 @@ namespace rsx
+@@ -106,6 +262,8 @@ namespace rsx
  				utils::spin_on_cacheline_once(atomic_sema, sema, 100);
  			}
  
@@ -12138,7 +12153,7 @@ index a572df4..a5be80d 100644
  
  	void thread::request_renderer_update()
 diff --git a/rpcs3/Emu/RSX/RSXThread.h b/rpcs3/Emu/RSX/RSXThread.h
-index 7f134af..3cd8f37 100644
+index 7f134af..523986b 100644
 --- a/rpcs3/Emu/RSX/RSXThread.h
 +++ b/rpcs3/Emu/RSX/RSXThread.h
 @@ -129,6 +129,16 @@ namespace rsx
@@ -12176,7 +12191,7 @@ index 7f134af..3cd8f37 100644
  		core_renderer& core() { return m_ctx->core; }
  		display_output& display() { return m_display_out; }
  		display_engine& display_ctrl() { return m_display; }
-@@ -325,6 +339,30 @@ namespace rsx
+@@ -325,6 +339,37 @@ namespace rsx
  		flags32_t read_barrier(u32 memory_address, u32 memory_range, bool unconditional);
  		void sync_hint(FIFO::interrupt_hint hint, reports::sync_hint_payload_t payload);
  
@@ -12192,6 +12207,13 @@ index 7f134af..3cd8f37 100644
 +		{
 +			for (const auto& l : m_r2_deferred_labels) if (l.address == address) return true;
 +			return false;
++		}
++		// R2PORT: value of the newest queued release to this label (what the RSX has released there, in command order)
++		std::optional<u32> r2_deferred_label_value_at(u32 address) const
++		{
++			for (auto it = m_r2_deferred_labels.rbegin(); it != m_r2_deferred_labels.rend(); ++it)
++				if (it->address == address) return it->data;
++			return std::nullopt;
 +		}
 +		// site: who asked for a blocking drain (R2_RSX_PROF "blocking drains by site"): 0 other, 1 acquire, 2 REF,
 +		// 3 flip semaphore, 4 idle FIFO, 5 flip, 6 exact sync (308A), 7 acquire wait loop
@@ -66286,7 +66308,7 @@ index 0000000..62af424
 +}
 diff --git a/rpcs3/Emu/RSX/port_prof.h b/rpcs3/Emu/RSX/port_prof.h
 new file mode 100644
-index 0000000..3ecdd7a
+index 0000000..db97e88
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_prof.h
 @@ -0,0 +1,350 @@
@@ -66364,7 +66386,7 @@ index 0000000..3ecdd7a
 +		zc_dsite0, zc_dsite1, zc_dsite2, zc_dsite3, zc_dsite4, zc_dsite5, zc_dsite6, zc_dsite7,
 +		zc_dsns0, zc_dsns1, zc_dsns2, zc_dsns3, zc_dsns4, zc_dsns5, zc_dsns6, zc_dsns7,
 +		// R2_ACQ_LABEL_KEEP: semaphore acquires that kept the label queue instead of draining it
-+		zc_acq_kept,
++		zc_acq_kept, zc_acq_own, zc_acq_own_other, zc_acq_notyet,
 +		// Round 4: fb-bind lock phase split (ns), worst rebind lock time, rebinds whose lock phase took > 20 us
 +		fbb_lk_discard_ns, fbb_lk_orphan_ns, fbb_lk_color_ns, fbb_lk_depth_ns, fbb_lk_max_ns, fbb_lk_slow,
 +		// texture cache: m_cache_mutex wait on rsx::thread, invalidate_range_impl_base calls/ns/sections unprotected,
