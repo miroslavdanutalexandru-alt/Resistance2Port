@@ -6,7 +6,7 @@ Install problems (SmartScreen, antivirus, memory, downloads) are in [INSTALL.md]
 
 ## About game files
 
-> ⚠️ **Not Perfect.** I have only tested it **on my PC** (Ryzen 5 5600X, GeForce RTX 5070, 32 GB RAM, Windows 11, 1080p screen) and haven't beaten the game. The campaign has been played through the opening Iceland levels; past that it's untested, so things could go wrong. Some crashes or freezes may happen.
+> ⚠️ **Beta.** Every chapter has been played on my PC, but the campaign hasn't been completed in one run yet. Some crashes or freezes may still happen: please [report them](REPORTING.md).
 
 > **No game files and no translated game code are distributed, in this repository or in the installer.** You need your own copy of the game. Setup decrypts its program on your PC, translates it into C/C++ and builds the game there; the generated code and the built game never leave your PC, and no prebuilt game program is released. The repository holds the port's own code plus the small references it needs to find its place in the game's program: function addresses, patch values and short context lines from the generated code (`tools/hooks/` and `project/r2_patches.cpp`).
 
@@ -51,6 +51,6 @@ Install problems (SmartScreen, antivirus, memory, downloads) are in [INSTALL.md]
 
 ## What is the Compendium?
 
-Setup reads the game's own weapon, enemy and intel entries (text, pictures and stat sheets) from your copy of the game and makes a local page, `compendium\index.html`. The launcher's **Compendium** button (under *Folders*) opens it in your web browser; it has a search box. Nothing is downloaded or shipped with the port: the page is made on your PC in a few seconds, and only made again when the game files change. To make it by hand: `python tools\compendium\build_compendium.py` (`--force` makes it again).
+Setup reads the game's own weapon, enemy and intel entries (text, pictures and stat sheets) from your copy of the game and makes a local page, `compendium\index.html`. The launcher's **Extras** page has a button that opens it in your web browser; it has a search box. Nothing is downloaded or shipped with the port: the page is made on your PC in a few seconds, and only made again when the game files change. To make it by hand: `python tools\compendium\build_compendium.py` (`--force` makes it again).
 
 Resistance 2: weapon cards with their stats per mode (campaign, enemy, multiplayer, co-op), and the campaign and co-op intel. Resistance 2 has no bestiary, so enemies are names only.

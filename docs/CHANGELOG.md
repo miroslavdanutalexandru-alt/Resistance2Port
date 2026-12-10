@@ -14,8 +14,8 @@ A small hotfix and extras update.
 
 ## 0.4.0-beta
 
-The biggest update so far: about 540 changes since 0.3.2-beta. Some fixes are marked *not yet tested in game* in the
-detailed notes, so please report anything that looks wrong ([REPORTING.md](REPORTING.md)).
+The biggest update so far: about 540 changes since 0.3.2-beta. Please report anything that looks wrong
+([REPORTING.md](REPORTING.md)).
 
 ### Highlights
 
@@ -77,7 +77,7 @@ detailed notes, so please report anything that looks wrong ([REPORTING.md](REPOR
 - Smaller lights (for example the Bay prison lamps) no longer switch off and on at 30 fps.
 - Textures no longer flicker for a single frame.
 - Lights on the Chicago Leviathan no longer blink (possible fix, #34).
-- A squad mate no longer disappears for 2-3 frames when pressed against a wall (#28, not yet tested in game).
+- A squad mate no longer disappears for 2-3 frames when pressed against a wall (#28).
 
 **Crashes and freezes**
 
@@ -117,7 +117,7 @@ detailed notes, so please report anything that looks wrong ([REPORTING.md](REPOR
 - Minimizing the game pauses it, and restoring it is instant.
 - No hitch when a Windows notification or overlay appears.
 - DualSense / DSX controllers now work when the game is started from Steam.
-- *Modern aiming* option for controllers (not yet tested in game).
+- *Modern aiming* option for controllers.
 - Key bindings changed in game (F9) no longer revert the next time you press Play (#28).
 - Binding a key in game now moves it instead of leaving it on two actions.
 - Player 2 on keyboard and mouse: mouse look fixed.

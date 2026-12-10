@@ -2,11 +2,13 @@
 
 A static recompilation of the PS3 game *Resistance 2* into a native Windows program. No emulation of the CPU: the game's PowerPC and SPU code is translated to C/C++ and compiled for your PC. Graphics go through RPCS3's Vulkan renderer, with NVIDIA DLSS / AMD FSR upscaling, 60 fps, keyboard and mouse controls, and higher resolutions.
 
-> ⚠️ **Not perfect.** I have only tested it **on my PC** (Ryzen 5 5600X, GeForce RTX 5070, 32 GB RAM, Windows 11, 1080p screen) and haven't beaten the game. The campaign has been played through the opening Iceland levels; past that it's untested. Some crashes or freezes may happen.
+> ⚠️ **Beta.** Every chapter has been played on my PC, but the campaign hasn't been completed in one run yet. Some crashes or freezes may still happen: please [report them](docs/REPORTING.md).
+
+**Performance on my PC** (Ryzen 5 5600X, GeForce RTX 5070, 32 GB RAM, Windows 11, 1080p): a steady **60 fps** in most places; the biggest fights are limited by the CPU and can drop to the high 30s, and level streaming can dip briefly lower.
 
 > **No game files are included.** You need your own copy of the game. Setup builds the game on your PC from your copy; the generated code and the built game never leave your PC, and no prebuilt game is released. (Full notice: [docs/FAQ.md](docs/FAQ.md#about-game-files).)
 
-**New in 0.4.0-beta:** faster heavy scenes, fewer shader stutters, fixed water and dark characters, smoother Frame Generation and new optional remaster features. See the [changelog](docs/CHANGELOG.md).
+**New in 0.4.1-beta:** the Compendium (weapons, enemies and intel from your own game files, on the launcher's Extras page), a Setup time estimate for your PC and fewer antivirus false alarms. See the [changelog](docs/CHANGELOG.md).
 
 ## What you need
 
@@ -53,6 +55,25 @@ Full controls, gyro aiming, local co-op and online: [docs/CONTROLS.md](docs/CONT
 - **Shared shader list** and **shaderscan** for fewer shader stutters ([docs/SHADERS.md](docs/SHADERS.md)).
 - Mods folder ([docs/MODDING.md](docs/MODDING.md)), built-in benchmark and automatic updates.
 
+## How it works
+
+- Setup decrypts the game's program from your copy and translates its PowerPC (PPU) and SPU code into C/C++ (static recompilation), re-applies this port's own fixes to that code, and compiles it into a normal Windows program with clang. Nothing is emulated at run time.
+- [ps3recomp](https://github.com/sp00nznet/ps3recomp) (by sp00nznet, modified here) replaces the PS3 system: memory, threads, file system, audio, input and SPU scheduling.
+- Graphics: the game's RSX command stream goes to RPCS3's RSX core and **Vulkan** renderer, built in as a library with this port's patch (DLSS / FSR upscaling, display modes, fixes for running outside the emulator). Setup downloads RPCS3's source and applies the patch.
+
+### Insomniac engine quirks
+
+- **Built around SPU jobs.** The main game thread hands collision, particles, animation and other work to the PS3's SPU co-processors and waits for the answers. On a PC those jobs run as translated code on ordinary CPU threads, so in heavy fights the frame rate is set by the main thread and those jobs, which is why a fast CPU helps most.
+- **Made for 30 fps.** The game clock has minimum frame times, and some movement code assumes a 30 fps step: above about 75 fps the hero could not start walking. The port patches these so 60 fps and higher work.
+- **Waits on the GPU.** The game asks the graphics chip how many pixels of an object were visible (occlusion / ZCULL queries) and uses the answers to hide things. On a PC, waiting for those answers stalled the renderer, and with upscalers the counts wobble, which made characters blink out (fixed).
+- **Shaders are made on the fly.** Every PS3 shader has to be translated and compiled for your graphics card the first time it is seen, which causes stutters. A shared list of the shaders seen in full playthroughs, plus [shaderscan](https://github.com/miroslavdanutalexandru-alt/shaderscan), compiles them before you play.
+
+### Why not a native renderer?
+
+A renderer written just for this game would still have to translate the same PS3 graphics commands and shaders, so most of the work stays. And the renderer is not what limits the frame rate: after the render-thread fixes (in Resistance 2's first helicopter level it went from about 30 to about 54 fps; it now needs about 9 µs per draw), the game's own main thread and SPU jobs are the limit. A new renderer would also throw away the accuracy RPCS3 has built up over many years. So the work goes into the CPU side instead. A native renderer is still being researched (`R2_NATIVE`, off by default), but it isn't expected to raise the frame rate much.
+
+The full technical notes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
+
 ## Known issues
 
 - Only tested on one PC, mostly in the opening Iceland levels. Occasional freezes can still happen.
@@ -67,19 +88,23 @@ The full list, with explanations: [docs/FAQ.md](docs/FAQ.md#known-issues-full-li
 
 ## Future plans
 
-Planned, but not done yet (details in [docs/ROADMAP.md](docs/ROADMAP.md)):
+No dates; priorities depend on what testers report (details in [docs/ROADMAP.md](docs/ROADMAP.md)).
 
-- Fix the remaining freezes and test the later levels.
-- Free-camera photo mode.
-- Contact shadows, and volumetric fog / god rays.
-- Full-rate animation for far-away characters.
-- Subtitle background box and a recolourable game crosshair.
-- Weapon hotkeys 1-9 on the keyboard.
+- Fix the remaining freezes.
 - Ambient occlusion that works with DLSS, and less shimmer on foliage and fences.
-- Ray-traced shadows and reflections (a big project).
-- Online co-op through community servers, and two-monitor split-screen.
-- A native renderer (in research) and a reliable ultrawide HUD.
+- A reliable ultrawide HUD.
+- **Online co-op** through community servers.
 - Possibly one launcher for all three Resistance ports.
+
+**PC remaster ideas** (optional, like the remaster options already in; some need a lot of research and may not turn out possible):
+
+- Free-camera **photo mode**.
+- **Contact shadows** and **volumetric fog / god rays**.
+- Full-rate animation for far-away characters.
+- Subtitle background box and a recolourable crosshair.
+- **Weapon hotkeys 1-9** on the keyboard.
+- **Ray-traced shadows and reflections** (a big project).
+- **Two-monitor split-screen**.
 
 ## Reporting problems
 
