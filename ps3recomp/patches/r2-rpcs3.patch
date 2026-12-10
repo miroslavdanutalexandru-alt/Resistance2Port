@@ -37812,10 +37812,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..f5b3bef
+index 0000000..86d4e76
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,14090 @@
+@@ -0,0 +1,14103 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -41738,7 +41738,7 @@ index 0000000..f5b3bef
 +	resolve_memo_t g_resolve_memo;
 +
 +	// R2_RSX_PROF only: om_classify sub-step time (helper lane or inline), printed on the [pipe-split] / [rec-defer] line
-+	enum om_step : u32 { osp_pair_nearest, osp_pick_nearest, osp_exact_ref, osp_extract, osp_count };
++	enum om_step : u32 { osp_pair_nearest, osp_pick_nearest, osp_exact_ref, osp_extract, osp_nonaffine, osp_count };
 +	struct om_step_prof_t
 +	{
 +		std::atomic<u64> ns[osp_count]{}, n[osp_count]{};
@@ -42786,6 +42786,26 @@ index 0000000..f5b3bef
 +		return 0;
 +	}
 +
++	// L1 distance of two constant blocks read in rd order, leaving out the 4 camera rows [row0, row0 + 4) (SSE2 form of the
++	// non-affine c_dist loop: the bound is still tested after every read, so the early-out points are unchanged).
++	inline double om_rows_l1(const float* a, const float* b, const u16* rd, usz n, u32 row0, double bound)
++	{
++		const __m128d abs_mask = _mm_castsi128_pd(_mm_set1_epi64x(0x7fffffffffffffffll));
++		__m128d acc = _mm_setzero_pd();
++		double d = 0;
++		for (usz k = 0; k < n; ++k)
++		{
++			if (rd[k] >= row0 && rd[k] < row0 + 4) continue;
++			const __m128 va = _mm_loadu_ps(a + k * 4), vb = _mm_loadu_ps(b + k * 4);
++			const __m128d d0 = _mm_and_pd(_mm_sub_pd(_mm_cvtps_pd(va), _mm_cvtps_pd(vb)), abs_mask);
++			const __m128d d1 = _mm_and_pd(_mm_sub_pd(_mm_cvtps_pd(_mm_movehl_ps(va, va)), _mm_cvtps_pd(_mm_movehl_ps(vb, vb))), abs_mask);
++			acc = _mm_add_pd(acc, _mm_add_pd(d0, d1));
++			d = _mm_cvtsd_f64(_mm_add_sd(acc, _mm_unpackhi_pd(acc, acc)));
++			if (d >= bound) break;
++		}
++		return d;
++	}
++
 +	// RSX_DLSS_OBJMV_PAIR_NEAREST (om_classify, exact-key pairs whose constants changed): re-pairs e with the closest
 +	// previous occurrence of its draw (r2om_pair_nearest, under half the ordinal pair's distance d0). True: identical
 +	// constants, static (camera motion); false: own motion, e.prev possibly re-paired.
@@ -43248,6 +43268,7 @@ index 0000000..f5b3bef
 +				const float* b = st.prev_F.consts.data() + p.const_off;
 +				if (std::memcmp(a, b, e.prog->reads.size() * 4 * sizeof(float)) != 0)
 +				{
++					const om_step_scope osp_na(osp_nonaffine);
 +					// RSX_DLSS_OBJMV_PAIR_NEAREST: another instance's constants (the draw order shifted)? The camera rows
 +					// (when known) are left out: the same for every previous-frame candidate.
 +					const auto& rd = e.prog->reads;
@@ -43255,15 +43276,7 @@ index 0000000..f5b3bef
 +					const auto c_dist = [&](const mvp_entry& q, double bound) -> double
 +					{
 +						if (q.prog != e.prog || q.branch_bits != e.branch_bits) return -1.0;
-+						const float* qb = st.prev_F.consts.data() + q.const_off;
-+						double d = 0;
-+						for (usz k = 0; k < rd.size(); ++k)
-+						{
-+							if (rd[k] >= row0 && rd[k] < row0 + 4) continue;
-+							for (u32 j = 0; j < 4; ++j) d += std::fabs(static_cast<double>(a[k * 4 + j]) - qb[k * 4 + j]);
-+							if (d >= bound) break;
-+						}
-+						return d;
++						return om_rows_l1(a, st.prev_F.consts.data() + q.const_off, rd.data(), rd.size(), row0, bound);
 +					};
 +					if (om_pair_nearest(e, c_dist, p.branch_bits == e.branch_bits ? c_dist(p, HUGE_VAL) : HUGE_VAL))
 +						return;
@@ -46259,9 +46272,9 @@ index 0000000..f5b3bef
 +							ns[k] = g_osp.ns[k].exchange(0, std::memory_order_relaxed);
 +							n[k] = g_osp.n[k].exchange(0, std::memory_order_relaxed);
 +						}
-+						std::snprintf(osp_txt, sizeof(osp_txt), "; classify steps us/frame (calls/frame): pair-nearest %.0f (%.0f), nearest search %.0f (%.0f), exact-ref %.0f (%.0f), matrix extraction %.0f (%.0f)",
++						std::snprintf(osp_txt, sizeof(osp_txt), "; classify steps us/frame (calls/frame): pair-nearest %.0f (%.0f), nearest search %.0f (%.0f), exact-ref %.0f (%.0f), matrix extraction %.0f (%.0f), non-affine (foliage) pairing %.0f (%.0f)",
 +							ns[osp_pair_nearest] / 1000.0 / fr, n[osp_pair_nearest] / fr, ns[osp_pick_nearest] / 1000.0 / fr, n[osp_pick_nearest] / fr,
-+							ns[osp_exact_ref] / 1000.0 / fr, n[osp_exact_ref] / fr, ns[osp_extract] / 1000.0 / fr, n[osp_extract] / fr);
++							ns[osp_exact_ref] / 1000.0 / fr, n[osp_exact_ref] / fr, ns[osp_extract] / 1000.0 / fr, n[osp_extract] / fr, ns[osp_nonaffine] / 1000.0 / fr, n[osp_nonaffine] / fr);
 +						if (r2cfg().om_cache)
 +						{
 +							auto& c = g_omc;
