@@ -868,8 +868,11 @@ static DWORD WINAPI spu_phys_watch_thread(LPVOID p)
     static const uint32_t W[3] = { 0x400FB000u, 0x10328E00u, 0x10328E20u };
     uint32_t last[3][8] = {{0}};
     for (;;) {
-        if (!vm_base || !s_phys_ring) { Sleep(10); continue; }
-        for (int w = 0; w < 3; w++) {
+        /* PHYS_TRACE off: no ring, but keep serving the logs\\ftrace.now
+         * trigger (F7/F11 debug keys) at a 10 ms poll. */
+        const int watch = vm_base && s_phys_ring;
+        if (!watch) Sleep(10);
+        for (int w = 0; watch && w < 3; w++) {
             const volatile uint8_t* q = vm_base + W[w];
             uint32_t cur[8]; int diff = 0;
             for (int i = 0; i < 8; i++) {
@@ -890,14 +893,14 @@ static DWORD WINAPI spu_phys_watch_thread(LPVOID p)
          * exactly by spu_phys_atomic. PHYS_WATCH=spin restores the spin. */
         { static int spin_mode = -1;
           if (spin_mode < 0) { const char* w = getenv("PHYS_WATCH"); spin_mode = (w && !strcmp(w, "spin")) ? 1 : 0; }
-          if (spin_mode) { for (int i = 0; i < 32; i++) YieldProcessor(); } else Sleep(1); }
+          if (!watch) {} else if (spin_mode) { for (int i = 0; i < 32; i++) YieldProcessor(); } else Sleep(1); }
         /* logs\\ftrace.now -> record the frame timeline (ps3_ftrace) for the
          * next N seconds (file content, default 6) into logs/ftrace_reqK.txt.
          * Needs PS3_FTRACE set (a far start, e.g. 99999:6:<path>, keeps the
          * recorder disarmed until this; ps3_ft_trigger allocates and arms;
          * a trigger while a capture records or is written is logged, ignored). */
         { static unsigned fspin = 0;
-          if ((++fspin & 0x7Fu) == 0 && GetFileAttributesA("logs\\ftrace.now") != INVALID_FILE_ATTRIBUTES) {
+          if ((++fspin & (watch ? 0x7Fu : 0x0Fu)) == 0 && GetFileAttributesA("logs\\ftrace.now") != INVALID_FILE_ATTRIBUTES) {
               double secs = 6.0;
               { FILE* ff = fopen("logs\\ftrace.now", "r"); if (ff) { double v; if (fscanf(ff, "%lf", &v) == 1 && v > 0 && v < 120) secs = v; fclose(ff); } }
               MoveFileExA("logs\\ftrace.now", "logs\\ftrace.done", MOVEFILE_REPLACE_EXISTING);
@@ -921,11 +924,14 @@ void spu_phys_trace(const spu_context* spu, uint32_t cmd, uint32_t lsa, uint32_t
 {
     static volatile int en = -1; static volatile LONG once = 0;
     if (en < 0 && InterlockedCompareExchange(&once, 1, 0) != 0) { while (en < 0) YieldProcessor(); }
-    if (en < 0) { const char* e = getenv("PHYS_TRACE"); int v = e ? atoi(e) : 1;
+    /* Off by default (as in R1): every traced DMA paid a global InterlockedIncrement
+     * + QPC + a 64 MB ring write. PHYS_TRACE=1 restores it (ring dump on
+     * PHYS_ABANDON / logs\\phys.now). */
+    if (en < 0) { const char* e = getenv("PHYS_TRACE"); int v = e ? atoi(e) : 0;
                   if (v) s_phys_ring = (spu_phys_ent*)calloc(SPU_PHYS_RING, sizeof(spu_phys_ent));
                   if (!s_phys_ring) v = 0;
                   const char* w = getenv("PHYS_WATCH");
-                  if (v && !(w && w[0] == '0')) CreateThread(NULL, 0, spu_phys_watch_thread, NULL, 0, NULL);
+                  if (!(w && w[0] == '0')) CreateThread(NULL, 0, spu_phys_watch_thread, NULL, 0, NULL);
                   en = v; }
     if (!en) return;
     LONG k = InterlockedIncrement(&s_phys_n) - 1;
