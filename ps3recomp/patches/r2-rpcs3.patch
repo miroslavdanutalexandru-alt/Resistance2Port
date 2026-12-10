@@ -38136,10 +38136,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..205a269
+index 0000000..d1ff892
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,14322 @@
+@@ -0,0 +1,14331 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -44848,8 +44848,8 @@ index 0000000..205a269
 +// flags (+0x13c; bits 1/2 = on), fade (+0x164, rate +0x168), phase (+0x300), enable (+0x144), published texture (+0x148),
 +// job handle (+0x188), how many draws rendered the caustic target (grid; its vertex buffer, and whether it changed after the
 +// draw) and how many sampled it (use). Up to 4000 lines; a vertex buffer summary every 300 frames.
-+template <typename Ctx, typename SC>
-+static void r2_caustic_trace(Ctx* ctx, SC& sc)
++template <typename Ctx, typename SC, typename FSD>
++static void r2_caustic_trace(Ctx* ctx, SC& sc, const FSD& fsd)
 +{
 +	static const bool trace = [] { const char* e = std::getenv("R2_CAUSTIC_TRACE"); return e && *e && *e != '0'; }();
 +	static const bool sync = [] { const char* e = std::getenv("R2_CAUSTIC_SYNC"); return e && *e && *e != '0'; }();
@@ -44858,7 +44858,7 @@ index 0000000..205a269
 +	struct cs_t
 +	{
 +		u32 fid = ~0u, done = 0, flags = 0, fade = 0, rate = 0, phase = 0, en = 0, pub = 0, job = 0, tex = 0, grid = 0, use = 0, vb = 0, vbea = 0;
-+		u32 lines = 0, tot = 0, chg = 0, waits = 0, timeouts = 0;
++		u32 lines = 0, tot = 0, chg = 0, waits = 0, timeouts = 0, u_rt = 0, u_mem = 0, u_oth = 0, u_cyc = 0;
 +		u64 draws = 0, h0 = 0, wait_ns = 0, wait_max_ns = 0;
 +		u32 waited_us = 0; // this frame
 +	};
@@ -44894,9 +44894,9 @@ index 0000000..205a269
 +			if (c.fid != ~0u && (c.flags || c.use || c.grid) && c.lines < 4000)
 +			{
 +				c.lines++;
-+				std::printf("[caus] fid %u ran %d flags 0x%x fade %.3f rate %.3f phase %.3f en 0x%08x pub 0x%08x job 0x%08x | tex 0x%08x grid %u (vb 0x%08x %s, waited %u us) use %u of %llu draws\n",
++				std::printf("[caus] fid %u ran %d flags 0x%x fade %.3f rate %.3f phase %.3f en 0x%08x pub 0x%08x job 0x%08x | tex 0x%08x grid %u (vb 0x%08x %s, waited %u us) use %u (from the render target %u, from memory %u, other %u, feedback %u) of %llu draws\n",
 +					c.fid, c.done == c.fid, c.flags, std::bit_cast<f32>(c.fade), std::bit_cast<f32>(c.rate), std::bit_cast<f32>(c.phase), c.en, c.pub, c.job,
-+					c.tex, c.grid, c.vb, !c.vbea ? "-" : chg ? "CHANGED after draw" : "same", c.waited_us, c.use, static_cast<unsigned long long>(c.draws));
++					c.tex, c.grid, c.vb, !c.vbea ? "-" : chg ? "CHANGED after draw" : "same", c.waited_us, c.use, c.u_rt, c.u_mem, c.u_oth, c.u_cyc, static_cast<unsigned long long>(c.draws));
 +				if (c.tot && !(c.tot % 300))
 +					std::printf("[caus] grid vertex buffer changed after its draw in %u of %u frames; R2_CAUSTIC_SYNC waits %u (avg %.1f us, max %.1f us, timeouts %u)\n",
 +						c.chg, c.tot, c.waits, c.waits ? c.wait_ns / 1000.0 / c.waits : 0.0, c.wait_max_ns / 1000.0, c.timeouts);
@@ -44974,7 +44974,16 @@ index 0000000..205a269
 +	{
 +		if (!(mask & 1) || !regs->fragment_textures[i].enabled()) continue;
 +		const auto& t = regs->fragment_textures[i];
-+		if (rsx::get_address(ctx, t.offset(), t.location()) == c.tex) { c.use++; break; }
++		if (rsx::get_address(ctx, t.offset(), t.location()) != c.tex) continue;
++		c.use++;
++		// where the texture cache took it from for this draw (load_texture_env ran before this): the 256x256 render target, or
++		// a copy of guest memory (stale: the caustic pattern of an earlier frame, or none)
++		if (const auto* d = fsd[i].get(); !d) c.u_oth++;
++		else if (d->is_cyclic_reference) c.u_cyc++;
++		else if (d->upload_context == rsx::texture_upload_context::framebuffer_storage) c.u_rt++;
++		else if (d->upload_context == rsx::texture_upload_context::shader_read) c.u_mem++;
++		else c.u_oth++;
++		break;
 +	}
 +}
 +
@@ -44993,7 +45002,7 @@ index 0000000..205a269
 +	st.fx_dw = false;
 +	st.fx_caus = false;
 +	st.fx_unj = false;
-+	r2_caustic_trace(m_ctx, res()->surface_cache); // R2_CAUSTIC_TRACE (diagnostic, default off)
++	r2_caustic_trace(m_ctx, res()->surface_cache, m_fs_sampler_descriptors); // R2_CAUSTIC_TRACE (diagnostic, default off)
 +	if (!r2cfg().mode || !own_backend_ready()) return 0;
 +	if (st.aa_done && !g_om_def_running && !st.om_defer_q.empty()) om_defer_kick(); // RSX_AA_OBJMV_DEFER
 +	const u64 pd_t0 = r2prof::enabled ? r2prof::now_ns() : 0; // R2_RSX_PROF split
