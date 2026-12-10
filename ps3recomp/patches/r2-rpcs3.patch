@@ -38136,10 +38136,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..34fd3ad
+index 0000000..beb3642
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,14180 @@
+@@ -0,0 +1,14233 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -44837,6 +44837,58 @@ index 0000000..34fd3ad
 +	e[1] = st.jdm_gen;
 +}
 +
++// R2_CAUSTIC_TRACE=1 (diagnostic, default off): one "[caus]" line per game frame while the caustic projector
++// (FUN_006c16a8, struct S = *(*(u32*)0x00DE628C - 0x8000)) is active: its frame id (+0x6c), flags (+0x13c; bits 1/2 = published),
++// fade (+0x168), phase (+0x300), published texture (+0x180), job handle (+0x188), and in that frame how many draws rendered
++// the 256x256 caustic target (grid, with the first vertex array's offset) and how many sampled it (use). Up to 4000 lines.
++template <typename Ctx, typename SC>
++static void r2_caustic_trace(Ctx* ctx, SC& sc)
++{
++	static const bool on = [] { const char* e = std::getenv("R2_CAUSTIC_TRACE"); return e && *e && *e != '0'; }();
++	if (!on) return;
++	struct cs_t { u32 fid = ~0u, flags = 0, fade = 0, phase = 0, pub = 0, job = 0, tex = 0, grid = 0, use = 0, vb = 0, lines = 0; u64 draws = 0; };
++	static cs_t c;
++	const auto rd = [](u32 a, u32& v) { if (!vm::check_addr(a, vm::page_readable, 4)) return false; v = vm::read32(a); return true; };
++	u32 p = 0, s = 0, fid = 0, off = 0, dim = 0;
++	if (!rd(0x00DE628C, p) || p < 0x8000 || !rd(p - 0x8000, s) || !s || !rd(s + 0x6c, fid)) return;
++	if (fid != c.fid)
++	{
++		if (c.fid != ~0u && (c.flags || c.use || c.grid) && c.lines < 4000)
++		{
++			c.lines++;
++			std::printf("[caus] fid %u flags 0x%08x fade %.3f phase %.3f pub 0x%08x job 0x%08x | tex 0x%08x grid %u (vb 0x%08x) use %u of %llu draws\n",
++				c.fid, c.flags, std::bit_cast<f32>(c.fade), std::bit_cast<f32>(c.phase), c.pub, c.job, c.tex, c.grid, c.vb, c.use,
++				static_cast<unsigned long long>(c.draws));
++			std::fflush(stdout);
++		}
++		c = cs_t{ .lines = c.lines };
++		c.fid = fid;
++		rd(s + 0x13c, c.flags);
++		rd(s + 0x168, c.fade);
++		rd(s + 0x300, c.phase);
++		rd(s + 0x180, c.pub);
++		rd(s + 0x188, c.job);
++		if (rd(s + 0x2a0, dim) && dim == 0x01000100u && rd(s + 0x288, off) && off < ctx->rsxthr->local_mem_size)
++			c.tex = rsx::constants::local_mem_base + off;
++	}
++	c.draws++;
++	if (!c.tex) return;
++	const auto regs = REGS(ctx);
++	if (sc.m_bound_render_targets[0].second && sc.m_bound_render_targets[0].first == c.tex)
++	{
++		if (!c.grid++)
++			for (u32 i = 0; i < 16; ++i)
++				if (regs->vertex_arrays_info[i].size()) { c.vb = regs->vertex_arrays_info[i].offset(); break; }
++		return;
++	}
++	for (u32 mask = ctx->program.fp_metadata.referenced_textures_mask, i = 0; mask; mask >>= 1, ++i)
++	{
++		if (!(mask & 1) || !regs->fragment_textures[i].enabled()) continue;
++		const auto& t = regs->fragment_textures[i];
++		if (rsx::get_address(ctx, t.offset(), t.location()) == c.tex) { c.use++; break; }
++	}
++}
++
 +int VKGSRender::r2aa_on_draw()
 +{
 +	om_lane_join("r2aa_on_draw", true); // RSX_RECORD_DEFER
@@ -44852,6 +44904,7 @@ index 0000000..34fd3ad
 +	st.fx_dw = false;
 +	st.fx_caus = false;
 +	st.fx_unj = false;
++	r2_caustic_trace(m_ctx, res()->surface_cache); // R2_CAUSTIC_TRACE (diagnostic, default off)
 +	if (!r2cfg().mode || !own_backend_ready()) return 0;
 +	if (st.aa_done && !g_om_def_running && !st.om_defer_q.empty()) om_defer_kick(); // RSX_AA_OBJMV_DEFER
 +	const u64 pd_t0 = r2prof::enabled ? r2prof::now_ns() : 0; // R2_RSX_PROF split
