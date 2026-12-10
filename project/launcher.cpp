@@ -40,6 +40,8 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "r2_autoconfig.h"
 #include "r2_trophy_data.h"
 #include <shlobj.h>
+#include <shlwapi.h>
+#pragma comment(lib, "shlwapi.lib")
 #include <tlhelp32.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
@@ -75,70 +77,68 @@ struct Setting {
     int section = SEC_NONE;
     const char* only_renderer = nullptr;      // greyed out unless this renderer is selected ("rpcs3" / "vulkan" / "rpcs3|d3d12")
     const char* tier_val[4] = {};            // recommended value for the Low/Medium/High/Ultra tier (nullptr = def)
+    // not on any page (testing / diagnostic / experimental rows, launcher_cats.inc cat_mark_hidden): settings.ini
+    // values are ignored, the default is written, and log / diagnostic switches write nothing to settings.bat
+    bool hidden = false;
 };
 
 enum { S_DISPLAY, S_WINDOW, S_FPS, S_VSYNC, S_RES, S_FSR, S_UPSCALE, S_ANISO, S_FILTER, S_SHARPEN, S_RENDERER, S_CPU,
        S_SHADER, S_COUNT };
+
+// Environment switches that only log, trace, profile, validate or dump: a hidden option with one of these names
+// never reaches settings.bat, whatever its default or an old settings.ini says.
+static bool env_is_debug(const char* env)
+{
+    static const char* const pat[] = { "DIAG", "_LOG", "LOG_", "PROF", "STATS", "TRACE", "DEBUG", "DUMP", "VERIFY",
+                                       "VALIDATE", "_CHECK", "BENCH", "FRAMETIME", "HITCH", "_AB", "GPU_TIME",
+                                       "PGO", "RECORD", "FIFODIFF", "FIFO_DIFF", "CENSUS", "CAPTURE", "GPU_PASS",
+                                       "OFFCPU", "FT_EXCLUDE" };
+    for (const char* p : pat) if (strstr(env, p)) return true;
+    return false;
+}
 static std::vector<Setting> g_set = {
     { "display", "Display mode",
-      "Borderless fills the screen and lets you Alt+Tab instantly. Exclusive fullscreen gives the game the "
-      "display (lowest latency; Alt+Tab is slower). Windowed uses the window size below. "
-      "Alt+Enter switches between windowed and fullscreen in game.",
+      "Borderless fills the screen and switches with Alt+Tab instantly. Exclusive fullscreen has the "
+      "lowest latency. Windowed uses the window size below.",
       { {"Borderless fullscreen", "borderless"}, {"Exclusive fullscreen", "exclusive"}, {"Windowed", "windowed"} }, 0 },
     { "window", "Window size",
-      "The size of the game window in Windowed mode. Fullscreen modes always use your screen's resolution.",
+      "Size of the game window in Windowed mode.",
       { {"1280 x 720", "1280x720"}, {"1600 x 900", "1600x900"}, {"1920 x 1080", "1920x1080"},
         {"2560 x 1440", "2560x1440"}, {"3840 x 2160", "3840x2160"} }, 2 },
     { "fps", "Frame rate",
-      "The PS3 game runs at 30 fps. 60 fps doubles how often the game updates and draws; the game measures "
-      "real time each frame, so it does not play faster. Needs about twice the CPU and GPU time. "
-      "40 / 45 suit 120 Hz / 90 Hz screens and handhelds. 72 to 240 / Match display / Uncapped go further (uncapped: as fast as the PC allows; "
-      "best with VSync Auto or Off and a G-Sync / FreeSync monitor). Above 60 fps the game's physics still "
-      "steps at 60 Hz; 60 is recommended."
-      " On a fixed-refresh screen (Display sync) the limit becomes an even share of the refresh rate (60 -> 72 at 144 Hz) and steps down one share (48) while the PC can't hold it, back up when it can.",
+      "60 fps is recommended. 30 fps is the PS3 original; 40 or 45 suit handhelds and 90/120 Hz "
+      "screens. Higher rates need a fast PC.",
       { {"30 fps  (PS3 original)", "30"}, {"40 fps  (Steam Deck / 120 Hz screens)", "40"}, {"45 fps  (90 Hz screens)", "45"},
         {"60 fps", "60"}, {"72 fps  (144 Hz screens)", "72"}, {"90 fps  (experimental)", "90"},
         {"120 fps  (experimental)", "120"}, {"144 fps  (experimental)", "144"}, {"165 fps  (experimental)", "165"},
         {"240 fps  (experimental)", "240"}, {"Match display refresh", "refresh"}, {"Just under refresh  (G-Sync / FreeSync)", "vrr"},
         {"Uncapped", "0"} }, 3 },
     { "vsync", "VSync",
-      "Off is smoothest with a G-Sync / FreeSync monitor and has the lowest input lag. On removes tearing on "
-      "other screens. Adaptive syncs when the game keeps up and tears instead of stuttering when it doesn't. "
-      "Auto uses On whenever the frame rate is capped at or below your display's refresh (it never waits then, and "
-      "it is what G-Sync / FreeSync follow) and Adaptive when uncapped.",
+      "Removes screen tearing. Use Off with a G-Sync or FreeSync monitor for the lowest input lag; "
+      "Auto suits other screens.",
       { {"Off", "0"}, {"On", "1"}, {"Adaptive", "adaptive"}, {"Auto", "auto"} }, 0 },
     { "res", "Render resolution",
-      "The resolution the game draws at. Higher is sharper (shadows too) but costs GPU time only - it does not "
-      "help or hurt slowdowns in big fights, which are limited by the CPU. "
-      "Above your screen's resolution it acts as supersampling: 3840 x 2160 with DLAA on a 1080p screen "
-      "looks like NVIDIA DLDSR.",
+      "The resolution the game draws at. Higher is sharper but costs GPU time.",
       { {"1280 x 720  (PS3 original)", "1"}, {"1920 x 1080", "1.5"}, {"2560 x 1440", "2"},
         {"3200 x 1800", "2.5"}, {"3840 x 2160", "3"} }, 4 },
     { "fsr", "Anti-aliasing",
-      "Smooths jagged edges and shimmer. NVIDIA DLSS uses NVIDIA's AI model on GeForce RTX cards - the "
-      "sharpest and steadiest; it falls back to FSR on other GPUs. AMD FSR 3.1 works on any GPU. "
-      "Intel XeSS is Intel's AI upscaler and runs on any GPU (fastest on Intel Arc; experimental, "
-      "Compatible renderer only). If DLSS or XeSS can't start, FSR 3.1 is used. Fast motion can ghost slightly.",
+      "Smooths jagged edges. NVIDIA DLSS is best on GeForce RTX cards; AMD FSR 3.1 works on any GPU.",
       { {"Off  (PS3 original)", "0"}, {"AMD FSR 3.1", "1"}, {"NVIDIA DLSS", "2"},
         {"Intel XeSS  (experimental)", "4"} }, 2 },
     { "upscale", "Upscaling",
-      "With DLSS, FSR or XeSS on, draws the 3D scene at a lower resolution and upscales it to the render "
-      "resolution - much faster. Native (DLAA) draws it at full resolution. Performance is the "
-      "recommended way to reach 3840 x 2160; the HUD always stays at full resolution.",
+      "Draws the scene at a lower resolution and upscales it, which is much faster. Native (DLAA) gives "
+      "the best quality.",
       { {"Native  (DLAA)", "1"}, {"Quality  (67%)", "0.667"}, {"Balanced  (58%)", "0.58"},
         {"Performance  (50%)", "0.5"} }, 3 },
     { "aniso", "Texture filtering",
-      "Keeps floors and walls sharp when seen at an angle. 16x costs almost nothing on a modern GPU.",
+      "Keeps floors and walls sharp at an angle. 16x is recommended on modern GPUs.",
       { {"Trilinear  (PS3 original)", "0"}, {"Anisotropic 2x", "2"}, {"Anisotropic 4x", "4"},
         {"Anisotropic 8x", "8"}, {"Anisotropic 16x", "16"} }, 0 },
     { "filter", "Scaling",
-      "How the image is resized to fit your screen when the sizes differ. Smooth suits most people; "
-      "Sharp pixels gives a crisp, blocky look. AMD FSR 1 upscales spatially and sharpens (Sharpening sets "
-      "how much).",
+      "How the picture is resized to fit your screen. Smooth suits most people.",
       { {"Smooth", "linear"}, {"Sharp pixels", "point"}, {"AMD FSR 1", "fsr"} }, 0 },
     { "sharpen", "Sharpening",
-      "Counteracts the softness of scaling and anti-aliasing. Off when the render resolution matches your "
-      "screen and anti-aliasing is off.",
+      "Adds sharpness to counter the softness of upscaling and anti-aliasing.",
       { {"Off", "0"}, {"Low", "0.25"}, {"Medium", "0.5"}, {"High", "0.8"} }, 1 },
     { "renderer", "Renderer",
       "Compatible draws through RPCS3's PS3 graphics emulation - use this one. Direct3D 12 is NOT WORKING YET: "
@@ -149,15 +149,11 @@ static std::vector<Setting> g_set = {
       // Vulkan renderer is hidden (still built): register_options() adds it back with R2_RENDERER_FORCE_NATIVE=1.
       { {"Compatible  (RPCS3)", "rpcs3"}, {"Direct3D 12  (not working yet - testing only)", "d3d12"} }, 0 },
     { "cpu", "CPU profile",
-      "How the game uses your processor. Auto picks from your core count: Low trims busy-waiting and "
-      "helper threads for 4-core CPUs, Mid for 6-core CPUs, High changes nothing.",
+      "How the game uses your processor. Auto is recommended.",
       { {"Auto", "auto"}, {"Low  (4 cores)", "low"}, {"Mid  (6 cores)", "mid"}, {"High  (8+ cores)", "high"} }, 0 },
     { "shaders", "Shader compilation",
-      "How the Compatible renderer builds a GPU program that is not in the shader cache yet (the first visit to "
-      "an area). Synchronous (recommended) builds it at once: a short hitch the first time, but nothing is ever "
-      "missing from the picture. Asynchronous builds it in the background: no hitch, but an object can be "
-      "missing or show purple / green patches for a moment the first time it appears. Compiled shaders are "
-      "kept, so either gets smoother as you play.",
+      "Synchronous (recommended) may hitch briefly the first time an effect appears. Asynchronous "
+      "avoids the hitch, but objects can be missing for a moment.",
       { {"Synchronous", "sync"}, {"Asynchronous", "async"}, {"Asynchronous + interpreter  (experimental)", "interp"} }, 0 },
 };
 
@@ -189,90 +185,67 @@ static void register_options()
     // GRAPHICS QUALITY (game-side quality patches: LOD, shadows, FOV, post effects) and
     // RENDERER QUALITY (renderer switches) are added here as they land.
     add_option(SEC_GAME_QUALITY, "fullres", "Native scene resolution",
-               "The game lowers its 3D scene from 1280 x 704 to 1152 x 640 whenever a frame takes too long on the "
-               "GPU, then stretches it. On keeps the full resolution every frame - sharper, no resolution "
-               "flicker. Costs a little GPU time.",
+               "Keeps the 3D scene at full resolution instead of lowering it when the GPU is busy. Sharper, "
+               "costs a little GPU time.",
                "R2_PATCH_FULLRES", { {"Off  (PS3 original)", ""}, {"On", "1"} }, 0);
     add_option(SEC_GAME_QUALITY, "noloadshed", "Never reduce quality under load",
-               "The game also shortens level-of-detail distances, trims effects and lowers the resolution on frames "
-               "it thinks were slow on the GPU. On PC those timings are not the PS3's: it flickered detail and the "
-               "DLSS/FSR input. On (default) keeps full detail every frame (includes Native scene resolution); "
-               "Off restores the PS3 behaviour.",
+               "Keeps full detail and resolution every frame instead of lowering them when the game thinks "
+               "it is slow. Recommended: On.",
                "R2_PATCH_NO_LOADSHED", { {"On  (full detail)", ""}, {"Off  (PS3 original)", "0"} }, 0);
     add_option(SEC_GAME_QUALITY, "lodscale", "Level of detail distance",
-               "How far away objects switch to simpler models and fade out. Higher keeps detailed models "
-               "further away. Costs mostly CPU time: more objects to animate and draw, every frame - the first "
-               "thing to lower if big fights slow down on a 6-core CPU. Experimental above Original.",
+               "How far away objects keep their detailed models. Higher looks better but costs CPU time; "
+               "lower it first if big fights slow down.",
                "R2_PATCH_LOD_SCALE", { {"Original", ""}, {"1.25x", "1.25"}, {"1.5x", "1.5"}, {"2x", "2"}, {"3x", "3"}, {"4x", "4"} }, 0);
     // r2_patches.cpp R2_GOVERNOR_MS (CPU-time path of func_002C3780; 20..200 or off)
     add_option(SEC_GAME_QUALITY, "governor", "Reduce detail when the CPU is slow",
-               "The game lowers some detail on its own when a frame takes more than 36.6 ms of processor time "
-               "(below about 27 fps) and restores it under 30 ms. Earlier (30 ms) steps in from about 33 fps: on "
-               "4-core processors (Ryzen 5 3400G, Core i5 quad-cores) big fights stay smoother and the game's sound "
-               "keeps its speed, with the game's reduced detail in those moments. Never (default) keeps full detail "
-               "and stops lights such as the med bay caustics flickering on and off when a frame runs long. "
-               "Recommended for this PC picks Original on 4-core processors and Never on faster ones.",
+               "Lets the game lower some detail when the CPU is too slow. Never keeps full detail; Earlier "
+               "helps 4-core CPUs stay smooth.",
                "R2_GOVERNOR_MS", { {"Never", ""}, {"Original  (36.6 ms)", "orig"}, {"Earlier  (30 ms, weak CPUs)", "30"} }, 0);
     add_option(SEC_GAME_QUALITY, "fov", "Field of view",
-               "Widens the view (RPCS3's \"Extended FOV\" patch). Only the 3D camera is widened, so shadows stay "
-               "aligned; the arms and weapon keep the original view. Wider views draw more objects (a little CPU time). "
-               "Also in the in-game PC menu (F10), where it applies at once. The percentage is how much wider the "
-               "view is; above +43% is experimental (stronger edge stretching).",
+               "Widens the camera view. Your arms and weapon keep the original view. Above +43% the edges "
+               "stretch noticeably.",
                // r2_patches.cpp FOV-safe: any K in 0.3..1 (view width ~ 1/K); the values of the old Wider / Widest
                // presets (0.85 / 0.7) are kept so saved settings still match. r2_pcport.cpp lists the same steps.
                "R2_PATCH_FOV_VALUE", { {"Original", ""}, {"+5%", "0.95"}, {"+11%", "0.9"}, {"+18%  (Wider)", "0.85"},
                                        {"+25%", "0.8"}, {"+33%", "0.75"}, {"+43%  (Widest)", "0.7"},
                                        {"+54%  (experimental)", "0.65"}, {"+67%  (experimental)", "0.6"} }, 0);
     add_option(SEC_RENDER_QUALITY, "shadowscale", "Shadow resolution",
-               "Renders the game's shadow maps at a higher resolution: sharper, steadier shadow edges. Costs GPU time "
-               "and video memory.",
+               "Draws shadows at a higher resolution for sharper, steadier edges. Costs GPU time and video "
+               "memory.",
                "RSX_SHADOW_SCALE", { {"Original", ""}, {"2x", "2"}, {"4x", "4"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "fxfullres", "Effects resolution",
-               "The PS3 draws smoke, particles, glow and blur at half or quarter resolution. Full draws the half-"
-               "resolution effects at full resolution; Full (all) also the quarter-resolution ones. Costs GPU time "
-               "(not CPU), heavy with lots of smoke at a high render resolution.",
+               "Draws smoke, particles and glow at full resolution instead of half or quarter. Sharper "
+               "effects, costs GPU time.",
                "RSX_FX_FULLRES", { {"Original", ""}, {"Full", "1"}, {"Full (all)", "2"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "ssao", "Ambient occlusion",
-               "Game: as the game (Resistance 2 has no ambient occlusion of its own; the default). "
-               "Port SSAO adds the port's own screen-space AO on top. CACAO (AMD FidelityFX CACAO) "
-               "draws soft contact shadows in corners and creases from the scene depth. "
-               "Off draws no AO at all. Works with every Anti-aliasing setting; with DLSS, FSR or XeSS it is computed "
-               "at the internal resolution, before upscaling. Costs GPU time (not CPU). Experimental.",
+               "Adds soft shadows in corners and creases. Resistance 2 has none of its own, so Game is the "
+               "original look. Costs GPU time.",
                "R2_AO_MODE", { {"Game  (none of its own)", ""}, {"Port SSAO  (extra, experimental)", "1"},
                                  {"CACAO  (experimental)", "cacao"}, {"Off  (no AO)", "off"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "aoquality", "Ambient occlusion quality",
-               "Quality of the CACAO ambient occlusion: Low (3 samples), Medium (5 samples, sharper edges and detail) or High (12 samples, normal-aware edges). Costs GPU time; only used with Ambient occlusion: CACAO.",
+               "Quality of the CACAO ambient occlusion. Higher is smoother but costs more GPU time.",
                "R2_AO_QUALITY", { {"Medium", ""}, {"Low", "low"}, {"High", "high"} }, 0, {}, "rpcs3");
     // FragmentProgramDecompiler.cpp (patch): R2_WATER_SSR, see VKR2Gfx.h water_ssr_level
     add_option(SEC_RENDER_QUALITY, "waterssr", "Water reflections (SSR)",
-               "Adds real reflections of the scene (rocks, buildings, machines, characters) to the ocean and ponds, "
-               "worked out from what is on screen (screen-space reflections). Where the reflected thing is off screen "
-               "the game's own sky reflection shows, as before. The game's own water shine (Fresnel) is kept. Low: 24 "
-               "steps, reflections up to about 800 m. High: 48 steps, up to about 2 km (far buildings and ships). "
-               "Costs GPU time only on "
-               "screens with water. New and experimental.",
+               "Adds real reflections of the scene on water. High reflects further away. Costs GPU time only "
+               "where there is water.",
                "R2_WATER_SSR", { {"Off  (PS3 original)", ""}, {"Low", "low"}, {"High", "high"} }, 0, {}, "rpcs3");
     // VKFragmentProgram.cpp / RSXFragmentTextureOps.glsl (patch): R2_SHADOW_PCF, see VKR2Gfx.h shadow_pcf_level
     add_option(SEC_RENDER_QUALITY, "shadowpcf", "Soft shadows",
-               "Smooths the jagged, blocky edges of shadows by averaging more shadow-map samples per pixel (wider "
-               "PCF filtering). Works well together with Shadow resolution. Low: 9 samples. High: 16 samples, softer. "
-               "Costs a little GPU time on shadowed surfaces. New and experimental.",
+               "Smooths the blocky edges of shadows. High is softer. Costs a little GPU time.",
                "R2_SHADOW_PCF", { {"Off  (PS3 original)", ""}, {"Low", "low"}, {"High", "high"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp (patch) r2aa_run: PORT_MBLUR, remaster motion blur from the upscaler's motion vectors
     add_option(SEC_RENDER_QUALITY, "mblur", "Motion blur (remaster)",
-               "PC remaster option, Off = the PS3 look. Blurs moving parts of the picture along their motion, before "
-               "the HUD is drawn (the HUD and your weapon stay sharp). Needs Anti-aliasing / upscaling set to DLSS, "
-               "DLAA, FSR 3.1 or XeSS (it uses their motion data); with anything else it does nothing. Strength is how "
-               "much of one frame's motion is blurred. Costs GPU time only when on.",
+               "Blurs moving parts of the picture. Needs DLSS, DLAA, FSR 3.1 or XeSS anti-aliasing. Off is "
+               "the PS3 look.",
                "PORT_MBLUR", { {"Off  (PS3 original)", ""}, {"Low  (25%)", "25"}, {"Medium  (50%)", "50"},
                                {"High  (75%)", "75"}, {"Full  (100%)", "100"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "hudfix", "Ultrawide HUD",
-               "With an ultrawide aspect ratio, keeps the HUD and menus in a centred 16:9 area instead of stretching "
-               "them. Experimental.",
+               "On ultrawide screens, keeps the HUD and menus in a centred 16:9 area instead of stretching "
+               "them.",
                "RSX_HUD_FIX", { {"Stretched", ""}, {"Centred 16:9  (experimental)", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "texpack", "Texture pack",
-               "Loads replacement textures from mods\\textures (DDS / PNG named after the texture's hash, see Dump "
-               "textures). Only the textures in the pack change.",
+               "Loads replacement textures from the mods\\textures folder.",
                "RSX_TEXPACK", { {"Off", ""}, {"On  (mods\\textures)", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "texdump", "Dump textures",
                "Writes every texture the game uploads to texdump\\ (DDS / PNG) for making a texture pack. Slow; "
@@ -280,84 +253,57 @@ static void register_options()
                "RSX_TEXDUMP", { {"Off", ""}, {"On", "1"}, {"Menus / HUD only  (for HD UI pack)", "ui"},
                                {"Hashes only  (fast, for textures_hd)", "hashes"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "texhd", "HD texture pack (textures_hd)",
-               "Loads modder HD textures from textures_hd\\<hash>.dds (BC7 or the game's DXT format, 1x to 8x the "
-               "original size, all mip levels). Files load in the background: a texture shows its original look for "
-               "a moment, then switches. Textures with no file are untouched. Dump textures > Hashes only lists the "
-               "hashes (texdump\\hashes.tsv). Off = the PS3 textures. New and experimental.",
+               "Loads HD replacement textures from the textures_hd folder. Textures switch to HD a moment "
+               "after they appear. Off is the PS3 look.",
                "RSX_TEXTURES_HD", { {"Off  (PS3 original)", ""}, {"On  (textures_hd)", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "hdui", "HD UI pack",
-               "Loads the AI-upscaled menu / HUD textures from mods\\hd_ui, made on this PC from your game files by "
-               "Saves & tools > Create HD UI pack. Missing or damaged files fall back to the game's own textures. "
-               "Experimental.",
+               "Uses the HD menu and HUD textures made with Saves & tools > Create HD UI pack.",
                "RSX_HD_UI", { {"Off", ""}, {"On  (mods\\hd_ui)", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "objmv", "Object motion vectors",
-               "DLSS / FSR: On gives moving characters and objects their own motion. Pros: sharper moving objects, less "
-               "ghosting and smearing. Cons: CPU time on the renderer thread for every object drawn (it competes with "
-               "the game in big fights); cloth and other dynamic meshes only get partial motion. Off uses camera "
-               "motion only and is the better choice when big fights slow down.",
+               "Gives moving characters their own motion data for DLSS and FSR: less ghosting, but costs CPU "
+               "time. Turn off if big fights slow down.",
                "RSX_DLSS_OBJMV", { {"Off", "0"}, {"On", "1"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp RSX_FSR_FX_REACTIVE: effect-draw coverage as FSR 3.1's reactive mask (remaster, opt-in)
     add_option(SEC_RENDER_QUALITY, "fsr_fxreactive", "FSR: steadier smoke and sparks (reactive mask)",
-               "FSR only (Anti-aliasing = AMD FSR). On: smoke, fire, sparks and muzzle flashes are marked in FSR's "
-               "reactive mask, as Resistance 1 does and DLSS already gets, so FSR leans on the current frame there "
-               "instead of dragging them along the surface behind them (less smearing and trailing). "
-               "Off: as before.",
+               "FSR only: reduces smearing on smoke, fire and sparks. Recommended: On.",
                "RSX_FSR_FX_REACTIVE", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp r2cfg RSX_DLSS_PRESET (NVSDK_NGX_DLSS_Hint_Render_Preset, DLSS 310.x)
     add_option(SEC_RENDER_QUALITY, "dlsspreset", "DLSS preset",
-               "Which DLSS model to use (Anti-aliasing = NVIDIA DLSS only). Auto: CNN preset E on RTX 20/30 (the "
-               "transformer models cost much more there), NVIDIA's choice otherwise. K: transformer, sharpest and most "
-               "stable, best for DLAA / Quality / Balanced. M: newer transformer, NVIDIA's Performance default; try it "
-               "first against boiling smoke, sparks and particles. L: for Ultra Performance. J: like K with slightly "
-               "less ghosting but more flicker. E / F: old CNN models, fastest on RTX 20/30, more ghosting and boiling.",
+               "Which DLSS model to use. Auto picks the best one for your GPU. K is sharpest; E and F are "
+               "fastest on RTX 20 and 30 cards.",
                "RSX_DLSS_PRESET", { {"Auto", ""}, {"NVIDIA default", "default"}, {"K  (transformer)", "K"},
                                     {"M  (transformer 2, Performance)", "M"}, {"L  (transformer 2, Ultra Performance)", "L"},
                                     {"J  (transformer)", "J"}, {"E  (CNN, fast on RTX 20/30)", "E"}, {"F  (CNN)", "F"} },
                0, {}, "rpcs3");
     // r2rsx_bridge.cpp: g_cfg.video.texture_lod_bias, added to every texture's own bias (on top of the upscaler's)
     add_option(SEC_RENDER_QUALITY, "lodbias", "Texture detail (LOD bias)",
-               "Shifts which texture mip level is used everywhere, on top of the automatic sharpening the upscaler "
-               "already applies. Negative = sharper distant textures. Pros: crisper floors and walls far away. Cons: "
-               "too negative shimmers and aliases in motion; positive is blurrier but calmer.",
+               "Makes distant textures sharper or softer. Sharper settings can shimmer in motion.",
                "R2_LOD_BIAS", { {"As the game", ""}, {"-0.5  (sharper)", "-0.5"}, {"-1  (sharpest)", "-1"},
                                 {"+0.5  (softer)", "0.5"} }, 0, {}, "rpcs3");
     // SHADER CACHE (Performance page): VKGSRender.cpp preload_shaders. Not part of the recommendation.
     add_option(SEC_SHADERS, "precompile", "Compile shaders before playing",
-               "On: at start-up the game builds every shader pipeline it has already used on this PC before play begins "
-               "(a \"Compiling shaders N / M\" panel shows the progress), so effects seen before never stutter. Usually a few "
-               "seconds; about a minute after a driver update or Rebuild shader cache. Off: nothing is built at start-up or in "
-               "the background; each pipeline is built when the game first needs it (can hitch briefly; the safest choice if "
-               "your GPU driver crashes while compiling shaders). Pros of On: no stutter from shaders already seen. "
-               "Cons: longer start-up.",
+               "Builds the shaders you have already seen before play starts, so they never stutter. Turn off "
+               "only if your GPU driver crashes while compiling.",
                "PORT_SHADER_PRELOAD", { {"On", "1"}, {"Off", "0"} }, 0, {}, "rpcs3");
     add_option(SEC_SHADERS, "shaderthreads", "Shader compile threads",
-               "How many processor threads compile shaders while the game starts (Compile shaders before playing). "
-               "Auto uses all of them but one, or 2 on processors with 8 threads or fewer (or the Low CPU profile), "
-               "so the game's own start-up threads keep a core.",
+               "How many CPU threads compile shaders at start-up. Auto is best for most PCs.",
                "R2_PRELOAD_BOOT_THREADS", { {"Auto", ""}, {"2", "2"}, {"4", "4"}, {"6", "6"}, {"8", "8"},
                                             {"12", "12"}, {"16", "16"} }, 0, {}, "rpcs3");
     // r2rsx_bridge.cpp apply_shader_defaults: RPCS3 "Async with Shader Interpreter"
     add_option(SEC_SHADERS, "shaderinterp", "Shader interpreter while compiling",
-               "On: a shader that isn't compiled yet is drawn with a slower interpreter until it is ready, so nothing "
-               "goes invisible for a moment, but frames are slower while it is active. Off: the object is skipped "
-               "for the frames until its shader is compiled. Pros of On: nothing pops in. Cons: slower frames while it is "
-               "active and possible DLSS ghosting on those objects. Rarely needed with Compile shaders before playing on.",
+               "Draws objects whose shaders are still compiling with a slower method so nothing goes "
+               "invisible. Rarely needed; Off is recommended.",
                "R2_SHADER_INTERP", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
     // VKR2Preload.cpp r2seed (port_r2seed.h): tools\pipeline_seed.bin joins the preload (identifiers only, no shader code)
     add_option(SEC_SHADERS, "shaderseed", "Shared shader list (preload shaders other players recorded)",
-               "On: Compile shaders before playing also builds the graphics pipelines other players recorded in every "
-               "chapter (tools\\pipeline_seed.bin: shader hashes and render state only, no shader code or game data; "
-               "the shaders themselves come from your own game files), so the first visit to an area does not hitch "
-               "while they are built. Off: only the pipelines already built on this PC. On by default when the file is "
-               "there.",
+               "Also builds shaders recorded by other players, so new areas do not stutter the first time. "
+               "Recommended: On.",
                "PORT_SHADER_SEED", { {"On", ""}, {"Off", "0"} }, 0, {}, "rpcs3");
     // VKRecordThread.cpp / VKSplit2.h / VKR2Upscaler.cpp pipe_split_mode: RSX_RECORD_THREAD, RSX_SPLIT2, RSX_PIPE_SPLIT
     // default to RSX_HELPER_THREADS (unset = on); each of them still wins when set in settings.bat by hand
     add_option(SEC_SHADERS, "helperthreads", "Renderer helper threads",
-               "On: the graphics thread hands its Vulkan command recording and per-draw constant work to helper threads, "
-               "so busy scenes (water areas with reflections, 3000+ draws a frame) run faster on CPUs with 6 or more "
-               "cores. Off: everything runs on the graphics thread as in earlier versions. Turn it off if you see "
-               "flicker, missing objects or crashes, and report it. Takes effect at the next start.",
+               "Spreads graphics work over more CPU cores for faster busy scenes. Turn off if you see "
+               "flicker, missing objects or crashes.",
                "RSX_HELPER_THREADS", { {"On", ""}, {"Off", "0"} }, 0, {}, "rpcs3");
 }
 
@@ -1481,186 +1427,136 @@ static void register_pc_options()
     std::vector<Choice> mons = { {"Primary monitor", ""} };
     EnumDisplayMonitors(NULL, NULL, pc_mon_enum, (LPARAM)&mons);
     add_option(SEC_PC, "monitor", "Monitor",
-               "Which screen the game opens on (borderless fullscreen and windowed). Numbered in Windows' order.",
+               "Which screen the game opens on.",
                "RSX_MONITOR", std::move(mons), 0);
     add_option(SEC_PC, "winremember", "Remember window position",
-               "Windowed mode: the game opens where you last left its window (and at the size you dragged it to). "
-               "Forgotten when you change the window size or monitor, or when that spot is no longer on a screen.",
+               "In windowed mode, the game opens where and at the size you last left it.",
                "RSX_WINDOW_REMEMBER", { {"On", ""}, {"Off  (always centred)", "0"} }, 0);
     add_option(SEC_PC, "background", "When the game is in the background",
-               "What happens when you Alt+Tab away or click another window. Pause freezes the game and mutes it; "
-               "Mute keeps it running silently; Keep running changes nothing.",
+               "What the game does when you Alt+Tab away: pause, mute, or keep running.",
                "R2_BACKGROUND", { {"Pause and mute", ""}, {"Mute only", "mute"}, {"Keep running", "run"} }, 0);
     // stubs.cpp port_speakers / cellAudio.c audio_buffer_ms (switches that had no launcher option before)
     // default (= the recommended choice) follows the default playback device: stereo -> Stereo, 8+ ch -> 7.1
     const int spk_ch = default_speaker_channels();
     add_option(SEC_PC, "speakers", "Speaker layout",
-               "The channel layout the game mixes for. Auto is 7.1 when Audio output is 7.1, else 5.1. "
-               "The recommended choice follows your default playback device. "
-               "Pros of 5.1 / 7.1: proper surround on a surround system (it is folded down on stereo). Cons: on plain "
-               "stereo, Stereo can sound a little fuller, since nothing is folded down.",
+               "The speaker layout the game mixes for. Auto matches your audio output.",
                "PORT_SPEAKERS", { {"Auto", ""}, {"7.1 surround", "8"}, {"Stereo", "2"}, {"5.1 surround", "6"} },
                (spk_ch > 0 && spk_ch <= 2) ? 2 : 0);
     // cellAudio.c audio_backend_init (GitHub R1 #39): host output channels
     add_option(SEC_PC, "audio_channels", "Audio output",
-               "The channels the port sends to Windows. Auto follows the default playback device's speaker setup "
-               "(Windows Sound settings > your device > Speaker setup / Configure): 5.1 or 7.1 there gives every "
-               "surround speaker its own channel; stereo devices get the surround mix folded down as before. "
-               "Force 5.1 / 7.1 if Windows reports fewer channels than your receiver has; Windows down-mixes "
-               "a forced layout on a device that has fewer.",
+               "How many channels are sent to Windows. Auto follows your playback device; force 5.1 or 7.1 "
+               "if surround is missing.",
                "PORT_AUDIO_CHANNELS", { {"Auto", ""}, {"Stereo", "2"}, {"5.1", "6"}, {"7.1", "8"} }, 0);
     add_option(SEC_PC, "audio_buffer", "Audio buffer",
-               "How much sound is buffered ahead. Auto is 100 ms (150 ms on CPUs with fewer than 12 threads). "
-               "Pros of a larger buffer: no crackles or stretching when the CPU is busy. Cons: sound lags the picture a "
-               "little more. Smaller: tighter sound, but may crackle on a busy CPU.",
+               "How much sound is buffered. Larger stops crackling on a busy CPU; smaller keeps sound "
+               "tighter to the picture. Auto is recommended.",
                "PORT_AUDIO_BUFFER_MS", { {"Auto", ""}, {"80 ms", "80"}, {"100 ms", "100"}, {"150 ms", "150"},
                                          {"200 ms", "200"} }, 0);
     add_option(SEC_PC, "spatial", "Headphone 3D audio",
-               "Remaster option, off by default. Sends the game's 7.1 mix to Windows Spatial Sound (eight static bed "
-               "channels), so Windows Sonic for Headphones, Dolby Atmos or DTS Headphone:X turn it into 3D sound on "
-               "headphones. Turn a spatial format on first: Windows Sound settings > your headphones > Spatial "
-               "sound. Without one the port logs it and plays the normal output. Off = the normal stereo/surround "
-               "output.",
+               "3D sound on headphones through Windows Sonic, Dolby Atmos or DTS Headphone:X. Turn on "
+               "spatial sound in Windows first.",
                "PORT_SPATIAL_AUDIO", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "fullrange", "Full dynamic range",
-               "Remaster option, off by default. The games have no compressor of their own; the port's safety "
-               "limiter pulls the volume down whenever the mix would clip and lets it come back over about 0.3 s, so "
-               "big explosions pump. On gives the whole mix 6 dB of headroom first, so loud and quiet parts keep "
-               "their original distance and the limiter only catches rare peaks. Sound is quieter overall: turn "
-               "Windows or your amplifier up to match.",
+               "Keeps loud and quiet sounds at their original distance, so explosions don't pump. Overall "
+               "volume is lower.",
                "PORT_AUDIO_FULL_RANGE", { {"Off", ""}, {"On", "1"} }, 0);
     // cellAudio.c audio_mix_one_block (ps3emu/port_pc_extras.h pcx_audio_apply); also F9 > More PC Options
     add_option(SEC_PC, "volume", "Master volume",
-               "All game sound, on top of the game's own volume options (also in game: F9).",
+               "Volume of all game sound. Also in game with F9.",
                "PORT_VOLUME", { {"100%", ""}, {"90%", "90"}, {"80%", "80"}, {"70%", "70"}, {"60%", "60"}, {"50%", "50"},
                                 {"40%", "40"}, {"30%", "30"}, {"20%", "20"}, {"10%", "10"}, {"Muted", "0"} }, 0);
     add_option(SEC_PC, "audio_mono", "Mono audio",
-               "Accessibility: mixes every channel to both ears, so nothing is lost when you hear with one ear or "
-               "use a single speaker.",
+               "Plays all sound in both ears. Useful with one ear or a single speaker.",
                "PORT_AUDIO_MONO", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "skipintro", "Skip intro logos",
-               "Skips the Insomniac Games logo video at start-up.",
+               "Skips the logo video at start-up.",
                "R2_SKIP_INTRO", { {"On", ""}, {"Off", "0"} }, 0);
     // stubs.cpp port_dt_min PORT_MENU_FPS (default 90): a menu is up when the look code has not run for 200 ms
     add_option(SEC_PC, "menufps", "Frame rate in menus",
-               "Caps the frame rate while a menu is open over the game (pause, options) to save power and heat; at very "
-               "high rates the pause menu's dimming layer also flickers. Gameplay keeps the Frame rate setting. "
-               "Same as in game turns the cap off.",
+               "Limits the frame rate in menus to save power and heat. Gameplay is not affected.",
                "PORT_MENU_FPS", { {"90 fps", ""}, {"60 fps", "60"}, {"30 fps", "30"}, {"Same as in game", "0"} }, 0);
     add_option(SEC_PC, "padglyphs", "Controller button prompts",
-               "Which button names the game shows while you play with a controller. Auto follows player 1's controller (SDL3: PlayStation "
-               "symbols for a DualShock / DualSense, Xbox buttons (A B X Y, LB RB...) for Xbox and others, Switch by its layout). "
-               "With keyboard and mouse the prompts always show your keys. Keyboard keys shows your keys "
-               "even with a controller.",
+               "Which button icons the game shows. Auto matches your controller.",
                "R2_PAD_GLYPHS", { {"Auto", ""}, {"Xbox", "xbox"}, {"PlayStation", "ps"}, {"Nintendo  (Switch)", "nintendo"},
                                  {"Keyboard keys", "keys"} }, 0);
     add_option(SEC_PC, "aspect", "Ultrawide / aspect ratio",
-               "The game is made for 16:9 and shows black bars on wider screens. Fit window widens the 3D view to "
-               "the window's shape (Hor+: more on the sides, nothing cut off); 21:9 and 32:9 force those shapes. "
-               "The HUD is stretched to the width. Experimental.",
+               "Fills wider screens instead of showing black bars. Fit window matches the window's shape. "
+               "Experimental.",
                "R2_ASPECT", { {"16:9  (PS3 original)", ""}, {"Fit window", "auto"}, {"21:9", "21:9"}, {"32:9", "32:9"} }, 0);
     add_option(SEC_PC, "present", "Presentation mode",
-               "How finished frames reach the screen. Default follows VSync. Immediate (VRR) never waits - best with "
-               "G-Sync / FreeSync and an uncapped or Just under refresh frame rate. Mailbox shows the newest frame "
-               "without tearing but at the fixed refresh, so G-Sync / FreeSync do not follow it. FIFO is classic VSync. "
-               "Compatible renderer only.",
+               "How frames are shown. Default follows VSync. Immediate is best with G-Sync or FreeSync.",
                "R2_PRESENT", { {"Default  (follow VSync)", ""}, {"Immediate  (VRR / tearing)", "immediate"},
                                {"Mailbox  (no tearing, no VRR)", "mailbox"}, {"FIFO  (VSync)", "fifo"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "dsync", "Display sync",
-               "Auto measures whether G-Sync / FreeSync really follows the game's frames (logs\\run.log: "
-               "[display] VRR effective: yes / no). When it does not (VRR off, a laptop panel driven through the "
-               "integrated GPU, G-Sync set to full screen only...), the game switches to VSync and a frame rate that "
-               "divides the refresh rate (165 Hz: 55 fps, or 41.25 -> 82.5 with Frame Generation; 144 Hz: 72), so every "
-               "frame stays on screen equally long - no judder or doubled frames. VRR keeps your frame rate and VSync "
-               "settings as they are. Fixed refresh always paces that way. Compatible renderer only.",
+               "Auto checks if G-Sync / FreeSync works and otherwise picks a frame rate that keeps motion "
+               "even. Recommended: Auto.",
                "R2_DISPLAY_SYNC", { {"Auto", ""}, {"VRR  (G-Sync / FreeSync)", "vrr"}, {"Fixed refresh", "fixed"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "refreshswitch", "Refresh rate switch",
-               "Exclusive fullscreen only: when the frame rate does not divide your display's refresh rate evenly (60 fps "
-               "on 144 Hz shows frames for 2, then 3 refreshes - judder), switch the display to the nearest refresh rate "
-               "that does (144 -> 120 Hz) while the game has focus. Not needed with G-Sync / FreeSync. Experimental: the screen goes black on every switch, which also happens when you alt-tab.",
+               "Exclusive fullscreen only: switches the display to a refresh rate that matches the frame "
+               "rate. The screen goes black briefly on each switch.",
                "PORT_REFRESH_SWITCH", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "overlay", "Performance overlay",
-               "Frame rate, frame time and GPU draw statistics (with NVIDIA Reflex on: PC latency too) in a corner of the game window. F3 shows or hides it "
-               "in game. Not visible in exclusive fullscreen.",
+               "Shows frame rate and frame time in a corner of the game. Press F3 in game to show or hide "
+               "it.",
                "R2_OVERLAY", { {"Off  (F3 shows it)", ""}, {"On at start", "1"}, {"Disabled  (F3 does nothing)", "0"} }, 0);
     add_option(SEC_PC, "ovgraph", "Frame-time graph",
-               "A graph of the last 120 frame times under the performance overlay (F3): green is smooth, yellow and red "
-               "bars are slow frames (stutter).",
+               "Adds a frame-time graph under the performance overlay. Red bars are stutters.",
                "PORT_OVERLAY_GRAPH", { {"On", ""}, {"Off", "0"} }, 0);
     // port_osd.h posd_ui_scale: the PC menus (F9 / F10), the overlay and notifications
     add_option(SEC_PC, "uiscale", "UI scale",
-               "Size of the PC menus, the performance overlay and the notifications. Auto makes the overlay and "
-               "notifications larger on 1440p and 4K screens (the menus already follow the window size).",
+               "Size of the PC menus, overlay and notifications. Auto enlarges them on 1440p and 4K screens.",
                "PORT_UI_SCALE", { {"Auto", ""}, {"75%", "75"}, {"100%", "100"}, {"125%", "125"}, {"150%", "150"},
                                   {"175%", "175"}, {"200%", "200"} }, 0);
     // stubs.cpp (the per-frame options word and damage scalar): gore level, adaptive difficulty
     add_option(SEC_PC, "gore", "Gore",
-               "Full: blood and gore as on a Western PS3 (the port's default). As the console region: what the game "
-               "picks from the console's region (some regions get reduced gore). Reduced: less blood.",
+               "How much blood and gore is shown. Full is the Western PS3 version.",
                "PORT_GORE", { {"Full", ""}, {"As the console region", "0"}, {"Reduced", "-1"} }, 0);
     add_option(SEC_PC, "dyndiff", "Adaptive difficulty",
-               "The game quietly eases enemy damage the longer a section takes and the more you die (PS3 original). "
-               "Off keeps the difficulty you picked at its full strength.",
+               "The game quietly lowers enemy damage when you die often. Off keeps your chosen difficulty at "
+               "full strength.",
                "PORT_DYNDIFF", { {"On  (PS3 original)", ""}, {"Off", "0"} }, 0);
     // r2_cheats.cpp: optional single-player cheats (also F9 rows; never online or in a benchmark run)
     add_option(SEC_PC, "cheat_god", "God mode",
-               "Single-player cheat: your health stays full and nothing can kill you. Only you (and local co-op "
-               "players); enemies and online play are not affected. Trophies are off until the game is restarted.",
+               "You cannot die. Trophies are off until the game restarts.",
                "PORT_CHEAT_GODMODE", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "cheat_ammo", "Infinite ammo",
-               "Single-player cheat: your weapons never run out. Trophies are off until the game is restarted.",
+               "Your weapons never run out of ammo. Trophies are off until the game restarts.",
                "PORT_CHEAT_AMMO", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "cheat_grenades", "Infinite grenades",
-               "Single-player cheat: your grenade count never drops. Trophies are off until the game is restarted.",
+               "You never run out of grenades. Trophies are off until the game restarts.",
                "PORT_CHEAT_GRENADES", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "cheat_keys", "Cheat hotkeys",
-               "In the game, Ctrl+F1 toggles God mode and Ctrl+F2 Infinite ammo and grenades. Off: only this page and "
-               "the F9 menu change them.",
+               "In game, Ctrl+F1 toggles God mode and Ctrl+F2 toggles infinite ammo and grenades.",
                "PORT_CHEAT_KEYS", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "cheat_unlock", "Unlock all extras",
-               "The Campaign difficulty screen (Campaign > New Campaign; Continue skips it) treats the campaign as completed, so Superhuman, arcade mode and the hybrid "
-               "weapons are open (the RPCS3 \"Unlock All Extras\" patch). The cheat itself does not write your save, but "
-               "anything the game saves while it is on (for example progress on Superhuman) stays in that save. Not "
-               "online or in a benchmark run. Trophies are off until the game is restarted.",
+               "Unlocks Superhuman difficulty and the bonus weapons without finishing the campaign. Trophies "
+               "are off until the game restarts.",
                "PORT_CHEAT_UNLOCK", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "trophytoast", "Trophy notifications",
-               "A small notification in the corner of the game window when you earn a trophy. Trophies are always "
-               "recorded (see the Trophies page).",
+               "Shows a notification when you earn a trophy. Trophies are always recorded.",
                "R2_TROPHY_TOAST", { {"On", ""}, {"Off", "0"} }, 0);
     add_option(SEC_PC, "trophystyle", "Trophy pop-up style",
-               "PS3: a PS3-style pop-up at the top corner (\"You have earned a trophy.\", the trophy's own icon "
-               "from the game files and its name) that slides in for about 6 seconds. Classic: the port's older "
-               "notification with the grade badge and the trophy's description.",
+               "PS3 shows a PS3-style trophy pop-up. Classic shows the port's older notification.",
                "PORT_TROPHY_STYLE", { {"PS3", ""}, {"Classic", "old"} }, 0);
     // r2_pcextra.cpp: the "Hold Space / A to skip" hint when a movie starts (skipping itself is "cutscene_skip")
     add_option(SEC_PC, "skiphint", "Show cutscene skip hint",
-               "A short \"Hold Space / A to skip\" notification in the corner when a movie                starts. Auto (default): "
-                              "shown when Skip unwatched movies is on, since every story movie can then be skipped. "
-                              "Holding the button skips either way (Hold to skip movies).",
+               "Shows a \"Hold to skip\" hint when a movie starts. Auto shows it when all movies can be "
+               "skipped.",
                               "PORT_SKIP_HINT", { {"Auto", ""}, {"On", "1"}, {"Off", "0"} }, 0);
     add_option(SEC_PC, "mods", "Mods folder",
-               "Loads replacement game files from the mods folder next to the game: mods\\<mod name>\\USRDIR\\... "
-               "replaces the same file under the game's PS3_GAME folder. A folder named like a .psarc archive replaces "
-               "single files inside it, or single level assets by tuid (see docs\\MODDING.md). Pros: no repacking. "
-               "Cons: the first start of a modded level takes a moment to build the patched archive (kept in "
-               "mods\\.cache). The replaced files are listed in logs\\run.log.",
+               "Loads mods from the mods folder next to the game. See docs\\MODDING.md.",
                "R2_MODS", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "adtrig", "DualSense adaptive triggers",
-               "Remaster option, off by default, DualSense (PS5 controller) only, SDL3 controller support. During "
-               "play R2 (fire) gets a resistance wall halfway down and L2 (zoom / alt-fire) a light resistance. "
-               "Menus, pause, photo mode, loading and leaving the game clear it within a quarter second; other "
-               "controllers are not touched. Off = normal triggers.",
+               "DualSense only: adds trigger resistance when firing and aiming.",
                "PAD_ADAPTIVE_TRIGGERS", { {"Off", ""}, {"On", "1"} }, 0);
     // cellAvconfExt.c / r2rsx_bridge.cpp: the PS3 video-out gamma (out = in^g)
     add_option(SEC_PC, "gamma", "Brightness",
-               "Display gamma applied to the final picture (HUD included), on top of the game's own brightness "
-               "option. Brighter lifts dark areas; Darker deepens them.",
+               "Makes the whole picture brighter or darker, on top of the game's own brightness option.",
                "PS3_DISPLAY_GAMMA", { {"Game default", ""}, {"Brighter", "0.9"}, {"Brightest", "0.8"},
                                       {"Darker", "1.1"}, {"Darkest", "1.2"} }, 0);
     // cellSysutil.c sysutil_language: the PS3 system language the game reads
     add_option(SEC_PC, "language", "Game language",
-               "The console language the game is told (takes effect at the next start). Auto follows Windows. A "
-               "language your disc does not contain falls back to the game's default.",
+               "The game's language. Auto follows Windows. Takes effect at the next start.",
                "PS3_LANG", { {"Auto  (Windows language)", ""}, {"English", "en"}, {"English (UK)", "en-gb"},
                              {"French", "fr"}, {"Spanish", "es"}, {"German", "de"}, {"Italian", "it"},
                              {"Portuguese (Brazil)", "pt-br"}, {"Portuguese", "pt"}, {"Dutch", "nl"},
@@ -1671,141 +1567,113 @@ static void register_pc_options()
 static void register_input_options()
 {
     add_option(SEC_INPUT, "msensy", "Vertical mouse sensitivity",
-               "Up / down mouse speed relative to left / right (the Sensitivity slider above).",
+               "Vertical mouse speed compared to horizontal.",
                "PAD_MOUSE_SENS_Y", { {"Same as horizontal", ""}, {"50%", "0.5"}, {"75%", "0.75"}, {"125%", "1.25"},
                                      {"150%", "1.5"}, {"200%", "2"} }, 0);
     add_option(SEC_INPUT, "adssens", "Aiming sensitivity",
-               "Mouse speed while aiming down the sights or through a scope, relative to the hip-fire speed "
-               "(on top of the game's own zoom slowdown).",
+               "Mouse speed while aiming down the sights, compared to normal.",
                "R2_ADS_SENS", { {"Game default", ""}, {"50%", "0.5"}, {"75%", "0.75"}, {"125%", "1.25"}, {"150%", "1.5"} }, 0);
     add_option(SEC_INPUT, "aimtoggle", "Aim mode",
-               "Hold: aim while the Aim key / left bumper is held (PS3 original). Toggle: press once to aim, again to "
-               "stop. Keyboard, mouse and controller.",
+               "Hold: aim while the button is held. Toggle: press once to aim, again to stop.",
                "PAD_AIM_TOGGLE", { {"Hold", ""}, {"Toggle", "1"} }, 0);
     add_option(SEC_INPUT, "aimassist", "Aim assist",
-               "The game's aim assist: your aim slows down when it passes over an enemy and is pulled toward it. Auto "
-               "turns it off while you play with keyboard & mouse and keeps it with a controller (in split-screen only "
-               "the keyboard & mouse player loses it). On: always, as on PS3. Off: never, also with a controller. "
-               "Also in game: F9, or PC SETTINGS in the game's menus (changes at once).",
+               "Slows and pulls your aim toward enemies. Auto: on with a controller, off with a mouse.",
                "PORT_AIM_ASSIST", { {"Auto  (off with mouse, on with controller)", ""}, {"On", "on"}, {"Off", "off"} }, 0);
     add_option(SEC_INPUT, "deadzone", "Stick deadzone",
-               "How far a controller stick must move before it counts. Smaller is more responsive; larger hides "
-               "stick drift. Default is the XInput standard, applied per axis.",
+               "How far a stick must move before it counts. Larger hides stick drift.",
                "PAD_DEADZONE", { {"Default", ""}, {"Small  (8%)", "0.08"}, {"Medium  (15%)", "0.15"},
                                  {"Large  (25%)", "0.25"}, {"Very large  (35%)", "0.35"} }, 0);
     add_option(SEC_INPUT, "curve", "Stick response curve",
-               "How stick travel maps to speed. Linear is direct; Precise is slow near the centre for fine aim; "
-               "Fast reaches full speed sooner.",
+               "How stick movement turns into speed. Precise is slower near the centre for fine aim.",
                "PAD_CURVE", { {"Default", ""}, {"Linear", "1"}, {"Precise", "1.6"}, {"Very precise", "2.2"}, {"Fast", "0.7"} }, 0);
     // ps3emu/port_pc_extras.h (cellPad.c): stick / trigger extras, turn boost, hold / toggle, rumble, focus
     add_option(SEC_INPUT, "outerdz", "Stick outer deadzone",
-               "How much of the stick's edge already counts as full deflection. Helps worn sticks that no longer "
-               "reach the edge (slow maximum turn speed).",
+               "Lets worn sticks reach full speed before the very edge.",
                "PAD_OUTER_DEADZONE", { {"Off", ""}, {"5%", "5"}, {"10%", "10"}, {"15%", "15"} }, 0);
     add_option(SEC_INPUT, "antidz", "Stick anti-deadzone",
-               "Makes the smallest stick movement already move, skipping the game's own deadzone. Pros: finer aim "
-               "near the centre. Cons: too much makes the view creep with stick drift.",
+               "Makes small stick movements register sooner. Too much can make the view creep.",
                "PAD_ANTI_DEADZONE", { {"Off", ""}, {"10%", "10"}, {"20%", "20"}, {"30%", "30"} }, 0);
     add_option(SEC_INPUT, "trigdz", "Trigger deadzone",
-               "How far a trigger must be pulled before it counts (a light touch on L2 / R2 does nothing).",
+               "How far a trigger must be pulled before it counts.",
                "PAD_TRIGGER_DEADZONE", { {"Off", ""}, {"10%", "10"}, {"20%", "20"}, {"30%", "30"} }, 0);
     add_option(SEC_INPUT, "turnboost", "Turn boost",
-               "Holding the right stick at its edge ramps in extra turning speed (degrees per second) after a "
-               "moment, for quick 180s. Not while aiming down the sights.",
+               "Holding the right stick at its edge turns faster after a moment, for quick 180s.",
                "PAD_TURN_BOOST", { {"Off", ""}, {"90 deg/s", "90"}, {"180 deg/s", "180"}, {"270 deg/s", "270"} }, 0);
     add_option(SEC_INPUT, "modernaim", "Modern aiming",
-               "Round (radial) right stick aiming, like Halo MCC's Modern aiming: the view turns in the exact "
-               "direction you push, with no pull toward straight lines and diagonals as fast as straight. "
-               "Off: as now. Only the right stick changes.",
+               "Smooth, round right-stick aiming, like modern shooters. Diagonals turn as fast as straight "
+               "lines.",
                "PORT_PAD_MODERN_AIM", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_INPUT, "moderncurve", "Modern aiming curve",
-               "How turn speed grows with stick travel when Modern aiming is on. Linear: as the game. 1.5, 2, 3: "
-               "slower near the centre for finer aiming, still full speed at the edge.",
+               "With Modern aiming: higher values give finer control near the centre.",
                "PORT_PAD_MODERN_CURVE", { {"Linear  (as the game)", ""}, {"1.5", "1.5"}, {"2", "2"}, {"3", "3"} }, 0);
     add_option(SEC_INPUT, "moderndz", "Modern aiming deadzone",
-               "Round dead zone of the right stick when Modern aiming is on. Smaller: aim responds sooner. "
-               "Cons: a worn stick may make the view drift.",
+               "With Modern aiming: how far the right stick must move before the view turns. Smaller is more "
+               "responsive.",
                "PORT_PAD_MODERN_DZ", { {"24%  (default)", ""}, {"5%", "5"}, {"10%", "10"}, {"15%", "15"} }, 0);
     add_option(SEC_INPUT, "crouchmode", "Crouch button  (experimental)",
-               "Controller crouch (L2 / LT; the same button sprints while you run). As the game: unchanged. Toggle: "
-               "press to crouch, press again to stand. Hold: crouch only while the button is held.",
+               "Controller crouch button: as the game, toggle, or hold.",
                "PAD_CROUCH_MODE", { {"As the game", ""}, {"Toggle", "toggle"}, {"Hold", "hold"} }, 0);
     add_option(SEC_INPUT, "sprintmode", "Sprint button  (experimental)",
-               "Sprint (hold L2 / LT while running; Shift on keyboard). As the game: unchanged. Toggle: once you "
-               "sprint, letting go keeps sprinting until you stop moving or press the button again; a quick tap "
-               "still crouches. Not used when Crouch button is Toggle or Hold.",
+               "Toggle keeps you sprinting until you stop moving or press the button again.",
                "PAD_SPRINT_MODE", { {"As the game", ""}, {"Toggle", "toggle"} }, 0);
     add_option(SEC_INPUT, "rumble", "Vibration",
-               "Controller rumble strength (also in game: F9).",
+               "Controller vibration strength. Also in game with F9.",
                "PAD_RUMBLE", { {"100%", ""}, {"75%", "75"}, {"50%", "50"}, {"25%", "25"}, {"Off", "0"} }, 0);
     add_option(SEC_INPUT, "enterbtn", "Confirm button",
-               "Which button accepts in the game's menus. Cross: Western PS3 layout. Circle: Japanese PS3 layout "
-               "(Cross then goes back).",
+               "Which button confirms in menus. Cross is the Western layout; Circle is the Japanese layout.",
                "PS3_ENTER_BUTTON", { {"Cross", ""}, {"Circle", "circle"} }, 0);
     add_option(SEC_INPUT, "padbg", "Controller in the background",
-               "Whether a controller still controls the game while another window has the focus. Auto: only when "
-               "\"When the game is in the background\" is Keep running or Mute only.",
+               "Whether the controller still works while another window is in front. Auto follows the "
+               "background setting.",
                "PAD_BACKGROUND_INPUT", { {"Auto", ""}, {"On", "1"}, {"Off", "0"} }, 0);
     // SDL3 controllers, gyro aiming, light bar (ps3recomp/libs/input/cellPad.c, pad_sdl3.c)
     add_option(SEC_INPUT, "padbackend", "Controller support",
-               "SDL3 reads DualShock 4, DualSense, Switch Pro / Joy-Con and Xbox controllers directly: correct "
-               "button prompts, rumble, light bar, gyro aiming, up to 8 controllers -- no DS4Windows or Steam "
-               "Input needed. XInput is the old path (Xbox controllers and wrappers only); it is also used "
-               "automatically if SDL3 cannot start.",
+               "SDL3 supports PlayStation, Switch and Xbox controllers directly. Use XInput only if your "
+               "controller has problems.",
                "PAD_BACKEND", { {"SDL3", ""}, {"XInput", "xinput"} }, 0);
     add_option(SEC_INPUT, "gyro", "Gyro aiming",
-               "Turn the view by turning the controller (DualShock 4, DualSense, Switch Pro, Joy-Con). While "
-               "aiming: only with the Aim button held / aiming down the sights. Keep the controller still for "
-               "a second after it connects (calibration).",
+               "Aim by tilting a PlayStation or Switch controller. Keep it still for a second after "
+               "connecting.",
                "PAD_GYRO", { {"Off", ""}, {"On", "1"}, {"While aiming", "aim"} }, 0);
     add_option(SEC_INPUT, "gyrosens", "Gyro sensitivity",
-               "How far the view turns for each degree the controller turns.",
+               "How far the view turns when you turn the controller.",
                "PAD_GYRO_SENS", { {"Default  (2x)", ""}, {"0.5x", "0.5"}, {"1x", "1"}, {"1.5x", "1.5"}, {"3x", "3"},
                                   {"4x", "4"}, {"6x", "6"} }, 0);
     add_option(SEC_INPUT, "gyroinvy", "Gyro vertical",
-               "Invert the up / down gyro.",
+               "Inverts up and down for gyro aiming.",
                "PAD_GYRO_INVERT_Y", { {"Normal", ""}, {"Inverted", "1"} }, 0);
     add_option(SEC_INPUT, "gyrospace", "Gyro turning axis",
-               "Controller: turning left / right follows the controller's own axis (yaw). Player: follows "
-               "gravity, so it works the same with the controller flat or upright.",
+               "Player makes gyro turning work the same whether the controller is flat or upright.",
                "PAD_GYRO_SPACE", { {"Controller", ""}, {"Player", "player"} }, 0);
     add_option(SEC_INPUT, "gyrocal", "Gyro calibration",
-               "Learns the gyro's resting drift when a controller connects (keep it still for a second).",
+               "Corrects gyro drift when a controller connects. Keep it still for a second.",
                "PAD_GYRO_CALIBRATE", { {"On connect", ""}, {"Off", "0"} }, 0);
     add_option(SEC_INPUT, "sixaxis", "Sixaxis motion (tilt / shake prompts)",
-               "Remaster option, off by default. Sends the controller's real motion sensors to the game as a PS3 "
-               "Sixaxis (tilt, shake, turn), so the game's own motion prompts work on a DualShock 4, DualSense, "
-               "Switch Pro, Joy-Con or Steam Deck (SDL3 controller support). Off = the controller reports lying "
-               "still, as before. Separate from Gyro aiming.",
+               "Uses your controller's motion sensors for the game's tilt and shake prompts.",
                "PAD_SIXAXIS", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_INPUT, "lightbar", "Light bar",
-               "DualShock 4 / DualSense light bar in the player's colour (player 1 blue, player 2 red).",
+               "Lights the PlayStation controller's light bar in the player's colour.",
                "PAD_LIGHTBAR", { {"Player colour", ""}, {"Off", "0"} }, 0);
     add_option(SEC_INPUT, "nswap", "Nintendo button layout",
-               "Switch Pro / Joy-Con: By position confirms with the bottom button (B) as on PlayStation; "
-               "Nintendo style confirms with A and shows Xbox-style letters.",
+               "Switch controllers: By position confirms with B as on PlayStation; Nintendo style confirms "
+               "with A.",
                "PAD_NINTENDO_SWAP", { {"By position", ""}, {"Nintendo style (A confirms)", "1"} }, 0);
     // Local co-op (split-screen): which controller is which player (ps3recomp/libs/input/cellPad.c)
     add_option(SEC_INPUT, "coop", "Local co-op  (split-screen)",
-               "On: a second controller can be player 2: press START on it to join (see the README, \"Local "
-               "co-op\"). Off: one player, however many controllers are connected (also when DSX, DS4Windows or "
-               "Steam Input adds a virtual copy of your controller); player 1 is the controller you used last.",
+               "Lets a second controller join as player 2 by pressing START. See the README.",
                "PAD_COOP", { {"Off", "0"}, {"On", "1"} }, 0);
     add_option(SEC_INPUT, "p1pad", "Player 1 controller",
-               "Which controller is player 1 (with the keyboard and mouse). Automatic: the controller you used "
-               "last (in local co-op: the first one found). Controllers are numbered in the order they were "
-               "connected (SDL3), or in Windows' XInput order.",
+               "Which controller is player 1. Automatic uses the one you used last.",
                "PAD_P1_CONTROLLER", { {"Automatic", ""}, {"Controller 1", "1"}, {"Controller 2", "2"},
                                       {"Controller 3", "3"}, {"Controller 4", "4"}, {"Controller 5", "5"},
                                       {"Controller 6", "6"}, {"Controller 7", "7"}, {"Controller 8", "8"} }, 0);
     add_option(SEC_INPUT, "p2pad", "Player 2 controller",
-               "Which controller is player 2 when Local co-op is On. Automatic takes the next one found.",
+               "Which controller is player 2 in local co-op.",
                "PAD_P2_CONTROLLER", { {"Automatic", ""}, {"Controller 1", "1"}, {"Controller 2", "2"},
                                       {"Controller 3", "3"}, {"Controller 4", "4"}, {"Controller 5", "5"},
                                       {"Controller 6", "6"}, {"Controller 7", "7"}, {"Controller 8", "8"} }, 0);
     add_option(SEC_INPUT, "p2kb", "Player 2 uses keyboard and mouse",
-               "Local co-op with one controller: player 1 plays on the controller, player 2 on the keyboard and "
-               "mouse (the mouse moves player 2's view like a right stick). Needs Local co-op On.",
+               "In local co-op, player 2 uses the keyboard and mouse and player 1 the controller.",
                "PAD_P2_KEYBOARD", { {"Off", ""}, {"On", "1"} }, 0);
     // Online (ps3recomp/libs/network/port_online.c): RPCN sign-in and DNS override from online.ini
     add_option(SEC_INPUT, "online", "Online  (experimental)",
@@ -1925,7 +1793,7 @@ static void load_settings()
         }
         if (!strcmp(line, "gamefiles")) g_gamefiles = port_gamefiles_path_problem(v).empty() ? port_gamefiles_clean(v) : "";
         for (auto& s : g_set)
-            if (!strcmp(s.key, line))
+            if (!s.hidden && !strcmp(s.key, line))
                 for (size_t i = 0; i < s.choices.size(); i++)
                     if (!strcmp(s.choices[i].value, v)) s.sel = (int)i;
     }
@@ -1979,8 +1847,13 @@ static void write_env(FILE* f)
     fprintf(f, "set \"RSX_FSR=%s\"\n", fsr3_native ? "3" : val(S_FSR));
     fprintf(f, "set \"RSX_UPSCALE=%s\"\n", g_set[S_FSR].sel ? val(S_UPSCALE) : "1");
     fprintf(f, "set \"R2_SHADER_MODE=%s\"\n", val(S_SHADER));
-    for (size_t i = S_COUNT; i < g_set.size(); i++)
-        if (g_set[i].env && *val((int)i)) fprintf(f, "set \"%s=%s\"\n", g_set[i].env, val((int)i));
+    for (size_t i = S_COUNT; i < g_set.size(); i++) {
+        const Setting& s = g_set[i];
+        if (!s.env) continue;
+        const char* v = s.hidden ? s.choices[s.def].value : val((int)i);
+        if (s.hidden && env_is_debug(s.env)) continue;      // logs / diagnostics / profiling: never from the launcher
+        if (*v) fprintf(f, "set \"%s=%s\"\n", s.env, v);
+    }
 }
 
 // ===========================================================================
@@ -1998,12 +1871,8 @@ static const Act g_acts[] = {
     { "Move left",           "LS_LEFT",    "Movement", "", false },
     { "Move right",          "LS_RIGHT",   "Movement", "", false },
     { "Jump",                "CROSS",      "Movement", "", false },
-    { "Crouch",              "L2",         "Movement", "Tap to crouch or stand up. On the PS3 layout this is L2, the same "
-                                                        "button as Sprint. If the game's own controls put crouch on L3 "
-                                                        "(another layout, or crouch separate from sprint), these keys "
-                                                        "follow it: every row keeps doing its action.", false },
-    { "Sprint",              "L2",         "Movement", "Hold while moving. On the PS3 layout this is L2, the same button "
-                                                        "as Crouch; the keys follow the game's own layout setting.", false },
+    { "Crouch",              "L2",         "Movement", "Tap to crouch or stand up. Follows the game's own control layout.", false },
+    { "Sprint",              "L2",         "Movement", "Hold while moving to sprint.", false },
     { "Fire",                "R1",         "Combat", "", false },
     { "Aim / zoom",          "L1",         "Combat", "Aims down the sights or through the scope.", false },
     { "Alternate fire",      "R2",         "Combat", "Each weapon's secondary mode (Bullseye tag, Magnum detonate, "
@@ -2273,6 +2142,7 @@ static float SF(double v) { return (float)(v * g_s); }
 
 static ULONG_PTR g_gdip;
 static Font *f_title, *f_sub, *f_tiny, *f_h1, *f_h2, *f_body, *f_small, *f_btn, *f_play, *f_nav;
+static Font *f_hero, *f_hero_sub, *f_hero_play, *f_status;
 static std::wstring g_fam_ui = L"Segoe UI", g_fam_ui_semi = L"Segoe UI Semibold", g_fam_title = L"Segoe UI Semibold";
 
 static bool family_ok(const wchar_t* n) { FontFamily ff(n); return ff.IsAvailable() != FALSE; }
@@ -2284,7 +2154,7 @@ static Font* mkfont(const std::wstring& fam, double px, int style)
 }
 static void make_fonts()
 {
-    Font* all[] = { f_title, f_sub, f_tiny, f_h1, f_h2, f_body, f_small, f_btn, f_play, f_nav };
+    Font* all[] = { f_title, f_sub, f_tiny, f_h1, f_h2, f_body, f_small, f_btn, f_play, f_nav, f_hero, f_hero_sub, f_hero_play, f_status };
     for (Font* f : all) delete f;
     if (!family_ok(L"Segoe UI")) { g_fam_ui = L"Tahoma"; }
     if (family_ok(L"Segoe UI Semibold")) g_fam_ui_semi = L"Segoe UI Semibold"; else g_fam_ui_semi = g_fam_ui;
@@ -2302,6 +2172,10 @@ static void make_fonts()
     f_btn   = mkfont(g_fam_ui_semi, 14, semi ? FontStyleRegular : FontStyleBold);
     f_play  = mkfont(g_fam_title, 24, FontStyleRegular);
     f_nav   = mkfont(g_fam_ui, 15, FontStyleRegular);
+    f_hero      = mkfont(g_fam_title, 60, FontStyleBold * (g_fam_title == g_fam_ui));
+    f_hero_sub  = mkfont(g_fam_title, 18, FontStyleRegular);
+    f_hero_play = mkfont(g_fam_title, 30, FontStyleRegular);
+    f_status    = mkfont(g_fam_ui_semi, 17, semi ? FontStyleRegular : FontStyleBold);
 }
 
 static void round_rect(GraphicsPath& p, RectF r, float rad)
@@ -2356,13 +2230,16 @@ struct Widget {
     std::string title, help;     // for the help strip
     bool disabled = false;
 };
-// --page N opens page N (the order below; README "Launcher"). launcher_cats.inc places the options on the pages.
+// --page N opens page N (the order below; README "Launcher"; 11 = Home). launcher_cats.inc places the options on the
+// pages. Home is listed first in the sidebar (g_nav_order) but numbered last, so the older page numbers still work.
 enum Page { P_DISPLAY, P_GRAPHICS, P_UPSCALE, P_PERF, P_CONTROLS, P_AUDIO, P_UI, P_ADVANCED, P_TROPHIES, P_TOOLS,
-            P_ABOUT, P_COUNT };
+            P_ABOUT, P_HOME, P_COUNT };
 static const char* g_page_name[P_COUNT] = { "Display", "Graphics", "Upscaling & Frame Gen", "Performance", "Controls",
                                             "Audio", "Interface & Notifications", "Advanced", "Trophies",
-                                            "Saves & tools", "About" };
-static int g_page = P_DISPLAY;
+                                            "Saves & tools", "About", "Home" };
+static const int g_nav_order[P_COUNT] = { P_HOME, P_DISPLAY, P_GRAPHICS, P_UPSCALE, P_PERF, P_CONTROLS, P_AUDIO, P_UI,
+                                          P_ADVANCED, P_TROPHIES, P_TOOLS, P_ABOUT };
+static int g_page = P_HOME;
 static float g_nav_end = 0;              // bottom of the last sidebar item (the art starts below it)
 static std::vector<Widget> g_w;
 static float g_scroll[P_COUNT], g_content_h = 0;
@@ -2379,7 +2256,8 @@ static int g_drag = 0;                   // slider being dragged
 // toggles
 enum { TG_INVERT = 1 };
 // buttons
-enum { BT_RESET_CTL = 1, BT_RESET_GFX, BT_FOLDER, BT_LOGS, BT_WEB, BT_CONTROLS_TXT, BT_SAVES, BT_SHOTS, BT_RESET_ALL, BT_REBUILD_SHADERS, BT_REPORT, BT_DECK, BT_HANDHELD };
+enum { BT_RESET_CTL = 1, BT_RESET_GFX, BT_FOLDER, BT_LOGS, BT_WEB, BT_CONTROLS_TXT, BT_SAVES, BT_SHOTS, BT_RESET_ALL, BT_REBUILD_SHADERS, BT_REPORT, BT_DECK, BT_HANDHELD,
+       BT_HOME_PLAY = 60, BT_HOME_UPDATE, BT_HOME_SETTINGS };
 // key capture
 static int g_cap_a = -1, g_cap_k = -1;   // action/slot being captured (-2 = mouse release key)
 static std::wstring g_toast, g_toast_sub; static DWORD g_toast_until = 0;
@@ -2466,7 +2344,8 @@ struct Lay { float x, y, w; };          // content coordinates (unscrolled), uns
 
 struct Deco { int kind; RectF r; std::string s; };      // labels and headings (painted, not hit)
 static std::vector<Deco> g_deco;
-enum { D_H1, D_INTRO, D_H2, D_LABEL, D_LABEL_DIM, D_GROUP, D_NOTE, D_ABOUT_TITLE, D_ABOUT_TEXT, D_KEYCOL, D_PANEL, D_REC, D_TROPHY };
+enum { D_H1, D_INTRO, D_H2, D_LABEL, D_LABEL_DIM, D_GROUP, D_NOTE, D_ABOUT_TITLE, D_ABOUT_TEXT, D_KEYCOL, D_PANEL, D_REC, D_TROPHY,
+       D_BANNER, D_HERO, D_HERO_SUB, D_STATUS, D_STATUS_WARN, D_BULLET };
 
 static void deco(int kind, RectF r, const std::string& s) { g_deco.push_back({ kind, r, s }); }
 
@@ -2519,14 +2398,12 @@ static void layout_recommend_panel(float x, float& y, float w)
     deco(D_NOTE, RectF(x, y, w, SF(36)), g_hw_desc); y += SF(40);
     Widget& b = add(W_BUTTON, RectF(x, y, SF(250), SF(36)), BT_RESET_GFX);
     b.title = "Auto-detect (recommended)";
-    b.help = "Detects your graphics card, processor and screen again and resets the settings on every page to the "
-             "ones recommended for them (also the first-run defaults). Key bindings and the mouse settings are not changed.";
+    b.help = "Detects your PC again and applies the recommended settings. Keys and mouse settings are not changed.";
     Widget& bd = add(W_BUTTON, RectF(x + SF(262), y, SF(190), SF(36)), BT_DECK);
     bd.title = "Preset: Steam Deck";
-    bd.help = "Handheld / battery settings: PS3 resolution with FSR 1 to 1280 x 800, low quality tier, 40 fps (set the Deck's "
-              "screen to 40 Hz), 30 fps in menus, UI scale 150% and Xbox button prompts. Picked automatically on a Steam Deck.";
+    bd.help = "Battery-friendly Steam Deck settings: 1280 x 800 at 40 fps (set the screen to 40 Hz). Picked automatically on a Deck.";
     deco(D_LABEL_DIM, RectF(x + SF(468), y, w - SF(468), SF(36)),
-         differs_from_recommended() ? "Your settings differ from the recommendation." : "Using the recommended settings.");
+         differs_from_recommended() ? "Custom settings" : "Using recommended");
     y = top + SF(150) + SF(22);
 }
 
@@ -2536,10 +2413,8 @@ static void layout_remaster_graphics_buttons(float x, float& y, float w)
     (void)w;
     Widget& bh = add(W_BUTTON, RectF(x, y, SF(250), SF(36)), BT_HANDHELD);
     bh.title = "Preset: Handheld 800p";
-    bh.help = "Remaster preset for any handheld PC (Steam Deck, ROG Ally, Legion Go...): 1280 x 800 window, FSR 3.1 "
-              "Quality (the scene at 67% of 720p, rebuilt by FSR), the low quality tier, 150% UI, Xbox prompts and "
-              "a choice of 60 fps (60 Hz screen) or 40 fps (40 Hz mode, longer battery). It only changes settings "
-              "that already exist; Auto-detect undoes it.";
+    bh.help = "Settings for handheld PCs (Steam Deck, ROG Ally, Legion Go): 1280 x 800 with FSR 3.1, larger UI, "
+              "60 or 40 fps. Auto-detect undoes it.";
     y += SF(44);
 }
 
@@ -2555,6 +2430,123 @@ static void reload_art();
 #include "launcher_extra.inc"               // PC extras options, Saves & tools page, benchmark
 #include "launcher_cats.inc"                // which options each page lists
 
+// ---- Home page: key art banner, title, version, Play, status, what's new, this PC ----------------------------
+#define PORT_RELEASE_VERSION "0.4.0-beta"
+// the version shown in the launcher: this build's release, or the VERSION file when an update made it newer
+static const std::string& port_version()
+{
+    static std::string v;
+    if (v.empty()) {
+        const std::string f = dist_read_line(path_of("VERSION"));
+        v = (!f.empty() && dist_newer(f.c_str(), PORT_RELEASE_VERSION)) ? f : PORT_RELEASE_VERSION;
+    }
+    return v;
+}
+static const char* const g_whats_new[] = {
+    "New launcher: a Home page and simpler, shorter settings.",
+    "Faster in busy scenes, and less shader stutter thanks to a shared shader list.",
+    "Optional water reflections, HD texture packs and headphone 3D audio.",
+    "Modern aiming for controllers and a Handheld 800p preset.",
+    "Verify game files from the launcher, plus many crash and graphics fixes.",
+};
+static std::string game_files_missing();
+static const std::string& home_missing()     // game_files_missing(), re-checked at most every 2 s (layout runs often)
+{
+    static std::string m; static DWORD t = 0; static bool have = false;
+    if (!have || GetTickCount() - t > 2000) { m = game_files_missing(); t = GetTickCount(); have = true; }
+    return m;
+}
+// the update check (launcher_dist.inc) for the line next to the version; "" = no check runs (no VERSION file)
+static std::string home_update_state()
+{
+    if (!g_dist_checking) return dist_updates_on() ? "" : "Update check off";
+    if (g_dist_upd_done != 2) return "Checking for updates...";
+    if (g_dist_upd_tag[0]) return std::string("Update available: ") + g_dist_upd_tag;
+    if (g_dist_upd_fail) return "Could not check for updates";
+    return "Up to date";
+}
+static float measure_h(const std::string& s, Font* f, float w)
+{
+    HDC dc = GetDC(g_hw);
+    float h;
+    { Graphics g(dc); h = text_h(g, W(s), f, w); }
+    ReleaseDC(g_hw, dc);
+    return h;
+}
+static void layout_home(float cw, float ch, float& y)
+{
+    const float bx = SF(SIDEBAR), bw = cw - bx;
+    const float bh = std::max(SF(250), std::min(SF(460), ch * 0.46f));
+    deco(D_BANNER, RectF(bx, 0, bw, bh), "");
+    const float x = bx + SF(48), w = std::min(bw - SF(96), SF(980));
+    deco(D_HERO, RectF(x, bh - SF(118), w, SF(70)), "RESISTANCE 2");
+    { std::string v = port_version(); for (auto& c : v) c = (char)toupper((unsigned char)c);
+      deco(D_HERO_SUB, RectF(x + SF(3), bh - SF(50), w, SF(24)), "PC PORT  \xC2\xB7  " + v + "\t" + home_update_state()); }
+    y = bh + SF(22);
+
+    Widget& pb = add(W_BUTTON, RectF(x, y, SF(220), SF(58)), BT_HOME_PLAY);
+    pb.title = "Play"; pb.help = "Saves your settings and starts the game.";
+    const bool update = g_dist_upd_done == 2 && g_dist_upd_tag[0];
+    const std::string& missing = home_missing();
+    float sw = w - SF(244);
+    if (update) {
+        Widget& ub = add(W_BUTTON, RectF(x + w - SF(170), y + SF(11), SF(170), SF(36)), BT_HOME_UPDATE);
+        ub.title = "Update"; ub.help = "Shows what is new and installs the update. Your settings and saves are kept.";
+        sw -= SF(186);
+    }
+    std::string s1, s2;
+    if (!missing.empty()) {
+        s1 = "Setup needed";
+        size_t e = std::min(missing.find(". "), missing.find('\n'));
+        if (e != std::string::npos && missing[e] == '.') e++;
+        s2 = missing.substr(0, e);
+    } else if (update) {
+        s1 = std::string("Update available: ") + g_dist_upd_tag;
+        s2 = "You have " + port_version() + ".";
+    } else {
+        s1 = "Ready to play";
+        s2 = differs_from_recommended() ? "Custom settings (Auto-detect restores the recommended ones)."
+                                        : "Recommended settings for your PC.";
+    }
+    deco(missing.empty() ? D_STATUS : D_STATUS_WARN, RectF(x + SF(244), y + SF(4), sw, SF(26)), s1);
+    deco(D_LABEL_DIM, RectF(x + SF(244), y + SF(30), sw, SF(24)), s2);
+    y += SF(58) + SF(28);
+
+    // what's new (left) and this PC (right; below it in a narrow window)
+    const bool cols = w >= SF(640);
+    const float pad = SF(20), gap = SF(20);
+    const float pw2 = cols ? SF(290) : w, pw1 = cols ? w - pw2 - gap : w;
+    float h1 = pad + SF(30);
+    std::vector<float> bh1;
+    for (const char* l : g_whats_new) { bh1.push_back(measure_h(l, f_body, pw1 - 2 * pad - SF(18))); h1 += bh1.back() + SF(8); }
+    h1 += pad - SF(8);
+    const std::string rec = "Recommended: " + g_rec_desc;
+    const float hw_h = measure_h(g_hw_desc, f_small, pw2 - 2 * pad), rec_h = measure_h(rec, f_small, pw2 - 2 * pad);
+    float h2 = pad + SF(30) + hw_h + SF(6) + rec_h + SF(14) + SF(36) + pad;
+    if (cols) h1 = h2 = std::max(h1, h2);
+
+    deco(D_PANEL, RectF(x, y, pw1, h1), "");
+    float ty = y + pad;
+    std::string head = "WHAT'S NEW IN " PORT_RELEASE_VERSION;
+    for (auto& c : head) c = (char)toupper((unsigned char)c);
+    deco(D_H2, RectF(x + pad, ty, pw1 - 2 * pad, SF(22)), head);
+    ty += SF(30);
+    for (size_t i = 0; i < bh1.size(); i++) {
+        deco(D_BULLET, RectF(x + pad, ty, pw1 - 2 * pad, bh1[i]), g_whats_new[i]);
+        ty += bh1[i] + SF(8);
+    }
+    const float x2 = cols ? x + pw1 + gap : x, y2 = cols ? y : y + h1 + gap;
+    deco(D_PANEL, RectF(x2, y2, pw2, h2), "");
+    ty = y2 + pad;
+    deco(D_H2, RectF(x2 + pad, ty, pw2 - 2 * pad, SF(22)), "YOUR PC"); ty += SF(30);
+    deco(D_NOTE, RectF(x2 + pad, ty, pw2 - 2 * pad, hw_h + SF(2)), g_hw_desc); ty += hw_h + SF(6);
+    deco(D_NOTE, RectF(x2 + pad, ty, pw2 - 2 * pad, rec_h + SF(2)), rec); ty += rec_h + SF(14);
+    Widget& ad = add(W_BUTTON, RectF(x2 + pad, ty, std::min(SF(200), pw2 - 2 * pad), SF(36)), BT_RESET_GFX);
+    ad.title = "Auto-detect";
+    ad.help = "Sets every graphics option to the recommendation for this PC. Keys and mouse settings are not changed.";
+    y = y2 + h2;
+}
+
 static void layout()
 {
     lx_sync_root();                         // launcher_extra.inc: PS3_GAMEDATA_ROOT follows Save location
@@ -2566,18 +2558,22 @@ static void layout()
     const float nav0 = SF(126);
     const float step = std::max(SF(30), std::min(SF(46), (ch - SF(108) - nav0) / P_COUNT));
     float ny = nav0;
-    for (int p = 0; p < P_COUNT; p++) {
+    for (int p : g_nav_order) {
         Widget& n = add(W_NAV, RectF(SF(14), ny, SF(SIDEBAR - 28), step - SF(4)), p, 0, false);
         n.title = g_page_name[p]; ny += step;
     }
     g_nav_end = ny;
-    Widget& play = add(W_PLAY, RectF(SF(20), ch - SF(96), SF(SIDEBAR - 40), SF(58)), 0, 0, false);
-    play.title = "Play"; play.help = "Saves everything and starts the game.";
+    if (g_page != P_HOME) {                 // Home has its own big Play button
+        Widget& play = add(W_PLAY, RectF(SF(20), ch - SF(96), SF(SIDEBAR - 40), SF(58)), 0, 0, false);
+        play.title = "Play"; play.help = "Saves your settings and starts the game.";
+    }
 
-    g_view = RectF(SF(SIDEBAR), 0, cw - SF(SIDEBAR), ch - SF(FOOT));
+    g_view = RectF(SF(SIDEBAR), 0, cw - SF(SIDEBAR), ch - (g_page == P_HOME ? 0 : SF(FOOT)));
     const float x = SF(SIDEBAR + PAD), w = std::min(cw - SF(SIDEBAR + 2 * PAD) - SF(10), SF(720));
     float y = SF(34);
-    if (g_page == P_DISPLAY || g_page == P_GRAPHICS || g_page == P_UPSCALE || g_page == P_PERF || g_page == P_AUDIO ||
+    if (g_page == P_HOME) {
+        layout_home(cw, ch, y);
+    } else if (g_page == P_DISPLAY || g_page == P_GRAPHICS || g_page == P_UPSCALE || g_page == P_PERF || g_page == P_AUDIO ||
         g_page == P_UI || g_page == P_ADVANCED) {
         deco(D_H1, RectF(x, y, w, SF(34)), g_page_title[g_page]); y += SF(36);
         deco(D_INTRO, RectF(x, y, w, SF(20)), g_page_intro[g_page]);
@@ -2588,11 +2584,7 @@ static void layout()
             y += SF(10);
             Widget& rb = add(W_BUTTON, RectF(x, y, SF(250), SF(36)), BT_REBUILD_SHADERS);
             rb.title = "Rebuild shader cache";
-            rb.help = "Deletes the compiled shader caches made for your graphics driver (shadercache\\rpcs3\\shaders_cache\\"
-                      "vk_pipeline_cache.bin, the Fossilize .foz database, r2_gpu_stamp.txt and the native renderer's "
-                      "shadercache\\vk_pipeline_cache.bin, also from the backup in %LOCALAPPDATA%). The list of shaders the game "
-                      "has used is kept, so the next start compiles them all again. Try it if graphics look corrupted; a new "
-                      "GPU or driver is detected and rebuilt automatically.";
+            rb.help = "Deletes the compiled shaders so the next start builds them again. Try it if graphics look corrupted.";
             y += SF(36) + SF(8);
         }
     } else if (g_page == P_CONTROLS) {
@@ -2630,8 +2622,7 @@ static void layout()
         {
             Widget& row = add(W_ROW, RectF(x - SF(12), y, w + SF(24), SF(ROWH)), -2);
             row.title = "Mouse sensitivity";
-            row.help = "How fast the camera turns. It is also multiplied by the game's own Look Sensitivity option "
-                       "(Options \xE2\x80\xBA Controls; the middle setting = 1x).";
+            row.help = "How fast the camera turns with the mouse. Works on top of the game's own Look Sensitivity.";
             deco(D_LABEL, RectF(x, y, w - SF(CTLW) - SF(16), SF(ROWH)), "Sensitivity");
             Widget& sl = add(W_SLIDER, RectF(x + w - SF(CTLW), y + SF(12), SF(CTLW), SF(ROWH - 24)), SL_SENS);
             sl.title = row.title; sl.help = row.help; y += SF(ROWH);
@@ -2647,8 +2638,7 @@ static void layout()
         {
             Widget& row = add(W_ROW, RectF(x - SF(12), y, w + SF(24), SF(ROWH)), -4);
             row.title = "Mouse aiming";
-            row.help = "Direct: the mouse turns the camera 1:1, like a PC shooter. Classic: the mouse pretends to "
-                       "be the right stick, with the PS3's acceleration.";
+            row.help = "Direct: 1:1 mouse aiming like a PC shooter. Classic: the mouse acts like the right stick.";
             deco(D_LABEL, RectF(x, y, w - SF(CTLW) - SF(16), SF(ROWH)), "Mouse aiming");
             Widget& d = add(W_DROP, RectF(x + w - SF(CTLW), y + SF(9), SF(CTLW), SF(ROWH - 18)), DD_MLOOK);
             d.title = row.title; d.help = row.help; y += SF(ROWH);
@@ -2656,8 +2646,7 @@ static void layout()
         {
             Widget& row = add(W_ROW, RectF(x - SF(12), y, w + SF(24), SF(ROWH)), -5);
             row.title = "Free the mouse cursor";
-            row.help = "Press in game to let the cursor leave the window (for example to use another program); "
-                       "press again to capture it.";
+            row.help = "Press in game to release the mouse cursor; press again to capture it.";
             deco(D_LABEL, RectF(x, y, w - SF(CTLW) - SF(16), SF(ROWH)), "Free the mouse cursor");
             Widget& kb = add(W_KEY, RectF(x + w - kw, y + SF(11), kw, SF(30)), -2, 0);
             kb.title = row.title; kb.help = row.help; y += SF(ROWH);
@@ -2665,17 +2654,15 @@ static void layout()
         // controller
         y += SF(30);
         deco(D_H2, RectF(x, y, w, SF(22)), "CONTROLLER"); y += SF(28);
-        deco(D_NOTE, RectF(x, y, w, SF(40)), "Controllers work automatically. Their buttons are set in the game's "
-                                             "own Options \xE2\x80\xBA Controls screen. DualSense / DualShock 4: "
-                                             "USB or Bluetooth directly (close DS4Windows; Steam Input also works).");
+        deco(D_NOTE, RectF(x, y, w, SF(40)), "Controllers work automatically over USB or Bluetooth. Change their "
+                                             "buttons in the game's Options \xE2\x80\xBA Controls.");
         y += SF(44);
         layout_cat_groups(x, y, w, P_CONTROLS, false);
         y += SF(26);
         Widget& b = add(W_BUTTON, RectF(x, y, SF(210), SF(38)), BT_RESET_CTL);
         b.title = "Restore default controls"; b.help = "Puts every key, mouse and controller option back to its default.";
         Widget& b2 = add(W_BUTTON, RectF(x + SF(222), y, SF(190), SF(38)), BT_CONTROLS_TXT);
-        b2.title = "Edit controls.txt"; b2.help = "Opens the controls file in Notepad, for anything the page doesn't cover "
-                                                  "(one key pressing several buttons, for example).";
+        b2.title = "Edit controls.txt"; b2.help = "Opens the controls file in Notepad for advanced key setups.";
         y += SF(38);
     } else if (g_page == P_TROPHIES) {
         lt_layout(x, y, w);
@@ -2688,17 +2675,12 @@ static void layout()
              "A static recompilation of the PS3 game: its code was translated to run natively on Windows, with a "
              "Vulkan renderer (RPCS3's RSX core) and keyboard & mouse controls.");
         y += SF(58);
-        deco(D_ABOUT_TEXT, RectF(x, y, w, SF(48)),
-             "Work in progress. It has been tested on one PC and parts of the game are untested and "
-             "may crash or look wrong.");
-        y += SF(52);
-        {
-            const std::string ver = dist_read_line(path_of("VERSION"));
-            deco(D_ABOUT_TEXT, RectF(x, y, w, SF(44)),
-                 "Version " + (ver.empty() ? std::string("unknown") : ver) + " (beta).  This port uses NVIDIA DLSS. "
-                 "NVIDIA, GeForce RTX and NVIDIA DLSS are trademarks of NVIDIA Corporation. Third-party "
-                 "licences: THIRD_PARTY_NOTICES.md.");
-        }
+        deco(D_ABOUT_TEXT, RectF(x, y, w, SF(24)),
+             "Version " + port_version() + ". This is a beta: please report any problem you find.");
+        y += SF(30);
+        deco(D_ABOUT_TEXT, RectF(x, y, w, SF(44)),
+             "This port uses NVIDIA DLSS. NVIDIA, GeForce RTX and NVIDIA DLSS are trademarks of NVIDIA Corporation. "
+             "Third-party licences: THIRD_PARTY_NOTICES.md.");
         y += SF(54);
         deco(D_H2, RectF(x, y, w, SF(22)), "IN-GAME KEYS"); y += SF(30);
         static const char* keys[][2] = {
@@ -2708,7 +2690,7 @@ static void layout()
             { "F3", "Show / hide the performance overlay" },
             { "View + Menu", "Hold 1.5 s on a controller: quit to desktop (asks first)" },
             { "F12 / PrtScn", "Screenshot (PNG in the screenshots folder)" },
-            { "F9", "More PC options: effects, HDR, key and controller layout (also in the F10 menu)" },
+            { "F9", "More PC options: effects, HDR and controller layout" },
             { "F7", "Photo mode: pause and hide the overlays for a clean F12 screenshot" },
             { "Hold Space / A", "Hold 1 s during a movie to skip it" },
         };
@@ -2720,26 +2702,24 @@ static void layout()
         y += SF(24);
         deco(D_H2, RectF(x, y, w, SF(22)), "FOLDERS"); y += SF(30);
         Widget& b1 = add(W_BUTTON, RectF(x, y, SF(170), SF(38)), BT_FOLDER);
-        b1.title = "Open game folder"; b1.help = "The port's folder: settings, controls.txt and the build.";
+        b1.title = "Open game folder"; b1.help = "Opens the folder the game is installed in.";
         Widget& b2 = add(W_BUTTON, RectF(x + SF(182), y, SF(150), SF(38)), BT_LOGS);
-        b2.title = "Open logs"; b2.help = "Log files from the last run. Attach logs\\run.log when reporting a bug.";
+        b2.title = "Open logs"; b2.help = "Opens the log files from the last run.";
         y += SF(50);
         Widget& b3 = add(W_BUTTON, RectF(x, y, SF(170), SF(38)), BT_SAVES);
         b3.title = "Open save folder";
-        b3.help = "Your saved games: gamedata\\dev_hdd0\\home\\00000001\\savedata in the game folder. "
-                  "Copy this folder to back them up.";
+        b3.help = "Opens the folder with your saved games.";
         Widget& b4 = add(W_BUTTON, RectF(x + SF(182), y, SF(190), SF(38)), BT_SHOTS);
         b4.title = "Open screenshots"; b4.help = "Screenshots taken with F12 / PrtScn in game.";
         Widget& br = add(W_BUTTON, RectF(x + SF(384), y, SF(190), SF(38)), BT_REPORT);
         br.title = "Report a problem";
-        br.help = "Packs the last crash, logs, settings and PC info into a zip on your Desktop to attach to a bug report.";
+        br.help = "Creates a zip on your Desktop with the logs and PC info to attach to a bug report.";
         y += SF(38);
         y += SF(30);
         deco(D_H2, RectF(x, y, w, SF(22)), "RESET"); y += SF(30);
         Widget& b5 = add(W_BUTTON, RectF(x, y, SF(210), SF(38)), BT_RESET_ALL);
         b5.title = "Reset all to defaults";
-        b5.help = "Puts every launcher setting back to its default: display and graphics (the recommendation for "
-                  "your PC), PC options, keys and mouse. Saved games are not touched.";
+        b5.help = "Puts every setting, key and mouse option back to its default. Saved games are not touched.";
         y += SF(38);
     }
     g_content_h = y + SF(40);
@@ -2777,8 +2757,35 @@ static int hit(float x, float y)
 // sidebar is drawn. The scaled, faded picture is kept between paints and redone when the size changes.
 static Bitmap* g_art;
 static Bitmap* g_art_scaled;
+// Home banner fallback when PIC1.PNG is not there yet: the port's own art (project\\launcher_side.png, made by
+// tools\\art\\make_r2_art.py, also the installer's side picture), built in as resource 2 (launcher.rc)
+static Bitmap* g_side_art;
+static Bitmap* g_banner_scaled;
+static bool g_no_key_art = false;        // test hook --sim-noart: draw the Home banner from the built-in art
+static Bitmap* load_png_resource(int id)
+{
+    HRSRC rs = FindResourceA(NULL, MAKEINTRESOURCEA(id), (LPCSTR)RT_RCDATA);
+    HGLOBAL hg = rs ? LoadResource(NULL, rs) : NULL;
+    const void* data = hg ? LockResource(hg) : nullptr;
+    const DWORD n = rs ? SizeofResource(NULL, rs) : 0;
+    if (!data || !n) return nullptr;
+    IStream* st = SHCreateMemStream((const BYTE*)data, n);
+    if (!st) return nullptr;
+    Bitmap* out = nullptr;
+    if (Bitmap* b = Bitmap::FromStream(st)) {
+        if (b->GetLastStatus() == Ok) {     // copied, so the stream can go
+            out = new Bitmap(b->GetWidth(), b->GetHeight(), PixelFormat32bppPARGB);
+            Graphics g(out); g.DrawImage(b, 0, 0, b->GetWidth(), b->GetHeight());
+        }
+        delete b;
+    }
+    st->Release();
+    return out;
+}
 static void load_art()
 {
+    if (!g_side_art) g_side_art = load_png_resource(2);
+    if (g_no_key_art) return;
     const std::string p = gf_path("PS3_GAME\\PIC1.PNG");
     Bitmap* b = Bitmap::FromFile(W(p).c_str());
     if (b && b->GetLastStatus() == Ok && b->GetWidth() >= 1280 && b->GetHeight() >= 720) g_art = b;
@@ -2787,6 +2794,7 @@ static void load_art()
 static void reload_art()   // the Game files folder changed (launcher_extra.inc)
 {
     delete g_art_scaled; g_art_scaled = nullptr;
+    delete g_banner_scaled; g_banner_scaled = nullptr;
     delete g_art; g_art = nullptr;
     load_art();
 }
@@ -2820,6 +2828,48 @@ static void draw_sidebar_art(Graphics& g, float sw, float ch)
         }
     }
     g.DrawImage(g_art_scaled, 0.f, top);
+}
+
+// The Home banner: the key art filling the area (the soldier's eye right of centre), or the built-in art on the
+// right; darkened towards the left for the title and faded into the page at the bottom. Cached per size.
+static void draw_banner(Graphics& g, RectF r)
+{
+    const int bw = (int)r.Width, bh = (int)r.Height;
+    if (bw < 16 || bh < 16) return;
+    if (!g_banner_scaled || (int)g_banner_scaled->GetWidth() != bw || (int)g_banner_scaled->GetHeight() != bh) {
+        delete g_banner_scaled;
+        g_banner_scaled = new Bitmap(bw, bh, PixelFormat32bppPARGB);
+        Graphics cg(g_banner_scaled);
+        cg.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+        cg.SetPixelOffsetMode(PixelOffsetModeHalf);
+        { SolidBrush b(C_BG); cg.FillRectangle(&b, 0, 0, bw, bh); }
+        ImageAttributes ia; ia.SetWrapMode(WrapModeTileFlipXY);
+        if (g_art) {
+            // PIC1 has a dark painted frame: use the inner 92 %
+            const float fx = g_art->GetWidth() * 0.04f, fy = g_art->GetHeight() * 0.05f;
+            const float iw = g_art->GetWidth() - 2 * fx, ih = g_art->GetHeight() - 2 * fy;
+            const float s = std::max(bw / iw, bh / ih), vw = bw / s, vh = bh / s;
+            const float sx = fx + std::max(0.f, std::min(iw - vw, iw * 0.64f - vw * 0.62f));
+            const float sy = fy + std::max(0.f, std::min(ih - vh, ih * 0.02f));
+            cg.DrawImage(g_art, RectF(0, 0, (REAL)bw, (REAL)bh), sx, sy, vw, vh, UnitPixel, &ia);
+        } else if (g_side_art) {
+            const float iw = (float)g_side_art->GetWidth(), ih = (float)g_side_art->GetHeight();
+            const float dw = std::min((float)bw, std::max(bw * 0.58f, bh * iw / ih)), s = dw / iw, vh = std::min(ih, bh / s);
+            const float sy = std::max(0.f, std::min(ih - vh, ih * 0.36f - vh / 2));
+            cg.DrawImage(g_side_art, RectF(bw - dw, 0, dw, std::min((float)bh, ih * s)), 0, sy, iw, vh, UnitPixel, &ia);
+        }
+        {   // left: dark for the title
+            LinearGradientBrush lb(PointF(-1, 0), PointF(bw * 0.62f, 0), Color(235, C_BG.GetR(), C_BG.GetG(), C_BG.GetB()),
+                                   Color(0, C_BG.GetR(), C_BG.GetG(), C_BG.GetB()));
+            cg.FillRectangle(&lb, 0, 0, (int)(bw * 0.62f), bh);
+        }
+        {   // bottom: into the page
+            const float y0 = bh * 0.45f;
+            LinearGradientBrush bb(PointF(0, y0 - 1), PointF(0, (REAL)bh), Color(0, C_BG.GetR(), C_BG.GetG(), C_BG.GetB()), C_BG);
+            cg.FillRectangle(&bb, 0.f, y0, (REAL)bw, bh - y0);
+        }
+    }
+    g.DrawImage(g_banner_scaled, r.X, r.Y);
 }
 
 static void draw_chevron(Graphics& g, float cx, float cy, float sz, const Color& c, bool up = false)
@@ -2886,6 +2936,33 @@ static void paint(HDC hdc)
         case D_PANEL: fill_rr(g, r, SF(8), C_PANEL); break;
         case D_REC: text(g, W(d.s), f_body, C_TEXT, r, AL_L, true, false); break;
         case D_TROPHY: lt_paint(g, d.s, r); break;
+        case D_BANNER: draw_banner(g, r); break;
+        case D_HERO: {
+            RectF sh = r; sh.X += SF(2); sh.Y += SF(3);
+            text(g, W(d.s), f_hero, Color(150, 0, 0, 0), sh, AL_L, false);
+            text(g, W(d.s), f_hero, C_TEXT, r, AL_L, false);
+            break; }
+        case D_HERO_SUB: {   // "PC PORT · VERSION<tab>update state"
+            const size_t tab = d.s.find('\t');
+            const std::wstring a = W(d.s.substr(0, tab)), b = tab == std::string::npos ? L"" : W(d.s.substr(tab + 1));
+            text(g, a, f_hero_sub, C_ACCENT, r);
+            if (!b.empty()) {
+                RectF m; g.MeasureString(a.c_str(), -1, f_hero_sub, PointF(0, 0), &m);
+                const bool avail = d.s.find("available") != std::string::npos;
+                RectF tm; g.MeasureString(b.c_str(), -1, f_small, PointF(0, 0), &tm);
+                RectF chip(r.X + m.Width + SF(14), r.Y + (r.Height - SF(22)) / 2, tm.Width + SF(18), SF(22));
+                fill_rr(g, chip, SF(11), avail ? C_ACCENT_DIM : Color(200, 40, 43, 48));
+                text(g, b, f_small, avail ? C_ACCENT_HOT : C_DIM, chip, AL_C);
+            }
+            break; }
+        case D_STATUS: text(g, W(d.s), f_status, C_TEXT, r); break;
+        case D_STATUS_WARN: text(g, W(d.s), f_status, C_WARN, r); break;
+        case D_BULLET: {
+            SolidBrush dot(C_ACCENT);
+            g.FillEllipse(&dot, r.X + SF(1), r.Y + SF(8), SF(6), SF(6));
+            text(g, W(d.s), f_body, Color(255, 206, 209, 214), RectF(r.X + SF(18), r.Y, r.Width - SF(18), r.Height + SF(4)),
+                 AL_L, false, true);
+            break; }
         }
     }
     for (int i = 0; i < (int)g_w.size(); i++) {
@@ -2937,6 +3014,17 @@ static void paint(HDC hdc)
             else text(g, W(t), f_body, C_TEXT, r, AL_C);
             break; }
         case W_BUTTON: {
+            if (w.id == BT_HOME_PLAY) {
+                const bool down = i == g_press;
+                fill_rr(g, r, SF(8), down ? C_ACCENT : hot ? C_ACCENT_HOT : C_ACCENT);
+                text(g, L"PLAY", f_hero_play, C_ON_ACCENT, r, AL_C);
+                break;
+            }
+            if (w.id == BT_HOME_UPDATE) {
+                fill_rr(g, r, SF(6), hot ? C_ACCENT_HOT : C_ACCENT_DIM);
+                text(g, W(w.title), f_btn, hot ? C_ON_ACCENT : C_TEXT, r, AL_C);
+                break;
+            }
             fill_rr(g, r, SF(6), hot ? C_CTL_HOT : C_CTL);
             stroke_rr(g, r, SF(6), C_BORDER, SF(1));
             text(g, W(w.title), f_btn, C_TEXT, r, AL_C);
@@ -2954,8 +3042,8 @@ static void paint(HDC hdc)
         fill_rr(g, RectF(cw - SF(10), ty, SF(5), th), SF(2.5), Color(140, 120, 126, 134));
     }
 
-    // ---- help strip ----
-    {
+    // ---- help strip (not on Home) ----
+    if (g_page != P_HOME) {
         RectF fr(SF(SIDEBAR), ch - SF(FOOT), cw - SF(SIDEBAR), SF(FOOT));
         SolidBrush b(C_PANEL); g.FillRectangle(&b, fr);
         Pen ln(Color(255, 44, 47, 52), SF(1)); g.DrawLine(&ln, fr.X, fr.Y, fr.X + fr.Width, fr.Y);
@@ -2985,7 +3073,7 @@ static void paint(HDC hdc)
     // ---- sidebar ----
     {
         SolidBrush b(C_SIDEBAR); g.FillRectangle(&b, 0.f, 0.f, SF(SIDEBAR), ch);
-        draw_sidebar_art(g, SF(SIDEBAR), ch);
+        if (g_page != P_HOME) draw_sidebar_art(g, SF(SIDEBAR), ch);
         {   // the title, shrunk if the font is wider than the sidebar
             const float avail = SF(SIDEBAR - 46);
             RectF m; g.MeasureString(L"RESISTANCE", -1, f_title, PointF(0, 0), &m);
@@ -2996,7 +3084,7 @@ static void paint(HDC hdc)
             } else text(g, L"RESISTANCE", f_title, C_TEXT, RectF(SF(24), SF(34), SF(SIDEBAR - 30), SF(44)));
         }
         text(g, L"2", f_sub, C_ACCENT, RectF(SF(26), SF(76), SF(SIDEBAR - 30), SF(20)), AL_L, true);
-        text(g, L"PC port \x00B7 work in progress", f_tiny, C_FAINT, RectF(SF(26), SF(98), SF(SIDEBAR - 30), SF(18)));
+        text(g, L"PC Port \x00B7 " + W(port_version()), f_tiny, C_FAINT, RectF(SF(26), SF(98), SF(SIDEBAR - 30), SF(18)));
         for (int i = 0; i < (int)g_w.size(); i++) {
             const Widget& w = g_w[i];
             if (w.t == W_NAV) {
@@ -3652,6 +3740,9 @@ static void click(int i, float x, float y)
                             MB_YESNO | MB_ICONQUESTION) == IDYES) { ctl_defaults(); ctl_save(); toast("Controls restored to their defaults."); }
         } else if (w.id == BT_RESET_GFX) restore_graphics();
         else if (w.id == BT_DECK) deck_preset();
+        else if (w.id == BT_HOME_PLAY) { play(); return; }
+        else if (w.id == BT_HOME_UPDATE) dist_offer_update();
+        else if (w.id == BT_HOME_SETTINGS) { g_page = P_DISPLAY; close_dropdown(); }
         else if (w.id == BT_HANDHELD) handheld_preset();
         else if (w.id == BT_FOLDER) ShellExecuteA(g_hw, "open", g_dir, NULL, NULL, SW_SHOWNORMAL);
         else if (w.id == BT_REPORT) port_report_ui(g_hw);
@@ -3793,7 +3884,7 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
             ctl_save(); invalidate(); return 0;
         }
         if (msg == WM_LBUTTONDOWN && i >= 0) {
-            if (g_w[i].t == W_PLAY) { g_press = i; SetCapture(hw); invalidate(); return 0; }
+            if (g_w[i].t == W_PLAY || (g_w[i].t == W_BUTTON && g_w[i].id == BT_HOME_PLAY)) { g_press = i; SetCapture(hw); invalidate(); return 0; }
             click(i, x, y);
         }
         return 0; }
@@ -3887,6 +3978,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR cmd, int show)
     register_input_options();
     register_extra_options();               // launcher_extra.inc
     dist_init();                            // launcher_dist.inc: "updates" option, Wine / Deck choices
+    cat_mark_hidden();                      // launcher_cats.inc: rows on no page keep their defaults
     detect_hardware(cmd);
     deck_defaults(false);
     lx_framegen_filter();                   // launcher_extra.inc: Frame Generation choices for this GPU
@@ -3954,6 +4046,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR cmd, int show)
     ctl_load();
 
     GdiplusStartupInput gsi; GdiplusStartup(&g_gdip, &gsi, NULL);
+    g_no_key_art = cmd && strstr(cmd, "--sim-noart");
     load_art();
 
     WNDCLASSEXA wc = { sizeof wc };
@@ -3987,7 +4080,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR cmd, int show)
 
     MSG m;
     while (GetMessageA(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageA(&m); }
-    delete g_art_scaled; delete g_art;
+    delete g_art_scaled; delete g_art; delete g_banner_scaled; delete g_side_art;
     GdiplusShutdown(g_gdip);
     return 0;
 }

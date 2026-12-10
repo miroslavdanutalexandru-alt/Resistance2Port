@@ -58,99 +58,68 @@ static void register_extra_options()
 {
     // Display / Upscaling / Interface / Advanced pages (launcher_cats.inc)
     add_option(SEC_X_DISPLAY, "resizable", "Resizable window",
-               "Windowed mode: drag the window edges to resize it; the picture follows the new size.",
+               "Lets you resize the game window by dragging its edges.",
                "RSX_RESIZABLE", { {"On", ""}, {"Off", "0"} }, 0);
     add_option(SEC_X_DISPLAY, "altenter", "Alt+Enter",
-               "Alt+Enter switches between windowed and borderless fullscreen in game.",
+               "Alt+Enter switches between windowed and fullscreen.",
                "RSX_ALT_ENTER", { {"On", ""}, {"Off", "0"} }, 0);
     // VKPresent.cpp present_frame + r2_pcport.cpp ui_tick: minimized = game paused, flip held (RSX_MIN_PAUSE)
     add_option(SEC_X_DISPLAY, "minpause", "Pause while minimized",
-               "On: a minimized game window pauses the game and the renderer waits until the window is restored, "
-               "so it comes back at once. Off (old): the renderer tried to rebuild the picture for an empty window "
-               "for about a second per frame and filled the log with errors.",
+               "Pauses the game while its window is minimized. Recommended: On.",
                "RSX_MIN_PAUSE", { {"On", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // r2_pcport.cpp game_subproc: WM_SYSCOMMAND SC_KEYMENU swallowed in the game window (WIN_ALT_MENU_FIX)
     add_option(SEC_X_DISPLAY, "altmenu", "Alt key does not open the window menu",
-               "On: tapping Alt (it can be bound to a game action) or Alt+Space no longer opens the hidden window "
-               "menu, which froze the window until the next key and swallowed that key. Alt+F4 and Alt+Enter "
-               "still work. Off: Windows default (old).",
+               "Stops the Alt key from opening the window menu and freezing input. Recommended: On.",
                "WIN_ALT_MENU_FIX", { {"On", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // port_access_keys.h (r2_pcport.cpp ui_tick): Windows accessibility shortcuts paused while focused (WIN_ACCESS_HOTKEYS_FIX)
     add_option(SEC_X_DISPLAY, "accesskeys", "No Sticky Keys pop-up",
-               "On: while the game has the focus, pressing Shift five times or holding Shift for 8 seconds no longer opens the Windows "
-               "Sticky Keys / Filter Keys question that takes the focus away (the same for holding Num Lock: Toggle Keys). Only the "
-               "shortcuts of features that are off are paused; a feature you use is left alone, and everything is put back when the "
-               "game loses the focus or closes. Off: Windows default (old).",
+               "Stops the Sticky Keys pop-up when you press Shift often. Windows settings are restored when "
+               "you leave the game.",
                "WIN_ACCESS_HOTKEYS_FIX", { {"On", ""}, {"Off  (old behaviour)", "0"} }, 0);
     add_option(SEC_X_DISPLAY, "hdr", "HDR output",
-               "Experimental. Needs Windows HDR on (Settings > Display > Use HDR). Draws the final image into an HDR10 "
-               "(PQ) or scRGB swapchain: the game's SDR image stays at the paper-white brightness below and only "
-               "highlights are expanded towards the peak. Auto turns HDR on only when Windows HDR is on for the game's "
-               "display. Falls back to SDR otherwise (both renderers). The performance overlay and screenshots stay SDR. Pros: brighter "
-               "highlights and deeper contrast. Cons: needs a real HDR display; wrong brightness settings look washed "
-               "out or clip highlights.",
+               "HDR output for HDR displays. Turn on HDR in Windows first. Auto uses HDR when Windows HDR is "
+               "on. Experimental.",
                LX_ENV("HDR"), { {"Off", ""}, {"Auto", "auto"}, {"On  (HDR10)", "1"}, {"On  (scRGB)", "scrgb"} }, 0, {}, "rpcs3|d3d12");
     add_option(SEC_X_DISPLAY, "hdr_paper", "HDR paper white",
-               "How bright the HUD, menus and the game's normal image are in HDR, in nits (203 is the HDR reference "
-               "white). Lower for a dark room, higher for a bright one.",
+               "Brightness of the HUD and normal picture in HDR. Lower for a dark room.",
                LX_ENV("HDR_PAPER"), { {"203 nits", ""}, {"100 nits", "100"}, {"160 nits", "160"}, {"250 nits", "250"},
                                       {"300 nits", "300"}, {"400 nits", "400"} }, 0, {}, "rpcs3|d3d12");
     add_option(SEC_X_DISPLAY, "hdr_peak", "HDR peak brightness",
-               "How bright the brightest highlights get, in nits (also sent to the display as HDR metadata). Display = "
-               "the peak Windows reports for the monitor. Set it equal to paper white to turn highlight expansion off.",
+               "Brightness of the brightest highlights in HDR. Display uses your monitor's value.",
                LX_ENV("HDR_PEAK"), { {"Display", ""}, {"400 nits", "400"}, {"600 nits", "600"}, {"800 nits", "800"},
                                      {"1000 nits", "1000"}, {"1500 nits", "1500"}, {"2000 nits", "2000"} }, 0, {}, "rpcs3|d3d12");
     add_option(SEC_X_DISPLAY, "hdr_sat", "HDR saturation",
-               "Colour saturation of the HDR picture (1.0 = as the game).",
+               "Colour saturation in HDR. 1.0 is the game's look.",
                LX_ENV("HDR_SAT"), { {"1.0", ""}, {"0.9", "0.9"}, {"1.1", "1.1"}, {"1.2", "1.2"} }, 0, {}, "rpcs3|d3d12");
     add_option(SEC_X_DISPLAY, "reflex", "NVIDIA Reflex",
-               "Experimental. Lower input lag on GeForce cards (Vulkan VK_NV_low_latency2 / Direct3D 12 NVAPI, driver 535 or newer): the "
-               "game waits for the GPU before it starts a frame. It is not a frame limiter - the Frame rate setting "
-               "still decides the cap. Does nothing on other GPUs.",
+               "Lowers input lag on NVIDIA GeForce cards. Not a frame limiter.",
                LX_ENV("REFLEX"), { {"Off", ""}, {"On", "1"}, {"On + Boost", "2"} }, 0, {}, "rpcs3|d3d12");
     add_option(SEC_X_DISPLAY, "latency", "Latency reduction",
-               "Which low-latency technology to use. NVIDIA Reflex: GeForce cards (Vulkan VK_NV_low_latency2, driver "
-               "535 or newer), with latency markers; the NVIDIA Reflex row above picks On or On + Boost. AMD Anti-Lag 2: "
-               "Radeon RX 5000 or newer with a recent AMD driver (Vulkan VK_AMD_anti_lag / Direct3D 12 driver extension). Auto: Reflex on NVIDIA, "
-               "Anti-Lag 2 on AMD, nothing elsewhere. Default: only the NVIDIA Reflex row decides (as before). Neither is "
-               "a frame limiter, and both stay off while frame generation is on (it has its own). Takes effect on restart.",
+               "Which input-lag reduction to use: NVIDIA Reflex or AMD Anti-Lag 2. Auto picks the right one "
+               "for your GPU.",
                "PORT_LATENCY", { {"Default  (Reflex row)", ""}, {"Off", "off"}, {"NVIDIA Reflex", "reflex"},
                                  {"AMD Anti-Lag 2", "antilag"}, {"Auto", "auto"} }, 0, {}, "rpcs3|d3d12");
     add_option(SEC_X_DISPLAY, "dlss_fg", "Frame Generation",
-               "NVIDIA DLSS Frame Generation: the GPU draws extra frames between the game's own, so motion looks "
-               "smoother when the CPU is the limit (big fights). 2x shows two frames per game frame, 3x / 4x "
-               "(Multi Frame Generation) three or four - 4x is for 165 Hz+ displays. Adds a little input lag "
-               "(Reflex is turned on with it) and needs a GeForce RTX 40 or 50 card, Anti-aliasing set to NVIDIA "
-               "DLSS and SDR or HDR10 output. The HUD is kept out of the generated frames. Turns itself off in menus, "
-               "movies, loading screens and split-screen. Only the multipliers your GPU supports are listed. "
-               "FSR 3 2x (any GPU): AMD FidelityFX frame interpolation, two frames per game frame; needs Anti-"
-               "aliasing set to FSR, DLSS or XeSS and SDR or HDR10 output; no Reflex, so it adds a bit more lag. "
-               "Frame generation backend (below) picks the backend by hand; PORT_FG=dlssg|fsr3|off overrides both.",
+               "Generates extra frames for smoother motion. DLSS needs an RTX 40 or 50 card; FSR 3 works on "
+               "any GPU. Adds a little input lag.",
                LX_ENV("DLSS_FG"), { {"Off", ""}, {"2x", "2"}, {"3x", "3"}, {"4x", "4"}, {"FSR 3 2x", "fsr3"} }, 0, {}, "rpcs3");
     add_option(SEC_X_DISPLAY, "fg_backend", "Frame generation backend",
-               "Which frame generation runs when Frame Generation is a DLSS choice. Auto: DLSS Frame Generation, or "
-               "AMD FSR 3 2x when DLSS Frame Generation can't start (no RTX 40/50, old driver). DLSS only: no fallback - "
-               "frame generation stays off if DLSS Frame Generation can't start. FSR 3: always AMD FSR 3 2x (any GPU). "
-               "Takes effect at the next start.",
+               "Which frame generation to use. Auto uses DLSS, or FSR 3 when DLSS is not available.",
                LX_ENV("FG_BACKEND"), { {"Auto", ""}, {"DLSS Frame Generation only", "dlss"}, {"AMD FSR 3", "fsr3"} }, 0, {}, "rpcs3");
     add_option(SEC_X_DISPLAY, "discord", "Discord Rich Presence",
-               "Shows \"Playing Resistance\" and the level in your Discord status. Needs the Discord app running and "
-               "an application id in discord_appid.txt (or the " LX_ENV("DISCORD_APPID") " variable); does nothing otherwise.",
+               "Shows the game and level in your Discord status. Needs the Discord app running.",
                LX_ENV("DISCORD"), { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_X_DISPLAY, "photo", "Photo mode  (F7)",
-               "F7 in game pauses, hides the port's overlays and lets you take clean F12 screenshots. "
-               "No free camera (see the README).",
+               "Press F7 in game to pause and hide the overlays for clean F12 screenshots.",
                LX_ENV("PHOTO"), { {"On", ""}, {"Off", "0"} }, 0);
     add_option(SEC_X_DISPLAY, "cutscene_skip", "Hold to skip movies",
-               "Hold Space / Enter / A / Menu for a second to skip a pre-rendered movie (the game's own skip).",
+               "Hold Space, Enter or A for a second to skip a movie.",
                LX_ENV("CUTSCENE_SKIP"), { {"On", ""}, {"Off", "0"} }, 0);
     add_option(SEC_X_DISPLAY, "cutscene_skip_all", "Skip unwatched movies",
-               "The hold also skips movies you have not seen yet (the game itself only lets you skip movies you have "
-               "watched). Needs Hold to skip movies.",
+               "Also lets you skip movies you have not seen yet.",
                LX_ENV("CUTSCENE_SKIP_ALL"), { {"On", ""}, {"Off", "0"} }, 0);
     add_option(SEC_X_DISPLAY, "savebackup", "Back up saves before playing",
-               "Play copies your saved games to save_backups\\ first (only when they changed), keeping the newest "
-               "ones. See the Saves & tools page.",
+               "Backs up your saves before each game start, keeping the newest copies.",
                LX_ENV("SAVE_BACKUP"), { {"On  (keep 10)", ""}, {"On  (keep 5)", "5"}, {"On  (keep 30)", "30"}, {"Off", "0"} }, 0);
     // PS3_GAMEDATA_ROOT (cellSaveData.c, sceNpTrophy.c): where saves and trophies live. The launcher copies the
     // saves over on the next Play when the new place has none (lx_save_migrate); the old ones stay.
@@ -170,62 +139,52 @@ static void register_extra_options()
             fclose(f);
         }
         add_option(SEC_X_DISPLAY, "savedir", "Save location",
-                   "Where saved games and trophies are kept. Game folder keeps everything next to the game (portable). "
-                   "Saved Games is the Windows folder for game saves (kept when the game folder is deleted). A folder you "
-                   "pick: Saves & tools > Choose save folder. Your saves are copied to the new place on the next Play "
-                   "when it has none yet; the old copy stays where it was.",
+                   "Where saves and trophies are kept. Saved Games keeps them safe if the game folder is "
+                   "deleted.",
                    "PS3_GAMEDATA_ROOT", std::move(ch), 0);
     }
     // hybrid CPUs (port_cpu_sets.h): Advanced > CPU THREADS
     add_option(SEC_X_DISPLAY, "pcores", "Prefer P-cores",
-               "Intel 12th gen and newer (P-cores + E-cores): the game's main, SPU, RSX and audio threads prefer the fast "
-               "P-cores and are never power-throttled; other threads use any core. Does nothing on CPUs without E-cores "
-               "(AMD, older Intel). Off leaves every thread to Windows.",
+               "Intel 12th gen and newer: runs the game on the fast cores. Does nothing on other CPUs.",
                "PORT_CPU_PCORES", { {"Auto  (hybrid CPUs only)", ""}, {"Off", "0"} }, 0);
     add_option(SEC_X_DISPLAY, "threadprio", "Raise game thread priority",
-               "Runs the main and RSX threads at above-normal priority, so background programs interrupt them less. "
-               "Can make other programs sluggish on CPUs with 4 cores or fewer. Off is the Windows default.",
+               "Gives the game priority over background programs. Can slow other programs on 4-core CPUs.",
                "PORT_THREAD_PRIORITY", { {"Off", ""}, {"On", "1"} }, 0);
 
     // Graphics page "EFFECTS AND ACCESSIBILITY", the crosshair on Controls (all also in game: F10 > More PC Options, or F9)
 #if LX_HAS_FX
     add_option(SEC_X_FX, "fx_blur", "Screen blur",
-               "The game's full-screen blur effects (damage, sprint, explosions). Off keeps the picture sharp. "
-               "Auto turns it off while Frame Generation runs (generated frames smear it), else on.",
+               "The game's full-screen blur on damage and explosions. Auto turns it off with Frame "
+               "Generation.",
                LX_ENV("FX_SCREEN_BLUR"), { {"Auto  (off with Frame Generation)", ""}, {"On  (PS3 original)", "1"}, {"Off", "0"} }, 0);
     add_option(SEC_X_FX, "fx_shake", "Camera shake",
-               "Explosion and impact camera shake.", LX_ENV("FX_CAMERA_SHAKE"), { {"On  (PS3 original)", ""}, {"Off", "0"} }, 0);
+               "Camera shake from explosions and impacts.", LX_ENV("FX_CAMERA_SHAKE"), { {"On  (PS3 original)", ""}, {"Off", "0"} }, 0);
     add_option(SEC_X_FX, "fx_letterbox", "Cinematic black bars",
-               "Black bars at the top and bottom during in-engine cutscenes.",
+               "Black bars at the top and bottom during cutscenes.",
                LX_ENV("FX_LETTERBOX"), { {"On  (PS3 original)", ""}, {"Off", "0"} }, 0);
 #endif
     add_option(SEC_X_FX, "colorblind", "Colour-blind filter",
-               "Shifts colours so they are easier to tell apart (daltonization of the final image).",
+               "Adjusts colours to make them easier to tell apart.",
                LX_ENV("COLORBLIND"), { {"Off", ""}, {"Protanopia  (red)", "1"}, {"Deuteranopia  (green)", "2"},
                                        {"Tritanopia  (blue)", "3"} }, 0, {}, "rpcs3");
     add_option(SEC_X_FX, "lut", "Colour grading (LUT)",
-               "Remaster option. Off (default) = the PS3 look. Grades the final picture with a 3D colour LUT from the "
-               "luts folder (.cube files from Resolve, Photoshop, OBS packs...): original.cube is an identity LUT (the "
-               "original look, the template to make your own), custom.cube is yours. Applied before the colour-blind "
-               "filter and HDR; the HUD is graded too. No cost when Off.",
+               "Applies a colour grading file from the luts folder. Off is the PS3 look.",
                LX_ENV("LUT"), { {"Off  (PS3 look)", ""}, {"Original (identity)", "original"}, {"Custom (luts\\custom.cube)", "custom"} },
                0, {}, "rpcs3");
     add_option(SEC_X_FX, "lutmix", "Colour grading strength",
-               "How much of the LUT is used: 100% = the LUT as made, lower blends it with the original picture. Only "
-               "with Colour grading on.",
+               "How strong the colour grading is.",
                LX_ENV("LUT_MIX"), { {"100%", ""}, {"75%", "75"}, {"50%", "50"}, {"25%", "25"} }, 0, {}, "rpcs3");
     add_option(SEC_X_FX, "crosshair", "Extra crosshair",
-               "A small dot or cross at the screen centre while on foot, for when the game's reticle is hard to see.",
+               "Adds a small dot or cross at the centre of the screen.",
                LX_ENV("CROSSHAIR"), { {"Off", ""}, {"Dot", "dot"}, {"Cross", "cross"} }, 0);
     add_option(SEC_X_FX, "xhair_color", "Crosshair colour",
-               "Colour of the extra crosshair. A dark outline is always drawn around it, so every colour stays visible.",
+               "Colour of the extra crosshair.",
                LX_ENV("CROSSHAIR_COLOR"), { {"White", ""}, {"Green", "green"}, {"Yellow", "yellow"}, {"Cyan", "cyan"}, {"Red", "red"},
                                             {"Pink", "pink"}, {"Orange", "orange"} }, 0);
-    add_option(SEC_X_FX, "xhair_size", "Crosshair size", "Size of the extra crosshair (Small = the original 24 px marker).",
+    add_option(SEC_X_FX, "xhair_size", "Crosshair size", "Size of the extra crosshair.",
                LX_ENV("CROSSHAIR_SIZE"), { {"Small", ""}, {"Medium", "medium"}, {"Large", "large"}, {"Huge", "huge"} }, 0);
     add_option(SEC_X_DISPLAY, "benchkey", "Benchmark capture key",
-               "In game, press it to start recording frame times and again to stop. Writes a summary (average, 1% and 0.1% low fps, "
-               "stutters) and a per-frame CSV to logs\\bench\\; the last result shows on the Saves & tools page.",
+               "Press in game to start and stop a benchmark. The result shows on the Saves & tools page.",
                LX_ENV("BENCH_KEY"), { {"F11", ""}, {"F6", "F6"}, {"F5", "F5"}, {"Off", "off"} }, 0);
     add_option(SEC_X_DISPLAY, "benchclock", "Benchmark fixed clock",
                "Remaster option for comparing builds, off by default; only used by Saves & tools > Run benchmark, never in normal play. The date and wall clock the game reads start at the same moment in every benchmark run, so anything the game seeds from the date repeats. Not fully repeatable: the game's threads still run at PC speed, so particles and enemies can differ a little (tools\\bench_compare.ps1 allows for that).",
@@ -236,8 +195,7 @@ static void register_extra_options()
 
     // Controls page: "CONTROLLER" and "CONTROLLER BUTTONS"
     add_option(SEC_X_PAD, "pad_disconnect_pause", "Pause when the controller disconnects",
-               "Pauses the game and shows a message when the controller you play with is unplugged or runs out of "
-               "battery. Reconnect it, or press Enter, to continue.",
+               "Pauses the game when your controller disconnects.",
                LX_ENV("PAD_DISCONNECT_PAUSE"), { {"On", ""}, {"Off", "0"} }, 0);
     add_option(SEC_X_PAD, "pad_southpaw", "Swap sticks  (southpaw)",
                "Left stick looks, right stick moves.", "PAD_SOUTHPAW", { {"Off", ""}, {"On", "1"} }, 0);
@@ -256,9 +214,7 @@ static void register_extra_options()
         char* env = (char*)malloc(24); snprintf(env, 24, "PAD_MAP_%s", keys[i]);
         char* title = (char*)malloc(48); snprintf(title, 48, "Button %s", names[i]);
         add_option(SEC_X_PAD, key, title,
-                   "What this controller button does in game (Xbox names; a PlayStation pad through Steam Input / "
-                   "DS4Windows maps the same way). Swapping two buttons needs both rows. Also in game: F10 > More PC "
-                   "Options > Controller layout.", env, std::move(ch), 0);
+                   "What this controller button does in game. To swap two buttons, change both rows.", env, std::move(ch), 0);
     }
 }
 
@@ -872,8 +828,7 @@ static void extra_layout_tools(float x, float& y, float w)
 {
     lx_refresh(false);
     deco(D_H1, RectF(x, y, w, SF(34)), "Saves & tools"); y += SF(36);
-    deco(D_INTRO, RectF(x, y, w, SF(20)), "Back up, restore and import saved games, manage mods, choose where your game files "
-                                          "are, and measure performance.");
+    deco(D_INTRO, RectF(x, y, w, SF(20)), "Saved games, backups, mods, game files and benchmark.");
     y += SF(40);
     deco(D_H2, RectF(x, y, w, SF(22)), "SAVED GAMES"); y += SF(30);
     if (g_lx_saves.empty()) { deco(D_NOTE, RectF(x, y, w, SF(22)), "No saved games yet."); y += SF(30); }
@@ -887,28 +842,26 @@ static void extra_layout_tools(float x, float& y, float w)
     }
     y += SF(8);
     Widget& b1 = add(W_BUTTON, RectF(x, y, SF(150), SF(38)), BT_X_BACKUP);
-    b1.title = "Back up now"; b1.help = "Copies all saved games to save_backups\\ (kept until you delete them).";
+    b1.title = "Back up now"; b1.help = "Makes a backup copy of all your saved games.";
     Widget& b2 = add(W_BUTTON, RectF(x + SF(162), y, SF(170), SF(38)), BT_SAVES);
-    b2.title = "Open save folder"; b2.help = "The game's save folder (gamedata\\dev_hdd0\\home\\00000001\\savedata).";
+    b2.title = "Open save folder"; b2.help = "Opens the folder with your saved games.";
     Widget& b3 = add(W_BUTTON, RectF(x + SF(344), y, SF(190), SF(38)), BT_X_OPEN_BACKUPS);
-    b3.title = "Open backups folder"; b3.help = "save_backups\\ in the game folder.";
+    b3.title = "Open backups folder"; b3.help = "Opens the folder with your save backups.";
     y += SF(46);
     Widget& bi = add(W_BUTTON, RectF(x, y, SF(240), SF(38)), BT_X_IMPORT);
-    bi.title = "Import saves from RPCS3"; bi.help = "Pick your RPCS3 folder: copies its " LX_USER_DIR " saved games (any "
-        "region) into this game's saves. Yours are backed up first; a save of the same slot is replaced.";
+    bi.title = "Import saves from RPCS3"; bi.help = "Copies your " LX_USER_DIR " saves from RPCS3. Your current saves are backed up first.";
     Widget& bd = add(W_BUTTON, RectF(x + SF(252), y, SF(210), SF(38)), BT_X_SAVEDIR);
-    bd.title = "Choose save folder"; bd.help = "Keeps saved games and trophies in a folder you pick (Advanced > Save location).";
+    bd.title = "Choose save folder"; bd.help = "Keeps saved games and trophies in a folder you pick.";
     y += SF(56);
     deco(D_H2, RectF(x, y, w, SF(22)), "BACKUPS"); y += SF(30);
-    if (g_lx_backups.empty()) { deco(D_NOTE, RectF(x, y, w, SF(22)), "No backups yet. Play makes one automatically (Advanced page, "
-                                                                     "\"Back up saves before playing\")."); y += SF(30); }
+    if (g_lx_backups.empty()) { deco(D_NOTE, RectF(x, y, w, SF(22)), "No backups yet. Play makes one automatically."); y += SF(30); }
     for (size_t i = 0; i < g_lx_backups.size() && i < 40; i++) {
         const LxEntry& e = g_lx_backups[i];
         Widget& row = add(W_ROW, RectF(x - SF(12), y, w + SF(24), SF(40)), -400 - (int)i);
         row.title = e.name; row.help = "Backup " + e.name + ": " + std::to_string(e.files) + " files, " + lx_size(e.bytes) + ".";
         deco(D_LABEL, RectF(x, y, w - SF(230), SF(40)), e.name);
         Widget& r = add(W_BUTTON, RectF(x + w - SF(220), y + SF(4), SF(110), SF(32)), BT_X_RESTORE, (int)i);
-        r.title = "Restore"; r.help = "Replaces your current saved games with this backup (they are backed up first).";
+        r.title = "Restore"; r.help = "Restores this backup. Your current saves are backed up first.";
         Widget& d = add(W_BUTTON, RectF(x + w - SF(100), y + SF(4), SF(100), SF(32)), BT_X_DELETE, (int)i);
         d.title = "Delete"; d.help = "Deletes this backup.";
         y += SF(42);
@@ -916,7 +869,7 @@ static void extra_layout_tools(float x, float& y, float w)
     y += SF(24);
     deco(D_H2, RectF(x, y, w, SF(22)), "MODS"); y += SF(30);
     deco(D_NOTE, RectF(x, y, w, SF(40)), std::string(*lx_val("mods") ? "" : "Mods are off: turn on Advanced > Mods folder. ") +
-         "Each folder in mods\\ is one mod. They are applied top to bottom: a lower one wins a file both replace.");
+         "Each folder in mods\\ is one mod. Lower mods win when two change the same file.");
     y += SF(44);
     if (g_lx_mods.empty()) { deco(D_NOTE, RectF(x, y, w, SF(22)), "No mods installed (mods\\<mod name>\\USRDIR\\...)."); y += SF(30); }
     for (size_t i = 0; i < g_lx_mods.size() && i < 60; i++) {
@@ -926,31 +879,29 @@ static void extra_layout_tools(float x, float& y, float w)
         row.help = m.legacy_off ? "Off: the folder name starts with '_' or '-'. Rename it to turn it on." : "mods\\" + m.name;
         deco(m.on ? D_LABEL : D_LABEL_DIM, RectF(x, y, w - SF(330), SF(40)), m.name + (m.on ? "" : "   (off)"));
         Widget& u = add(W_BUTTON, RectF(x + w - SF(320), y + SF(4), SF(90), SF(32)), BT_X_MOD_UP, (int)i);
-        u.title = "Up"; u.help = "Applied earlier (a mod below it wins a shared file)."; u.disabled = i == 0 || m.legacy_off;
+        u.title = "Up"; u.help = "Moves this mod up (lower priority)."; u.disabled = i == 0 || m.legacy_off;
         Widget& dn = add(W_BUTTON, RectF(x + w - SF(220), y + SF(4), SF(90), SF(32)), BT_X_MOD_DOWN, (int)i);
-        dn.title = "Down"; dn.help = "Applied later (wins a file it shares with the mods above)."; dn.disabled = i + 1 == g_lx_mods.size() || m.legacy_off;
+        dn.title = "Down"; dn.help = "Moves this mod down (higher priority)."; dn.disabled = i + 1 == g_lx_mods.size() || m.legacy_off;
         Widget& t = add(W_BUTTON, RectF(x + w - SF(120), y + SF(4), SF(120), SF(32)), BT_X_MOD_TOGGLE, (int)i);
-        t.title = m.on ? "Turn off" : "Turn on"; t.help = "Turns this mod on or off (mods\\order.txt)."; t.disabled = m.legacy_off;
+        t.title = m.on ? "Turn off" : "Turn on"; t.help = "Turns this mod on or off."; t.disabled = m.legacy_off;
         y += SF(42);
     }
     Widget& bm = add(W_BUTTON, RectF(x, y + SF(4), SF(190), SF(38)), BT_X_OPEN_MODS);
-    bm.title = "Open mods folder"; bm.help = "mods\\ in the game folder (created if missing).";
+    bm.title = "Open mods folder"; bm.help = "Opens the mods folder.";
     y += SF(56);
     deco(D_H2, RectF(x, y, w, SF(22)), "HD UI PACK"); y += SF(30);
     {
         const bool have = hdui_have_pack();
         deco(D_NOTE, RectF(x, y, w, SF(60)), std::string(have ? (*lx_val("hdui") ? "Installed and on. " : "Installed, but off (Advanced > HD UI pack). ")
                                                               : "Not created yet. ") +
-             "Upscales the menu and HUD textures 2-4x with an AI model on the graphics card (the CPU if that fails), from "
-             "your own game files (minutes on a recent graphics card, several GB once). Then turns Advanced > HD UI pack on.");
+             "Makes sharper menu and HUD textures from your own game files with AI upscaling. Takes a few minutes "
+             "and several GB.");
         y += SF(66);
         Widget& hm = add(W_BUTTON, RectF(x, y, SF(240), SF(38)), BT_X_HDUI_MAKE);
         hm.title = have ? "Update HD UI pack" : "Create HD UI pack";
-        hm.help = "Makes mods\\hd_ui from the game files on the graphics card, or the CPU if that fails (Real-ESRGAN comes with the "
-                  "port), skips textures already made. "
-                  "Log: logs\\hd_ui_pack.log.";
+        hm.help = "Creates the HD UI pack from your game files and turns it on.";
         Widget& hr = add(W_BUTTON, RectF(x + SF(252), y, SF(190), SF(38)), BT_X_HDUI_REMOVE);
-        hr.title = "Remove HD UI pack"; hr.help = "Deletes mods\\hd_ui and turns HD UI pack off."; hr.disabled = !have;
+        hr.title = "Remove HD UI pack"; hr.help = "Deletes the HD UI pack and turns it off."; hr.disabled = !have;
         y += SF(56);
     }
     deco(D_H2, RectF(x, y, w, SF(22)), "GAME FILES FOLDER"); y += SF(30);
@@ -958,36 +909,35 @@ static void extra_layout_tools(float x, float& y, float w)
     y += SF(44);
     {
         Widget& gp = add(W_BUTTON, RectF(x, y, SF(190), SF(38)), BT_X_GF_PICK);
-        gp.title = "Choose folder..."; gp.help = "Where your copy of the game is (the folder with PS3_GAME in it), if you moved "
-            "it out of gamefiles. Play, updates and Setup use it. Checked before it is saved.";
+        gp.title = "Choose folder..."; gp.help = "Pick the folder with your game files (the one containing PS3_GAME).";
         Widget& gd = add(W_BUTTON, RectF(x + SF(202), y, SF(150), SF(38)), BT_X_GF_DEFAULT);
-        gd.title = "Use default"; gd.help = "Back to gamefiles in the game folder."; gd.disabled = g_gamefiles.empty();
+        gd.title = "Use default"; gd.help = "Uses the gamefiles folder next to the game."; gd.disabled = g_gamefiles.empty();
         Widget& go = add(W_BUTTON, RectF(x + SF(364), y, SF(150), SF(38)), BT_X_GF_OPEN);
         go.title = "Open folder"; go.help = "Opens the game files folder in Explorer.";
-        Widget& gv = add(W_BUTTON, RectF(x + SF(526), y, SF(180), SF(38)), BT_X_GF_VERIFY);
-        gv.title = "Verify game files"; gv.help = "Checks every file of your copy against a known-good dump (SHA-256; a few minutes, in its own window) and lists missing or damaged files. Read-only.";
+        const bool wrap = w < SF(706);              // narrow window: Verify goes on its own row
+        if (wrap) y += SF(46);
+        Widget& gv = add(W_BUTTON, RectF(wrap ? x : x + SF(526), y, SF(180), SF(38)), BT_X_GF_VERIFY);
+        gv.title = "Verify game files"; gv.help = "Checks your game files for missing or damaged files. Takes a few minutes.";
         y += SF(56);
     }
     deco(D_H2, RectF(x, y, w, SF(22)), "SHADER PIPELINES"); y += SF(30);
-    deco(D_NOTE, RectF(x, y, w, SF(40)), "For testers: saves the shader pipelines your game has built so far to shadercache\\my_pipeline_seed.bin, "
-                                         "to send in so the shared shader list covers later chapters. Nothing is uploaded.");
+    deco(D_NOTE, RectF(x, y, w, SF(40)), "Saves the list of shaders your game has built, so you can send it in to reduce stutter for "
+                                         "everyone. Nothing is uploaded automatically.");
     y += SF(44);
     {
         Widget& px = add(W_BUTTON, RectF(x, y, SF(330), SF(38)), BT_X_SEED_EXPORT);
         px.title = "Export discovered shader pipelines";
-        px.help = "Writes shadercache\\my_pipeline_seed.bin in the format of the shipped list (tools\\pipeline_seed.bin): shader identifiers and render state only, no "
-                  "shader code or game data. Then shows the file in Explorer. Log: logs\\export_pipelines.log.";
+        px.help = "Saves shadercache\\my_pipeline_seed.bin and shows it in Explorer. It contains no game data.";
         y += SF(56);
     }
     deco(D_H2, RectF(x, y, w, SF(22)), "BENCHMARK"); y += SF(30);
-    deco(D_NOTE, RectF(x, y, w, SF(60)), "Starts the game with your settings, goes from the title screen into the first level by "
-                                         "itself, measures for 60 seconds, writes logs\\bench\\ and closes the game. Don't touch "
-                                         "the keyboard or controller while it runs (about 4 minutes).");
+    deco(D_NOTE, RectF(x, y, w, SF(60)), "Plays the first level by itself for 60 seconds and measures performance. Takes about 4 minutes; "
+                                         "don't touch the keyboard or controller while it runs.");
     y += SF(66);
     Widget& b4 = add(W_BUTTON, RectF(x, y, SF(170), SF(38)), BT_X_BENCH);
-    b4.title = "Run benchmark"; b4.help = "Average / 1% / 0.1% low fps, stutters and GPU time per draw call, to logs\\bench\\ (summary + per-frame CSV).";
+    b4.title = "Run benchmark"; b4.help = "Measures average and low frame rates with your settings.";
     Widget& b5 = add(W_BUTTON, RectF(x + SF(182), y, SF(170), SF(38)), BT_X_BENCH_LOGS);
-    b5.title = "Open results"; b5.help = "logs\\bench\\: one report per run and bench_history.csv.";
+    b5.title = "Open results"; b5.help = "Opens the benchmark results folder.";
     y += SF(46);
     const std::string last = lx_last_bench();
     if (!last.empty()) { deco(D_LABEL_DIM, RectF(x, y, w, SF(28)), last); y += SF(30); }
