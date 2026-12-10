@@ -14,6 +14,8 @@
  *   PORT_BOOT_CHECKPOINT=<cp>   start at that checkpoint instead: a define_checkpoint name from the levelconfig.lua
  *                               (e.g. cp_boss_catwalks1; the level is found by it) or a 0-based index in the level
  *                               (r2_pcextra.cpp r2x_boot_checkpoint; logs "[fastboot] start checkpoint ...").
+ *   PORT_BOOT_DIFFICULTY=<d>    casual / hard / superhuman instead of the preselected Normal (the menu driver's
+ *                               difficulty step; superhuman only where the game offers it).
  *   PORT_FAST_BOOT_TRACE=1      log every menu FSCommand once.
  * Once the player is in control, "[fastboot] gameplay ..." is printed (r2_pcextra.cpp). */
 #pragma once

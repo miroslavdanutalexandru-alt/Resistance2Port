@@ -11,7 +11,8 @@
 #           repo if it has game\EBOOT.elf, else the main git worktree). The game runs in this folder.
 # -Seconds  wait up to N s for gameplay (the "[fastboot] gameplay" log line) and print the boot time; 0 = don't wait.
 # -Cutscenes  also skip story movies (PORT_FAST_BOOT_CUTSCENES=1).
-# -Env      @{NAME='value'} set after settings.bat and the fast boot switches ('' = unset).
+# -Env      @{NAME='value'} set after settings.bat and the fast boot switches ('' = unset), e.g.
+#           @{PORT_BOOT_DIFFICULTY='hard'} (casual / hard / superhuman instead of Normal).
 # Saves: the savedata folder is copied first and put back by a watcher when the game exits (-KeepSaves: not).
 # Prints the game's PID. The game keeps running; close only that PID. Env: PORT_FAST_BOOT=1, PORT_BOOT_LEVEL=<level>.
 param([string]$Level = '', [string]$Exe = '', [int]$Seconds = 0, [string]$GameDir = '', [string]$Log = '',

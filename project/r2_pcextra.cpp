@@ -350,14 +350,40 @@ static void file_close_cb(int slot)
         }
     } else if (slot == s_movie_slot) { s_movie_slot = -1; LOG("movie closed (%s)", skip_mech_name(s_skip_mech)); s_skip_mech = 0; }
 }
-static std::string level_pretty(void)
+/* The campaign difficulty: the int at 0x00DEF0F4 (BCES00226 1.00; .data, initial value 2). The menus' StartGame
+ * (New Game, func_00271BB4) and LoadCheckpoint (Load Level, func_00272D04) store their difficulty row r as
+ * r ? r + 1 : 0; Lua get_difficulty_level (func_0002C6D4) returns it, is_hard tests 3, is_superhuman 4.
+ * Read only; anything else (1 is never written by the menus) gives null. */
+static const char* r2_difficulty_name(uint32_t* raw)
+{
+    *raw = 0xFFFFFFFFu;
+    if (!vm_base) return nullptr;
+    *raw = _byteswap_ulong(*(const volatile uint32_t*)(vm_base + 0x00DEF0F4u));
+    switch (*raw) {
+    case 0: return "Casual";
+    case 2: return "Normal";
+    case 3: return "Hard";
+    case 4: return "Superhuman";
+    default: return nullptr;
+    }
+}
+/* discord: the Rich Presence text (chapter title, " - <difficulty>" in campaign levels); else the folder name
+ * (benchmark reports / bench_history.csv: no commas) */
+static std::string level_pretty(bool discord = false)
 {
     std::string lv; { std::lock_guard<std::mutex> g(s_lvl_mu); lv = s_level; }
     if (lv.empty()) return "Starting up";
     if (lv == "lobby" || lv == "frontend" || lv == "mainmenu") return "In the menus";
-    for (auto& c : lv) if (c == '_') c = ' ';
-    bool up = true;
-    for (auto& c : lv) { if (up && c >= 'a' && c <= 'z') c -= 32; up = c == ' '; }
+    const bool campaign = lv.find("_coop") == std::string::npos && lv.find("multiplayer") == std::string::npos;
+    if (discord && lv == "iceland") lv = "Holar, Iceland";
+    else if (discord && lv == "chicxulub") lv = "Chicxulub, Mexico";
+    else {
+        for (auto& c : lv) if (c == '_') c = ' ';
+        bool up = true;
+        for (auto& c : lv) { if (up && c >= 'a' && c <= 'z') c -= 32; up = c == ' '; }
+    }
+    uint32_t raw; const char* d = (discord && campaign) ? r2_difficulty_name(&raw) : nullptr;
+    if (d) { lv += " - "; lv += d; }
     return lv;
 }
 
@@ -393,8 +419,19 @@ static DWORD WINAPI discord_thread(LPVOID)
     if (appid.empty()) { LOG("Discord: no application id (set " PCX_PREFIX "_DISCORD_APPID or discord_appid.txt); Rich Presence off"); return 0; }
     const long long start = (long long)time(NULL);
     HANDLE h = INVALID_HANDLE_VALUE; int sent_gen = -1; ULONGLONG retry = 0, next_send = 0; int nonce = 0;
+    int logged_gen = -1; uint32_t logged_raw = 0xFFFFFFFEu; std::string sent_text;
     while (!s_discord_quit) {
         const ULONGLONG now = GetTickCount64();
+        {   /* once per level (or difficulty) change, connected or not */
+            uint32_t raw; const char* d = r2_difficulty_name(&raw);
+            const int gen = s_level_gen;
+            if (gen != logged_gen || raw != logged_raw) {
+                logged_gen = gen; logged_raw = raw;
+                fprintf(stderr, "[discord] difficulty %d (%s) -> \"%s\"\n", (int)raw, d ? d : "not shown",
+                        level_pretty(true).c_str());
+                fflush(stderr);
+            }
+        }
         if (h == INVALID_HANDLE_VALUE) {
             if (now < retry) { Sleep(500); continue; }
             retry = now + 60000;
@@ -408,13 +445,14 @@ static DWORD WINAPI discord_thread(LPVOID)
             sent_gen = -1;
         }
         pipe_drain(h);
-        if (sent_gen != s_level_gen || now >= next_send) {
-            sent_gen = s_level_gen; next_send = now + 15000 * 4;
+        const std::string text = level_pretty(true);
+        if (sent_gen != s_level_gen || text != sent_text || now >= next_send) {
+            sent_gen = s_level_gen; sent_text = text; next_send = now + 15000 * 4;
             char js[1024];
             snprintf(js, sizeof js,
                 "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%lu,\"activity\":{\"details\":\"%s\",\"state\":\"%s\","
                 "\"timestamps\":{\"start\":%lld},\"assets\":{\"large_image\":\"logo\",\"large_text\":\"%s\"}}},\"nonce\":\"%d\"}",
-                GetCurrentProcessId(), PCX_GAME_NAME, json_esc(level_pretty()).c_str(), start, PCX_GAME_NAME, ++nonce);
+                GetCurrentProcessId(), PCX_GAME_NAME, json_esc(text).c_str(), start, PCX_GAME_NAME, ++nonce);
             if (!pipe_send(h, 1, js)) { CloseHandle(h); h = INVALID_HANDLE_VALUE; retry = now + 60000; continue; }
         }
         Sleep(1000);
@@ -1585,10 +1623,17 @@ static void fb_drive_tick(ULONGLONG now)
         go(6, 700); break;
     case 6:
         fb_press(CROSS, now); go(7, 2000); break;
-    case 7:     /* difficulty: Normal is preselected */
+    case 7: {   /* difficulty: Normal is preselected; PORT_BOOT_DIFFICULTY=casual|hard|superhuman moves the selector */
+        const char* dv = getenv("PORT_BOOT_DIFFICULTY");
+        const int want = !dv || !*dv ? 1 : !_stricmp(dv, "casual") ? 0 : !_stricmp(dv, "hard") ? 2
+                       : !_stricmp(dv, "superhuman") ? 3 : 1;
+        if (want < 1 && sub < 1) { fb_press(UP, now); sub++; s_fb_next = now + 600; break; }
+        if (want > 1 && sub < want - 1) { fb_press(DOWN, now); sub++; s_fb_next = now + 600; break; }
         fb_press(CROSS, now);
-        LOG("fast boot: level picked at %.1f s (Load Level: first level, checkpoint row %d)", proc_uptime_s(), s_fb_row);
+        LOG("fast boot: level picked at %.1f s (Load Level: first level, checkpoint row %d, difficulty row %d)",
+            proc_uptime_s(), s_fb_row, want + 1);
         s_fb_step = -1; break;
+    }
     }
 }
 /* R2_MALIKOV_TEX (default 1; 0 = off): Dr. Malikov's uniform. The level shaders.dat materials malikov_upper_bod

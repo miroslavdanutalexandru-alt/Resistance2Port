@@ -96,15 +96,7 @@ No dates; priorities depend on what testers report (details in [docs/ROADMAP.md]
 - **Online co-op** through community servers.
 - Possibly one launcher for all three Resistance ports.
 
-**PC remaster ideas** (optional, like the remaster options already in; some need a lot of research and may not turn out possible):
-
-- Free-camera **photo mode**.
-- **Contact shadows** and **volumetric fog / god rays**.
-- Full-rate animation for far-away characters.
-- Subtitle background box and a recolourable crosshair.
-- **Weapon hotkeys 1-9** on the keyboard.
-- **Ray-traced shadows and reflections** (a big project).
-- **Two-monitor split-screen**.
+**PC remaster options** (all optional; off = the PS3 look): what's available, what's new (number keys pick weapons, difficulty in the Discord status) and which ideas are blocked and why: [docs/REMASTER.md](docs/REMASTER.md).
 
 ## Reporting problems
 
