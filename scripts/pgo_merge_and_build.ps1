@@ -71,7 +71,8 @@ try {
     # A new profile must reach every object. OBJECT_DEPENDS on the .profdata (both CMakeLists) does that per
     # object; on top of it, a changed profile cleans the two profile-optimised folders, so nothing built from
     # the previous profile can survive (also objects configured before the dependency existed).
-    $hash = (Get-FileHash $out -Algorithm SHA256).Hash
+    $sha = [Security.Cryptography.SHA256]::Create(); $fs = [IO.File]::OpenRead($out)   # not Get-FileHash: missing when started from pwsh
+try { $hash = [BitConverter]::ToString($sha.ComputeHash($fs)).Replace('-', '') } finally { $fs.Dispose(); $sha.Dispose() }
     $stamp = Join-Path $repo "pgo\$tag.profdata.built.sha256"
     $last = if (Test-Path $stamp) { (Get-Content $stamp -Raw).Trim() } else { '' }
     if ($hash -ne $last) {
