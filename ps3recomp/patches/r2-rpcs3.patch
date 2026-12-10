@@ -6893,7 +6893,7 @@ index 8452579..6a46cc6 100644
  
  				auto convert = [](u32 input) -> u16
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-index 7cb1137..ab254ac 100644
+index 7cb1137..83a1809 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 @@ -3,22 +3,81 @@
@@ -6995,7 +6995,7 @@ index 7cb1137..ab254ac 100644
 +				static const bool keep = []
 +				{
 +					const char* v = std::getenv("R2_ACQ_LABEL_KEEP");
-+					const bool r = v && *v == '1';
++					const bool r = !(v && *v == '0'); // default on
 +					if (r) std::fprintf(stderr, "[r2rsx] R2_ACQ_LABEL_KEEP=1: a semaphore acquire waits for queued labels only when one of them is its own label\n");
 +					return r;
 +				}();
@@ -7021,7 +7021,7 @@ index 7cb1137..ab254ac 100644
 +					static const bool lazy = []
 +					{
 +						const char* v = std::getenv("R2_ACQ_NOTYET_WAIT");
-+						const bool r = v && *v == '1';
++						const bool r = !(v && *v == '0'); // default on
 +						if (r) std::fprintf(stderr, "[r2rsx] R2_ACQ_NOTYET_WAIT=1: an acquire whose value is in no queued label waits without draining them first\n");
 +						return r;
 +					}();
@@ -7302,7 +7302,7 @@ index e6f0a4b..7047529 100644
  				util::write_gcm_label<true, true>(ctx, reg, addr, arg);
  			}
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
-index 11910b8..bcbbaee 100644
+index 11910b8..4b929da 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
 @@ -3,17 +3,55 @@
@@ -7343,7 +7343,7 @@ index 11910b8..bcbbaee 100644
 +			static const bool on = []
 +			{
 +				const char* v = std::getenv("R2_FRAME_LABEL_EARLY");
-+				const bool r = v && *v == '1';
++				const bool r = !(v && *v == '0'); // default on (grass_Q_1: 21-24 -> 30-35 fps with the two acquire fixes)
 +				if (r) std::fprintf(stderr, "[r2rsx] R2_FRAME_LABEL_EARLY=1: the frame-end label 0x41 is written when rsx::thread reaches it, "
 +					"not after the GPU has finished the occlusion reports in front of it\n");
 +				return r;
