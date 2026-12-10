@@ -38136,10 +38136,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..680f01b
+index 0000000..205a269
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,14261 @@
+@@ -0,0 +1,14322 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -44837,59 +44837,85 @@ index 0000000..680f01b
 +	e[1] = st.jdm_gen;
 +}
 +
-+// R2_CAUSTIC_TRACE=1 (diagnostic, default off): one "[caus]" line per game frame while the caustic projector
-+// (FUN_006c16a8, struct S = *(*(u32*)0x00DE628C - 0x8000)) is active: game frame id, whether it ran (+0x160), flags (+0x13c; bits 1/2 = on),
-+// fade (+0x164, rate +0x168), phase (+0x300), enable (+0x144), published texture (+0x148), job handle (+0x188), and in that frame how many draws rendered
-+// the 256x256 caustic target (grid, with the first vertex array's offset) and how many sampled it (use). Up to 4000 lines.
++// Caustic projector (FUN_006c16a8, struct S = *(*(u32*)0x00DE628C - 0x8000)). Each game frame it allocates the 76x76 grid
++// (0x8760 bytes) from the shared ring, submits SPU job type 2 to fill it (handle at S+0x188: u16 id, u16 seq, u32 job list at
++// +0x18c), and draws the grid into the 256x256 caustic target. The game only waits for the job (FUN_006c0978 at frame end),
++// so the RSX can draw the grid before the SPUs have written it: the caustics then use another frame's / foreign ring data
++// for that frame (seen as the pattern flickering; R2_CAUSTIC_TRACE measured ~7% of frames).
++// R2_CAUSTIC_SYNC=1 (test switch, default off): at the grid draw, wait (max R2_CAUSTIC_SYNC_US, default 5000) for that job,
++// with the game's own test (FUN_0079f4dc: the 6 u16 progress counters at [list]+0x72..+0x7c all >= id).
++// R2_CAUSTIC_TRACE=1 (diagnostic, default off): one "[caus]" line per game frame: game frame id, whether it ran (+0x160),
++// flags (+0x13c; bits 1/2 = on), fade (+0x164, rate +0x168), phase (+0x300), enable (+0x144), published texture (+0x148),
++// job handle (+0x188), how many draws rendered the caustic target (grid; its vertex buffer, and whether it changed after the
++// draw) and how many sampled it (use). Up to 4000 lines; a vertex buffer summary every 300 frames.
 +template <typename Ctx, typename SC>
 +static void r2_caustic_trace(Ctx* ctx, SC& sc)
 +{
-+	static const bool on = [] { const char* e = std::getenv("R2_CAUSTIC_TRACE"); return e && *e && *e != '0'; }();
-+	if (!on) return;
-+	struct cs_t { u32 fid = ~0u, done = 0, flags = 0, fade = 0, rate = 0, phase = 0, en = 0, pub = 0, job = 0, 	tex = 0, grid = 0, use = 0, vb = 0, lines = 0, tot = 0, chg = 0, vbea = 0; u64 draws = 0, h0 = 0; };
++	static const bool trace = [] { const char* e = std::getenv("R2_CAUSTIC_TRACE"); return e && *e && *e != '0'; }();
++	static const bool sync = [] { const char* e = std::getenv("R2_CAUSTIC_SYNC"); return e && *e && *e != '0'; }();
++	static const u64 sync_us = [] { const char* e = std::getenv("R2_CAUSTIC_SYNC_US"); return e && *e ? std::clamp<u64>(std::strtoull(e, nullptr, 10), 100, 50000) : u64{5000}; }();
++	if (!trace && !sync) return;
++	struct cs_t
++	{
++		u32 fid = ~0u, done = 0, flags = 0, fade = 0, rate = 0, phase = 0, en = 0, pub = 0, job = 0, tex = 0, grid = 0, use = 0, vb = 0, vbea = 0;
++		u32 lines = 0, tot = 0, chg = 0, waits = 0, timeouts = 0;
++		u64 draws = 0, h0 = 0, wait_ns = 0, wait_max_ns = 0;
++		u32 waited_us = 0; // this frame
++	};
 +	static cs_t c;
-+		// 76x76 grid = 0x8760 bytes (FUN_006c16a8 ring allocation)
-+		const auto vbhash = [](u32 ea) -> u64
-+		{
-+			if (!ea || !vm::check_addr(ea, vm::page_readable, 0x8760)) return 0;
-+			const u8* b = vm::_ptr<u8>(ea);
-+			u64 h = 1469598103934665603ull;
-+			for (u32 i = 0; i < 0x8760; i += 8) { u64 w; std::memcpy(&w, b + i, 8); h = (h ^ w) * 1099511628211ull; }
-+			return h;
-+		};
 +	static bool said = false;
-+	if (!said) { said = true; std::printf("[caus] R2_CAUSTIC_TRACE=1: logging the caustic projector state per game frame\n"); std::fflush(stdout); }
++	if (!said)
++	{
++		said = true;
++		std::printf("[caus] %s%s\n", trace ? "R2_CAUSTIC_TRACE=1: logging the caustic projector state per game frame. " : "",
++			sync ? "R2_CAUSTIC_SYNC=1: the caustic grid draw waits for the SPU job that writes its vertices" : "");
++		std::fflush(stdout);
++	}
 +	const auto rd = [](u32 a, u32& v) { if (!vm::check_addr(a, vm::page_readable, 4)) return false; v = vm::read32(a); return true; };
-+	// FUN_006c16a8: pool P = [0x00DE628C]; S = [P-0x8000]; game frame id = [[P-0x7F6C]+0x6C]; S+0x160 = last frame it ran for
++	const auto vbhash = [](u32 ea) -> u64
++	{
++		if (!ea || !vm::check_addr(ea, vm::page_readable, 0x8760)) return 0;
++		const u8* b = vm::_ptr<u8>(ea);
++		u64 h = 1469598103934665603ull;
++		for (u32 i = 0; i < 0x8760; i += 8) { u64 w; std::memcpy(&w, b + i, 8); h = (h ^ w) * 1099511628211ull; }
++		return h;
++	};
++	// pool P = [0x00DE628C]; S = [P-0x8000]; game frame id = [[P-0x7F6C]+0x6C]
 +	u32 p = 0, s = 0, g = 0, fid = 0, off = 0, dim = 0;
 +	if (!rd(0x00DE628C, p) || p < 0x8000 || !rd(p - 0x8000, s) || !s || !rd(p - 0x7F6C, g) || !g || !rd(g + 0x6c, fid)) return;
 +	if (fid != c.fid)
 +	{
-+		// grid vertex buffer read at the grid draw vs at the end of the RSX frame: a change = the SPU job (or the ring) wrote
-+		// it after the RSX had already drawn from it, i.e. the caustic grid was drawn from unfinished / foreign data
-+		const u64 h1 = c.vbea ? vbhash(c.vbea) : 0;
-+		const bool chg = c.vbea && h1 != c.h0;
-+		if (c.vbea) { c.tot++; c.chg += chg; }
-+		if (c.fid != ~0u && (c.flags || c.use || c.grid) && c.lines < 4000)
++		if (trace)
 +		{
-+			c.lines++;
-+			std::printf("[caus] fid %u ran %d flags 0x%x fade %.3f rate %.3f phase %.3f en 0x%08x pub 0x%08x job 0x%08x | tex 0x%08x grid %u (vb 0x%08x %s) use %u of %llu draws\n",
-+				c.fid, c.done == c.fid, c.flags, std::bit_cast<f32>(c.fade), std::bit_cast<f32>(c.rate), std::bit_cast<f32>(c.phase), c.en, c.pub, c.job,
-+				c.tex, c.grid, c.vb, !c.vbea ? "-" : chg ? "CHANGED after draw" : "same", c.use, static_cast<unsigned long long>(c.draws));
-+			if (c.tot && !(c.tot % 300))
-+				std::printf("[caus] grid vertex buffer changed after its draw in %u of %u frames\n", c.chg, c.tot);
-+			std::fflush(stdout);
++			// the grid vertex buffer at its draw vs at the end of the RSX frame: a change = written after the RSX drew from it
++			const u64 h1 = c.vbea ? vbhash(c.vbea) : 0;
++			const bool chg = c.vbea && h1 != c.h0;
++			if (c.vbea) { c.tot++; c.chg += chg; }
++			if (c.fid != ~0u && (c.flags || c.use || c.grid) && c.lines < 4000)
++			{
++				c.lines++;
++				std::printf("[caus] fid %u ran %d flags 0x%x fade %.3f rate %.3f phase %.3f en 0x%08x pub 0x%08x job 0x%08x | tex 0x%08x grid %u (vb 0x%08x %s, waited %u us) use %u of %llu draws\n",
++					c.fid, c.done == c.fid, c.flags, std::bit_cast<f32>(c.fade), std::bit_cast<f32>(c.rate), std::bit_cast<f32>(c.phase), c.en, c.pub, c.job,
++					c.tex, c.grid, c.vb, !c.vbea ? "-" : chg ? "CHANGED after draw" : "same", c.waited_us, c.use, static_cast<unsigned long long>(c.draws));
++				if (c.tot && !(c.tot % 300))
++					std::printf("[caus] grid vertex buffer changed after its draw in %u of %u frames; R2_CAUSTIC_SYNC waits %u (avg %.1f us, max %.1f us, timeouts %u)\n",
++						c.chg, c.tot, c.waits, c.waits ? c.wait_ns / 1000.0 / c.waits : 0.0, c.wait_max_ns / 1000.0, c.timeouts);
++				std::fflush(stdout);
++			}
 +		}
-+		c = cs_t{ .lines = c.lines, .tot = c.tot, .chg = c.chg };
++		c = cs_t{ .lines = c.lines, .tot = c.tot, .chg = c.chg, .waits = c.waits, .timeouts = c.timeouts, .wait_ns = c.wait_ns, .wait_max_ns = c.wait_max_ns };
 +		c.fid = fid;
-+		rd(s + 0x160, c.done);
-+		rd(s + 0x13c, c.flags);
-+		rd(s + 0x164, c.fade);
-+		rd(s + 0x168, c.rate);
-+		rd(s + 0x300, c.phase);
-+		rd(s + 0x144, c.en);
-+		rd(s + 0x148, c.pub);
-+		rd(s + 0x188, c.job);
++		if (trace)
++		{
++			rd(s + 0x160, c.done);
++			rd(s + 0x13c, c.flags);
++			rd(s + 0x164, c.fade);
++			rd(s + 0x168, c.rate);
++			rd(s + 0x300, c.phase);
++			rd(s + 0x144, c.en);
++			rd(s + 0x148, c.pub);
++			rd(s + 0x188, c.job);
++		}
 +		if (rd(s + 0x2a0, dim) && dim == 0x01000100u && rd(s + 0x288, off) && off < ctx->rsxthr->local_mem_size)
 +			c.tex = rsx::constants::local_mem_base + off;
 +	}
@@ -44898,7 +44924,41 @@ index 0000000..680f01b
 +	const auto regs = REGS(ctx);
 +	if (sc.m_bound_render_targets[0].second && sc.m_bound_render_targets[0].first == c.tex)
 +	{
-+		if (!c.grid++)
++		if (c.grid++) return;
++		u32 job = 0, list = 0, lp = 0;
++		if (sync && rd(s + 0x188, job) && (job >> 16) && rd(s + 0x18c, list) && list && rd(list, lp) && lp &&
++			vm::check_addr(lp + 0x70, vm::page_readable, 16))
++		{
++			const u16 id = static_cast<u16>(job >> 16);
++			const auto finished = [&]
++			{
++				for (u32 o = 0x72; o <= 0x7c; o += 2)
++					if (vm::read16(lp + o) < id) return false;
++				return true;
++			};
++			if (!finished())
++			{
++				const auto t0 = std::chrono::steady_clock::now();
++				bool ok = false;
++				u64 ns = 0;
++				for (u32 spin = 0;; ++spin)
++				{
++					// the handle is cleared (u16 id = 0) once the game has collected the job
++					u32 now_job = 0;
++					if (finished() || !rd(s + 0x188, now_job) || now_job != job) { ok = true; break; }
++					ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
++					if (ns >= sync_us * 1000) break;
++					if (spin < 64) std::this_thread::yield(); else std::this_thread::sleep_for(std::chrono::microseconds(50));
++				}
++				ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
++				c.waits++;
++				c.timeouts += !ok;
++				c.wait_ns += ns;
++				c.wait_max_ns = std::max(c.wait_max_ns, ns);
++				c.waited_us = static_cast<u32>(ns / 1000);
++			}
++		}
++		if (trace)
 +			for (u32 i = 0; i < 16; ++i)
 +				if (const auto& info = regs->vertex_arrays_info[i]; info.size())
 +				{
@@ -44909,6 +44969,7 @@ index 0000000..680f01b
 +				}
 +		return;
 +	}
++	if (!trace) return;
 +	for (u32 mask = ctx->program.fp_metadata.referenced_textures_mask, i = 0; mask; mask >>= 1, ++i)
 +	{
 +		if (!(mask & 1) || !regs->fragment_textures[i].enabled()) continue;
