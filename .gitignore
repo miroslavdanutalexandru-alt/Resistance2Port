@@ -106,3 +106,4 @@ logs_build_*.txt
 /build_pgo.bat
 /safe_mode.bat
 /safe_half_*.bat
+/user.bat

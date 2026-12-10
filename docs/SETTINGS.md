@@ -1,5 +1,7 @@
 # Settings reference (all options and switches)
 
+> **From 0.4.0-beta** the launcher no longer shows the *Advanced › Testing* and diagnostic options: the fixes there are on by default and the logs are off. Where this page names a launcher row under *Advanced › Testing*, set its switch in a `user.bat` file next to `run.bat` instead (one `set "NAME=value"` per line; the launcher and updates never change it). Delete `user.bat` to go back to the defaults.
+
 > This page was moved out of the main [README](../README.md) to keep it short. Nothing was removed; the text is the same as before.
 
 Every launcher option is an environment variable (a "switch") that the launcher writes to `settings.bat`. Most players never need this page: the launcher and the in-game **F9** / **F10** menus set all of it. Related pages: [CONTROLS.md](CONTROLS.md) (controllers, gyro, co-op, online), [SHADERS.md](SHADERS.md) (shader cache, shared shader list, shaderscan), [TECHNICAL.md](TECHNICAL.md) (renderer, DLSS motion, CPU and GPU performance switches).

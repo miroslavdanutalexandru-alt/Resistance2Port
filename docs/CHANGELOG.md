@@ -121,7 +121,9 @@ detailed notes, so please report anything that looks wrong ([REPORTING.md](REPOR
 - **Automatic updates are now on by default:** the launcher downloads a new version, rebuilds only what changed
   and keeps your settings, saves and game copy; if anything fails, the old files are put back. Set *Updates* to
   *Notify* (or *Off*) to be asked first.
-- **New launcher look:** a Home page with a big Play button, without the debug and test options.
+- **New launcher look:** a Home page with a big Play button, without the debug and test options. Every new fix is
+  on and every log is off; testers can still set any switch in a `user.bat` next to `run.bat` (see
+  [SETTINGS.md](SETTINGS.md)).
 - **Verify game files** button: checks your game copy and lists any damaged files (read-only).
 - **Export discovered shader pipelines** button (see Shaders below).
 - Fixed the Setup error *"Entry 'README.port.md' not uptodate"* during updates.
