@@ -1,0 +1,164 @@
+# Changelog
+
+Short, plain-language list of what changed in each release. The long, technical notes are in
+[RELEASE_HISTORY.md](RELEASE_HISTORY.md); every switch is explained in [SETTINGS.md](SETTINGS.md).
+
+## 0.4.0-beta
+
+The biggest update so far: about 540 changes since 0.3.2-beta. Some fixes are marked *not yet tested in game* in the
+detailed notes, so please report anything that looks wrong ([REPORTING.md](REPORTING.md)).
+
+### Highlights
+
+- **Faster in heavy areas.** Iceland no longer loses about 13 ms per frame to a slow image copy, and the Bay Area
+  grass went from about 21-24 fps to 30-39 fps on my PC.
+- **Fewer shader stutters on a first visit.** A shared shader list, recorded by testers across the game, is now
+  built at start-up together with your own shaders. You can export yours and send it in.
+- **Water looks right.** A new water shader, and the tiles, spikes, needles and streaks on the ocean and ponds are
+  fixed. The underwater light pattern (caustics) no longer flickers with DLSS.
+- **Dark characters fixed.** Soldiers, squad mates and Dr. Malikov's uniform are no longer nearly black.
+- **Smoother Frame Generation.** Less ghosting on the weapon, characters and enemies, no characters vanishing after
+  a checkpoint, and a tip when the real frame rate is too low for it.
+- **New PC remaster options, all off by default:** HD texture packs, motion blur, colour grading (LUTs), headphone
+  3D audio, full dynamic range, Sixaxis motion and DualSense adaptive triggers, with an in-game menu and an
+  *Original PS3 look* switch.
+- **Fewer crashes and freezes**, including a permanent freeze with some renderer settings and a crash on graphics
+  cards with little video memory.
+- **Holar Tower fixed:** the "back to the elevator" objective now shows after the Titan (#36).
+- **Automatic updates are now on by default**, and the launcher has a **new look**: a Home page with a big Play
+  button, without the debug and test options.
+
+### Performance
+
+- Iceland: much faster, because images are no longer copied back from the graphics card for every small effect.
+- Bay Area grass and other busy scenes: faster thanks to less waiting between the game and the graphics thread.
+- Ocean water is 3-4 times faster to calculate (the wave maths runs as native PC code).
+- Less work per draw for the graphics driver and the render thread (many small savings that add up).
+- Shorter waits for visibility checks in heavy levels like Iceland and Chicago.
+- Better helper-thread priorities, and less wasted spinning on 4-core CPUs.
+- *Steady frame pacing*: when the PC can't hold 60 fps, the game settles at an even 30 instead of jumping around.
+- NVIDIA Reflex no longer waits twice per frame, so the frame rate with Reflex or Frame Generation is higher.
+- Fewer hitches when video memory is full (render targets get priority).
+- Laptops with two graphics chips now start the game on the faster (dedicated) one.
+- Faster level starts and fewer rare hangs, from fixes in the ps3recomp runtime.
+- On 4-core CPUs the detail governor now keeps the game's original behaviour by default.
+
+### Graphics & DLSS / FSR
+
+- Water caustics (the moving light pattern under water) no longer flicker with DLSS.
+- New water shader for ponds, rivers and The Bay, with clearer, more natural water.
+- Fixed tiles, spikes, needles and streaks on the ocean and the Iceland ponds.
+- Fixed the "VHS tracking" glitch in the Bay Area helicopter scene with DLSS / FSR / XeSS.
+- Frame Generation: less ghosting on the first-person weapon, characters, backpacks and enemies of the same type.
+- Frame Generation: far-away characters no longer vanish right after a checkpoint loads.
+- Frame Generation: a short tip appears when the real frame rate is too low (under about 45 fps) for it to look good.
+- Frame Generation turns itself off briefly while the window or display is rebuilt, avoiding glitches.
+- The F3 overlay shows Reflex latency.
+- The renderer now uses RPCS3's most accurate graphics settings by default (you can turn single ones off).
+- Several fixes taken from newer RPCS3 versions.
+- Ultrawide and wide field-of-view settings keep the normal detail distances.
+
+### Fixes
+
+**Visual**
+
+- Soldiers, squad mates and their clothes are no longer nearly black in sunlight (The Bay).
+- Dr. Malikov's uniform is no longer black (The Bay, Badlands, Iceland).
+- Fewer distant objects popping in during the Bay intro.
+- Smaller lights (for example the Bay prison lamps) no longer switch off and on at 30 fps.
+- Textures no longer flicker for a single frame.
+- Lights on the Chicago Leviathan no longer blink (possible fix, #34).
+- A squad mate no longer disappears for 2-3 frames when pressed against a wall (#28, not yet tested in game).
+
+**Crashes and freezes**
+
+- Fixed a permanent freeze with *Multithreaded RSX* and *Host GPU Labels*.
+- Fixed a crash on graphics cards with little video memory.
+- Fixed rare hangs around level changes.
+- The crash reporter catches more kinds of crashes.
+- The game's own program code is now protected from accidental writes.
+- More PS3-exact CPU maths, which removes some rare wrong results.
+
+**Gameplay**
+
+- Holar Tower: the "back to the elevator" objective now shows after the Titan on the node elevator (#36).
+- Elevator bounce and 60 / 30 fps flipping on 60 Hz screens fixed (#34).
+- Keyboard: with "separate crouch" in the game's controls, Ctrl / C now crouches instead of sprinting.
+
+### Remaster options (all optional, off by default)
+
+- **HD texture packs:** loads modder textures from a `textures_hd` folder, in the background.
+- **Motion blur** (needs DLSS, DLAA or FSR).
+- **Colour grading:** pick a colour look (LUT) from the `luts` folder, with a strength slider.
+- **Headphone 3D audio** through Windows Sonic, Dolby Atmos or DTS.
+- **Full dynamic range** audio (no extra loudness limiting).
+- **Sixaxis motion:** tilt and shake prompts work with a motion controller.
+- **DualSense adaptive triggers.**
+- **Handheld 800p preset** for the Steam Deck and other handheld PCs.
+- **FSR: steadier smoke and sparks.**
+- **Water reflections** (experimental) and **soft shadows** (experimental).
+- **Benchmark runs** are saved in their own folder, with a script to compare two runs.
+- **F10 remaster menu** in game, with an *Original PS3 look* switch that turns them all off at once.
+- **Unlock all extras** (cheat).
+
+### Controls & audio
+
+- No more Windows Sticky Keys pop-up when you press Shift five times.
+- A lone Alt press no longer opens the window menu.
+- Minimizing the game pauses it, and restoring it is instant.
+- No hitch when a Windows notification or overlay appears.
+- DualSense / DSX controllers now work when the game is started from Steam.
+- *Modern aiming* option for controllers (not yet tested in game).
+- Key bindings changed in game (F9) no longer revert the next time you press Play (#28).
+- Binding a key in game now moves it instead of leaving it on two actions.
+- Player 2 on keyboard and mouse: mouse look fixed (#49).
+- The PC stays awake while you play (can be switched off).
+- Movies play with their bass (subwoofer) channel on 5.1 / 7.1 (#12).
+- Smoother audio limiter: no crackle on loud sounds (#12).
+
+### Launcher & setup
+
+- **Automatic updates are now on by default:** the launcher downloads a new version, rebuilds only what changed
+  and keeps your settings, saves and game copy; if anything fails, the old files are put back. Set *Updates* to
+  *Notify* (or *Off*) to be asked first.
+- **New launcher look:** a Home page with a big Play button, without the debug and test options.
+- **Verify game files** button: checks your game copy and lists any damaged files (read-only).
+- **Export discovered shader pipelines** button (see Shaders below).
+- Fixed the Setup error *"Entry 'README.port.md' not uptodate"* during updates.
+- Automatic checks on GitHub (release build, secret scan, dependency updates, game-file path check), thanks to
+  undecuple (pull requests #22-#25).
+
+### Shaders (shared shader list and shaderscan)
+
+- **Shared shader list:** the port now ships `tools\pipeline_seed.bin`, a list of about 1,960 shader combinations
+  that testers recorded while playing (Iceland, The Bay, Chicago, Scotia, Twin Falls, Chicxulub and more, plus a
+  full scan of all 549 game shaders). They are built at start-up, so first visits stutter less. On by default.
+- The list holds only identifiers, never game data: the shaders themselves come from your own game files.
+- **Help improve it:** launcher *Saves & tools > Export discovered shader pipelines* writes
+  `shadercache\my_pipeline_seed.bin`; send it in with an issue. Nothing is uploaded automatically.
+- **shaderscan** (unchanged, v1.0.2) still prepares your shader cache from your game files before the first Play.
+- Fewer shader freezes during play: identical shader setups are now shared, and the driver cache is saved while
+  you play.
+- More background work (effects, upscaler passes) is prepared before the first frame.
+- Details: [SHADERS.md](SHADERS.md).
+
+### For testers / technical
+
+The switches behind the items above (see [SETTINGS.md](SETTINGS.md) and [RELEASE_HISTORY.md](RELEASE_HISTORY.md)):
+
+- Performance: `R2_BLIT_FBO_BASE_MATCH`, `R2_PACE_LOCK`, `R2_NATIVE_JOBS` (ocean FFT), `RSX_CS_PREWARM`,
+  `RSX_PASS_PREWARM`, `RSX_DLSS_OBJMV_CLEAR_BUDGET`, `RSX_LANE_STEAL`, `PORT_MAIN_PRIO`, `R2_GOVERNOR_MS`.
+- Graphics: `R2_CAUSTIC_JITTER`, `R2_FOV_LOD_FIX`, `R2_ANISO_POINT`, `R2_WATER_SPIKE_NB`, `R2_VTX_CACHE_GUARD`,
+  `FG_LOWBASE_NOTICE`, `R2_DLSS_FG_RECREATE_OFF`, `RSX_DLSS_OBJMV_PREWARM`.
+- Remaster: `RSX_TEXTURES_HD`, `PORT_MBLUR`, `R2_LUT`, `R2_LUT_MIX`, `PORT_SPATIAL_AUDIO`, `PORT_AUDIO_FULL_RANGE`,
+  `PAD_SIXAXIS`, `PAD_ADAPTIVE_TRIGGERS`, `RSX_FSR_FX_REACTIVE`, `R2_WATER_SSR`, `R2_SHADOW_PCF`, `PORT_CHEAT_UNLOCK`.
+- Controls / window: `WIN_ACCESS_HOTKEYS_FIX`, `WIN_ALT_MENU_FIX`, `RSX_MIN_PAUSE`, `PORT_PAD_MODERN_AIM`,
+  `R2_MOVIE_LFE`.
+- Shaders: `PORT_SHADER_SEED`, `PORT_SHADER_SEED_FILE`, `PORT_SHADER_RECORD`, `R2_PIPE_DYN_STATE`, `R2_PIPE_RECENT`,
+  `R2_PIPE_COLD_SKIP`; scripts `scripts\export_pipeline_seed.ps1`, `scripts\make_shader_seed.ps1`.
+- CPU accuracy: `PS3_PPU_FMADDS_INTERP`, `PS3_PPU_VMX_NJ`, `R2_GUEST_TEXT_RO`.
+- Tester diagnostics: `PORT_PERF_DIAG` (one switch for the performance logs).
+
+## Older releases
+
+0.3.2-beta, 0.3.1, 0.3.0, 0.2.x: see [RELEASE_HISTORY.md](RELEASE_HISTORY.md).

@@ -10,7 +10,7 @@ BCES00226**).
    `C:\Games\Resistance2Port`. Don't run Setup from inside the zip viewer.
 2. Run **`Setup.exe`**. If Windows shows *"Windows protected your PC"*, see [SmartScreen](#windows-protected-your-pc-smartscreen).
 3. **Your game:** click **ISO...** or **Folder...** and pick your copy. Setup checks it at once and says what is
-   wrong if it can't be used (see the README, *If your game copy is not accepted*).
+   wrong if it can't be used (see [The game copy is not accepted](#the-game-copy-is-not-accepted)).
 4. Click **Install** and wait. Setup:
    - installs the missing build tools (one administrator prompt; see [Build tools](#build-tools));
    - copies the game files into the port folder;
@@ -24,6 +24,15 @@ BCES00226**).
 
 Progress, the current step and an estimate of the time left are shown in the window. Everything is logged to
 `logs\setup.log`. You can keep using the PC; Setup keeps it from going to sleep while it works.
+
+### Quick install, short version
+
+1. Download the release zip from the Releases page and unzip all of it to a folder with no spaces in the path, for example `C:\Games\Resistance2Port`.
+2. Run **`Setup.exe`** in that folder. (It is not code-signed: if Windows says *"Windows protected your PC"*, click **More info → Run anyway**.)
+3. Pick your game: **ISO...** or **Folder...**. Setup checks the copy at once and says what to do if it can't be used (see [The game copy is not accepted](#the-game-copy-is-not-accepted)).
+4. Click **Install** and wait. Setup lists the build tools that are missing, says what each one is for and where it comes from, and asks before installing them (system-wide with one administrator prompt, or, experimental, portable inside the port folder; [details](#build-tools)). Then it copies your game files, builds the game with as many parallel jobs as your RAM allows, adds Start-menu and desktop shortcuts and starts the launcher. It shows the progress and the time left. If it stops (error, sleep, power cut), run `Setup.exe` again and click **Resume**.
+
+The release contains no game code: the game is always built from your own copy. Requirements, disk space, build times, uninstalling and troubleshooting (SmartScreen, antivirus, low RAM, no winget): this page.
 
 ## Requirements (measured)
 
@@ -49,7 +58,7 @@ If you pick a game folder on the same drive as the port, Setup can move it inste
 the 23 GB for the game files. An ISO is always copied from (it is left as it is).
 
 The game files can live on another drive: after Setup, move the `gamefiles` folder and pick it in the launcher
-(**Saves & tools > Game files folder**). Updates and rebuilds then use it too (see the README FAQ).
+(**Saves & tools > Game files folder**). Updates and rebuilds then use it too (see the [FAQ](FAQ.md#setup-faq)).
 
 The build tools take about 8 GB on C: (Visual Studio Build Tools with the Windows SDK about 5 GB, LLVM about
 2.8 GB, CMake, Ninja, Python and Git about 0.5 GB), plus temporary installer files.
@@ -230,7 +239,21 @@ prints git's own error and what to do; everything is in `logs\fetch_rpcs3.log`. 
 
 ### The game copy is not accepted
 
-See the README, *If your game copy is not accepted*. Only the version listed there is supported.
+The installer and Setup check the copy before copying anything. The supported version is **Resistance 2 (EU disc, BCES00226)**, about 23.3 GB.
+
+| Message | What to do |
+|---|---|
+| compressed archive (.zip, .7z, .rar) | Extract it first, then pick the ISO or folder inside. |
+| PlayStation Store package (.pkg) / game update folder | Pick the disc copy. Game updates are not needed. |
+| not &lt;game&gt; / from another region | Use the supported disc version listed above. |
+| PlayStation Store version | Only the disc version is supported. |
+| encrypted disc image / PARAM.SFO is not valid | Decrypt the ISO first (for example PS3Dec with the disc key from the `.dkey` file), or use a game folder from a PS3 or RPCS3. |
+| program file was decrypted or replaced (plain ELF) | Use the original, unmodified files. Setup decrypts them itself. |
+| files are missing / smaller than expected | The copy is incomplete. Copy or dump it again. |
+| different from the known file (warning) | The copy may be modified. You can continue; Setup stops later if the decrypted program is not the supported version. |
+| not enough free space | Free up space, or install on another drive. |
+
+The checks run on your PC only. Nothing is uploaded.
 
 ### Anything else
 
@@ -242,13 +265,70 @@ say what went wrong. To report a problem, see [REPORTING.md](REPORTING.md) (it e
 1. Install the tools in [Build tools](#build-tools) (with Visual Studio Build Tools: the *Desktop development
    with C++* workload).
 2. Run `Setup.bat` (or `powershell -ExecutionPolicy Bypass -File setup.ps1 -Game "<path to ISO or folder>"`).
-   See the README for details.
+   See *By hand* below for details.
+
+**With the Inno installer** (if a `-Setup-<version>.exe` is on the Releases page): download `Resistance2Port-Setup-<version>.exe` from the Releases page and run it. It installs the port (default `C:\Games\Resistance2Port`), adds Start-menu and desktop shortcuts, and asks for your game. It lists the copies it finds on the PC (common folders and RPCS3's game list); you can also type or paste a path, or use the **ISO...** / **Folder...** buttons. It checks the copy before going on and says what is wrong and what to do if it can't be used (see [The game copy is not accepted](#the-game-copy-is-not-accepted)). At the end it opens **Setup**, the window with the progress bar, with your game already filled in: click **Install** there (step 2 below). The installer contains only the port; the game files always come from your own copy. Use a decrypted ISO or a game folder (the same kind RPCS3 uses). Tick **Portable mode** to keep settings only in the install folder. The install folder can't contain spaces (the build tools need that): a folder with spaces handed to the installer before its folder page (RecompLauncher suggests `C:\Recomp Library\...`) is replaced with the previous install's folder or `C:\Games\Resistance2Port`. The Start-menu shortcut is named *Resistance 2 PC Port (Resistance2Port)* so RecompLauncher recognises the install (it matches two words of the shortcut's name; an update removes the old *Resistance 2 PC Port* shortcut, and the uninstall entry is unchanged). RecompLauncher then finds the game through that shortcut and reads `recomplauncher.json` in the install folder.
+
+**By hand:**
+
+1. Download this repository: click on Code at the top, then Download ZIP, then unzip it somewhere with no spaces in the path, for example `C:\Games\Resistance2Port`.
+2. Double-click **`Setup.bat`**. It will:
+   - list the free build tools that are missing (Visual Studio 2022 Build Tools, LLVM 22 or newer, CMake, Ninja, Python, Git), what each is for and where it comes from, and ask first: **S** installs them system-wide with `winget`, **P** puts them only into `tools_cache\` in the port folder (experimental), **N** stops. `Setup.bat -RemoveTools` removes what Setup installed again ([docs/INSTALL.md](#removing-the-build-tools));
+   - look for your game (an ISO or a game folder), check it, then copy it into the port folder (or move a folder, if it's on the same drive);
+   - decrypt the game's program file, using the application keys from RPCS3's public source code;
+   - download RPCS3's source at a fixed version and apply this port's renderer patch (`ps3recomp/patches/r2-rpcs3.patch`);
+   - generate the game code from your copy and build the game.
+
+   The first run takes a while: tool installs plus a 20–60 minute build. At the end, Setup offers to put a "Resistance 2" shortcut to the launcher on your desktop.
+3. Play with **`Launcher.exe`**. It has the settings (display mode, resolution, frame rate, VSync, anti-aliasing, upscaling, texture filtering, sharpening) and the key bindings.
+
+You only need to run Setup again after downloading a newer version of the port; otherwise just use the launcher.
+
+**Choosing the game in Setup.bat:** it lists the copies it found, numbered. Type a number, or type or paste the path of the ISO or game folder (you can also drag it into the window). **B** opens a file picker (Windows only). `Setup.bat -Game "<path>"` skips the question. The path can be an ISO, the game folder, or a file inside it. An ISO is opened by Windows, copied from and closed again; if Windows can't open it, Setup reads it directly.
 
 Useful `setup.ps1` options: `-Game <path>`, `-GameCopyMode Copy|Move`, `-AcceptSdkLicenses` / `-NoOptionalSdks`,
 `-Unattended` (no questions; the log goes to `logs\setup_script.log`; it installs no build tools unless `-InstallTools` or `-PortableTools` is given - it stops and lists the missing ones; if you chose the portable tools before, it fetches missing ones into `tools_cache\` again. Updates run Setup this way),
 `-InstallTools` (install the missing build tools system-wide without asking), `-PortableTools [-AcceptMicrosoftLicense]`
 (experimental portable tools in `tools_cache\`), `-RemoveTools` (remove the build tools Setup installed; with
 `-CheckOnly` only list them). `-CheckOnly` lists what would be installed, changed or removed, without doing it.
+
+## Steam Deck / Linux
+
+The port is a Windows program. On Linux and the Steam Deck it runs through Proton (Wine). This has not been tested on a real Deck yet, so treat it as experimental.
+
+1. Build the port, either on Linux itself with `setup_linux.sh` (see [Building on Linux](#building-on-linux-experimental) below), or on a Windows PC with Setup (no file picker is needed: the installer and Setup find the game on their own, or take a typed path). If you built it on another PC, copy the whole port folder to the Deck, for example to `/home/deck/Games/Resistance2Port` (or a microSD card). Setup.exe / Setup.bat themselves do not run under Wine or Proton (they need Windows PowerShell and Visual Studio).
+2. In Desktop Mode, open Steam → **Games → Add a Non-Steam Game to My Library…**, click **Browse**, and pick `Launcher.exe` in the port folder.
+3. Right-click the new entry → **Properties → Compatibility** → tick **Force the use of a specific Steam Play compatibility tool** and choose **Proton Experimental** (or Proton 9.0 or newer).
+4. Launch options are not needed. `SteamDeck=1 %command%` forces the Deck preset on other Linux PCs.
+
+What the port does under Proton:
+
+- The launcher detects Proton and the Deck (its hardware line says `Steam Deck` or `Wine / Proton`). On the Deck, **Auto-detect** picks a Deck preset: PS3 resolution, FSR 1 scaling to a 1280x800 window, 30 fps.
+- **Preset: Steam Deck** (launcher, the *Recommended for your PC* panel): battery-friendly handheld settings on any PC — the Deck recommendation (PS3 resolution, FSR), **40 fps** (set the Deck's screen to 40 Hz), 30 fps menus, a 1280 x 800 window, 150 % UI scale and Xbox button prompts. The Deck is detected by `SteamDeck=1` (set by Steam), the APU name, or (Windows on a Deck) the SMBIOS board name `Jupiter` / `Galileo`; there the 40 fps / 1280 x 800 choices appear and 1280 x 800, 150 % UI and Xbox prompts become the defaults.
+- **Preset: Handheld 800p** (remaster preset; launcher *Graphics › PC remaster*): for any handheld PC — the Deck preset's 1280 x 800 window, low quality tier, 150% UI and Xbox prompts, plus **FSR 3.1 Quality** at the 720p render resolution and a choice of **60 fps** (60 Hz screen) or **40 fps** (40 Hz mode). It only sets existing options; *Auto-detect* undoes it.
+- The frame rate list gets a **40** option. Set the Deck's screen to 40 Hz (Quick Access → Performance) to match it. The window list gets **1280 x 800** (the Deck's screen).
+- DLSS is not used under Proton; choose FSR instead. The Vulkan renderer runs on the Deck's own Vulkan driver.
+- In the launcher, the controller's **A** or **Start** button starts the game. In game, Steam Input presents the Deck's controls as an Xbox controller.
+- The update check works the same way and can be turned off in the launcher.
+
+### Building on Linux (experimental)
+
+`setup_linux.sh` does what Setup does, natively on Linux and without PowerShell: it checks and copies your game, decrypts the program file, generates the game code, downloads and patches RPCS3's renderer source (with git) and builds the same Windows programs with LLVM (clang-cl and lld-link). The Windows headers and libraries (Microsoft's C runtime and the Windows SDK) are downloaded from Microsoft with [xwin](https://github.com/Jake-Shadle/xwin) into `tools_cache/msvc_linux`, after you accept Microsoft's licence. You then play the result through Proton as described above. It has been checked less than the Windows setup, so please report problems with `logs/setup_linux.log`.
+
+1. Install the tools (LLVM 22 or newer is recommended; with older LLVM the PGO profile is skipped and the game runs a bit slower):
+   - Arch: `sudo pacman -S --needed python cmake ninja clang lld llvm git curl 7zip`
+   - Fedora: `sudo dnf install python3 cmake ninja-build clang lld llvm git curl 7zip`
+   - Debian / Ubuntu: `sudo apt install python3 python3-venv cmake ninja-build clang lld llvm git curl 7zip` (LLVM 22 from [apt.llvm.org](https://apt.llvm.org) if your release has an older one)
+2. Get the port (git clone or the source zip) into a folder with about 35 GB free, then run:
+   ```
+   ./setup_linux.sh --game "/path/to/Resistance 2 [BCES00226].iso"
+   ```
+   `--game` takes a decrypted .iso or a folder with `PS3_GAME` in it (for example from RPCS3's `games` folder). UDF disc images are unpacked with 7-Zip. Other options: `--jobs N` (fewer compile jobs if you have little RAM: 16 GB → 4, 8 GB → 2), `--check-only`, `--nopgo`; `./setup_linux.sh --help` lists them all.
+3. Later rebuilds (after `git pull`): run `./setup_linux.sh` again (it regenerates the game code only when the code generator changed), or `./build_linux.sh` for a build only.
+
+Steam Deck: SteamOS's system folders are read-only, so install the tools inside a [distrobox](https://distrobox.it/) container (for example Arch) and run `setup_linux.sh` there, or build on another Linux PC and copy the folder over. The build takes a long time on the Deck's 4 cores.
+
+Not on Linux: NVIDIA DLSS / DLSS Frame Generation and Intel XeSS are not set up (Proton does not offer DLSS to the port; FSR 3.1 is used), and the launcher's **Update now** is not offered under Proton (the updater is a Windows PowerShell script): update with `git pull` and `./setup_linux.sh`, or the new release's source.
 
 ## Building Setup.exe yourself
 
