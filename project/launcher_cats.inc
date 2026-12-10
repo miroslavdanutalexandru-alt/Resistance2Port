@@ -113,4 +113,5 @@ static void cat_mark_hidden()
     for (auto& s : g_set) s.hidden = true;
     for (auto& g : g_cat)
         if (g.page != P_HIDDEN) cat_each(g.keys, [&](int i) { g_set[i].hidden = false; });
+    cat_each(LX_TOOLS_KEYS, [&](int i) { g_set[i].hidden = false; });     // rows on the Saves & tools page
 }
