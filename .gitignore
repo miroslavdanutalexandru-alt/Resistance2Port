@@ -107,3 +107,6 @@ logs_build_*.txt
 /safe_mode.bat
 /safe_half_*.bat
 /user.bat
+
+# launcher window position (per user)
+/window_pos.txt
