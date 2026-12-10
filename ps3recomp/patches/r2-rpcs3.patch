@@ -37812,10 +37812,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..86d4e76
+index 0000000..6c7f49e
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,14103 @@
+@@ -0,0 +1,14132 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -41738,10 +41738,11 @@ index 0000000..86d4e76
 +	resolve_memo_t g_resolve_memo;
 +
 +	// R2_RSX_PROF only: om_classify sub-step time (helper lane or inline), printed on the [pipe-split] / [rec-defer] line
-+	enum om_step : u32 { osp_pair_nearest, osp_pick_nearest, osp_exact_ref, osp_extract, osp_nonaffine, osp_count };
++	enum om_step : u32 { osp_pair_nearest, osp_pick_nearest, osp_exact_ref, osp_extract, osp_nonaffine, osp_predict, osp_cpair, osp_unique, osp_clear, osp_npx, osp_sway, osp_count };
 +	struct om_step_prof_t
 +	{
 +		std::atomic<u64> ns[osp_count]{}, n[osp_count]{};
++		std::atomic<u64> job_cyc{}, job_tsc{}; // lane jobs: thread cycles on the CPU vs TSC ticks of wall time
 +	};
 +	om_step_prof_t g_osp;
 +	struct om_step_scope
@@ -42729,6 +42730,7 @@ index 0000000..86d4e76
 +	// (so far: om_trust_frame_ok checks the frame's final count)
 +	bool om_key_unique(const mvp_entry& e)
 +	{
++		const om_step_scope osp(osp_unique);
 +		auto& st = g_r2;
 +		if (e.loose)
 +			return e.lkbase && e.lkey == mix64(e.lkbase, 0) && !st.prev_loose.find(mix64(e.lkbase, 1), false);
@@ -42741,6 +42743,7 @@ index 0000000..86d4e76
 +	template <typename Dist>
 +	bool om_clear_pair(const mvp_entry& e, Dist&& dist)
 +	{
++		const om_step_scope osp(osp_clear);
 +		auto& st = g_r2;
 +		if (e.loose || !e.kbase || e.prev >= st.prev_F.e.size()) return false;
 +		const double d1 = dist(st.prev_F.e[e.prev], HUGE_VAL);
@@ -42839,6 +42842,7 @@ index 0000000..86d4e76
 +	// is within RSX_DLSS_OBJMV_NEAREST_PAIR_MAX (camera rows known, so the distance is the instance's own).
 +	void om_nearest_xform(mvp_entry& e, bool& clear, bool& trust)
 +	{
++		const om_step_scope osp(osp_npx);
 +		auto& st = g_r2;
 +		clear = trust = false;
 +		if (!r2cfg().om_np || !e.kbase || e.loose) return;
@@ -42902,6 +42906,7 @@ index 0000000..86d4e76
 +	// part moved on its own -> own velocity. A static attribute term (normal offset) moves with r and stays static.
 +	bool om_sway_moves(const mvp_entry& e, const mvp_entry& p, const m4& r)
 +	{
++		const om_step_scope osp(osp_sway);
 +		if (!r2cfg().om_sway || e.prog->indexed || p.prog != e.prog || p.branch_bits != e.branch_bits || e.state != 1) return false;
 +		const vp_info& pi = *e.prog;
 +		auto& st = g_r2;
@@ -43009,7 +43014,10 @@ index 0000000..86d4e76
 +		auto& st = g_r2;
 +		auto& e = st.cur_F.e[i];
 +		e.om_trust = e.om_trust_chk = false;
-+		om_classify_pair(i, hint);
++		{
++			const om_step_scope osp(osp_cpair);
++			om_classify_pair(i, hint);
++		}
 +		// RSX_DLSS_OBJMV_GUARD_TRUST: a draw whose key has one occurrence in both frames cannot be mispaired (also kept for
 +		// the draws that turn out deformed / moving at their bind: om_dyn)
 +		if (r2cfg().om_trust && (e.om & om_matched))
@@ -43805,6 +43813,23 @@ index 0000000..86d4e76
 +	// The inline code of r2aa_on_draw (prediction, then the classification of an unpredicted draw)
 +	void om_lane_job(u32 ei, bool hint)
 +	{
++#ifdef _WIN32
++		// R2_RSX_PROF: the job's share of wall time actually on a CPU (low = the helper thread was preempted)
++		struct cyc_scope
++		{
++			ULONG64 c0 = 0;
++			u64 t0 = 0;
++			cyc_scope() { if (r2prof::enabled) { QueryThreadCycleTime(GetCurrentThread(), &c0); t0 = __rdtsc(); } }
++			~cyc_scope()
++			{
++				if (!t0) return;
++				ULONG64 c1 = 0;
++				QueryThreadCycleTime(GetCurrentThread(), &c1);
++				g_osp.job_cyc.fetch_add(c1 - c0, std::memory_order_relaxed);
++				g_osp.job_tsc.fetch_add(__rdtsc() - t0, std::memory_order_relaxed);
++			}
++		} cyc;
++#endif
 +		auto& f = g_r2.cur_F;
 +		if (auto& L = g_lane; L.ps.on)
 +		{
@@ -43828,7 +43853,11 @@ index 0000000..86d4e76
 +				std::memory_order_relaxed);
 +		}
 +		om_finds ofh;
-+		const bool dq = om_defer_predict(ei, hint ? &ofh : nullptr);
++		bool dq;
++		{
++			const om_step_scope osp(osp_predict);
++			dq = om_defer_predict(ei, hint ? &ofh : nullptr);
++		}
 +		f.e[ei].om_dq = dq;
 +		if (!dq) om_classify(ei, &ofh);
 +	}
@@ -46272,9 +46301,9 @@ index 0000000..86d4e76
 +							ns[k] = g_osp.ns[k].exchange(0, std::memory_order_relaxed);
 +							n[k] = g_osp.n[k].exchange(0, std::memory_order_relaxed);
 +						}
-+						std::snprintf(osp_txt, sizeof(osp_txt), "; classify steps us/frame (calls/frame): pair-nearest %.0f (%.0f), nearest search %.0f (%.0f), exact-ref %.0f (%.0f), matrix extraction %.0f (%.0f), non-affine (foliage) pairing %.0f (%.0f)",
++						std::snprintf(osp_txt, sizeof(osp_txt), "; classify steps us/frame (calls/frame): pair-nearest %.0f (%.0f), nearest search %.0f (%.0f), exact-ref %.0f (%.0f), matrix extraction %.0f (%.0f), non-affine (foliage) pairing %.0f (%.0f); defer predict %.0f (%.0f), whole pairing %.0f (%.0f), unique-key check %.0f (%.0f), clear-pair %.0f (%.0f), nearest copy %.0f (%.0f), sway %.0f (%.0f); lane on-CPU %.0f%%",
 +							ns[osp_pair_nearest] / 1000.0 / fr, n[osp_pair_nearest] / fr, ns[osp_pick_nearest] / 1000.0 / fr, n[osp_pick_nearest] / fr,
-+							ns[osp_exact_ref] / 1000.0 / fr, n[osp_exact_ref] / fr, ns[osp_extract] / 1000.0 / fr, n[osp_extract] / fr, ns[osp_nonaffine] / 1000.0 / fr, n[osp_nonaffine] / fr);
++							ns[osp_exact_ref] / 1000.0 / fr, n[osp_exact_ref] / fr, ns[osp_extract] / 1000.0 / fr, n[osp_extract] / fr, ns[osp_nonaffine] / 1000.0 / fr, n[osp_nonaffine] / fr, ns[osp_predict] / 1000.0 / fr, n[osp_predict] / fr, ns[osp_cpair] / 1000.0 / fr, n[osp_cpair] / fr, ns[osp_unique] / 1000.0 / fr, n[osp_unique] / fr, ns[osp_clear] / 1000.0 / fr, n[osp_clear] / fr, ns[osp_npx] / 1000.0 / fr, n[osp_npx] / fr, ns[osp_sway] / 1000.0 / fr, n[osp_sway] / fr, [] { const u64 c = g_osp.job_cyc.exchange(0), t = g_osp.job_tsc.exchange(0); return t ? 100.0 * c / t : 0.0; }());
 +						if (r2cfg().om_cache)
 +						{
 +							auto& c = g_omc;
