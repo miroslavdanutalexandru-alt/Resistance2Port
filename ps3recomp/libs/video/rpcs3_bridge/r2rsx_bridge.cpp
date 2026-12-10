@@ -869,8 +869,9 @@ namespace
 						n += std::snprintf(sb + n, sizeof(sb) - n, " %s %.2f (%.2f)", site_names[s], c / fr,
 							dx(static_cast<r2prof::xc>(r2prof::zc_dsns0 + s)) / ms);
 				}
-				bp("%s | acquires (R2_ACQ_LABEL_KEEP): kept the queue %.1f/f, passed on own queued release %.1f/f, own label other value %.1f/f, value not there yet %.1f/f\n",
-					sb, dx(r2prof::zc_acq_kept) / fr, dx(r2prof::zc_acq_own) / fr, dx(r2prof::zc_acq_own_other) / fr, dx(r2prof::zc_acq_notyet) / fr);
+				bp("%s | acquires (R2_ACQ_LABEL_KEEP): kept the queue %.1f/f, passed on own queued release %.1f/f, own label other value %.1f/f, 				value not there yet %.1f/f | R2_ACQ_NOTYET_WAIT: arrived without a drain %.1f/f, drained after the wait %.1f/f, waited %.2f ms/f\n",
+									sb, dx(r2prof::zc_acq_kept) / fr, dx(r2prof::zc_acq_own) / fr, dx(r2prof::zc_acq_own_other) / fr, dx(r2prof::zc_acq_notyet) / fr,
+									dx(r2prof::zc_acq_lazy_ok) / fr, dx(r2prof::zc_acq_lazy_drain) / fr, dx(r2prof::zc_acq_lazy_us) / 1000.0 / fr);
 			}
 			bp("[r2rsx-prof]   FP analyses /f: cached %.1f, run %.1f (RSX_FP_ANALYSIS_CACHE)\n",
 				dx(r2prof::fpa_hits) / fr, dx(r2prof::fpa_runs) / fr);

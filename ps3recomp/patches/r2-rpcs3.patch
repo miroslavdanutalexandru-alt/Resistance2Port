@@ -6893,7 +6893,7 @@ index 8452579..6a46cc6 100644
  
  				auto convert = [](u32 input) -> u16
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-index 7cb1137..0569a4d 100644
+index 7cb1137..ab254ac 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 @@ -3,22 +3,81 @@
@@ -6978,7 +6978,7 @@ index 7cb1137..0569a4d 100644
  		}
  
  		void semaphore_acquire(context* ctx, u32 /*reg*/, u32 arg)
-@@ -38,8 +97,54 @@ namespace rsx
+@@ -38,8 +97,70 @@ namespace rsx
  			RSX(ctx)->last_sema_cmd = RSX(ctx)->fifo_ctrl->get_pos() - 4;
  			RSX(ctx)->last_sema_addr = addr;
  
@@ -6986,6 +6986,7 @@ index 7cb1137..0569a4d 100644
 +			// A queued release to this label can sit behind a stale value that already equals arg (label reset /
 +			// SPU clear, R3 label 77); passing on it would let that release land after the RSX moved on.
 +			bool r2_acq_passed_own = false; // R2_ACQ_LABEL_KEEP
++			bool r2_acq_lazy = false; // R2_ACQ_NOTYET_WAIT: labels still queued, drained by the wait loop if needed
 +			RSX(ctx)->r2_poll_deferred_labels(false);
 +			if (RSX(ctx)->r2_has_deferred_labels())
 +			{
@@ -7012,8 +7013,22 @@ index 7cb1137..0569a4d 100644
 +				}
 +				else
 +				{
-+					r2prof::addx(RSX(ctx)->r2_has_deferred_label_at(addr) ? r2prof::zc_acq_own_other : r2prof::zc_acq_notyet);
-+					RSX(ctx)->r2_poll_deferred_labels(true, 1);
++					const bool own = RSX(ctx)->r2_has_deferred_label_at(addr);
++					r2prof::addx(own ? r2prof::zc_acq_own_other : r2prof::zc_acq_notyet);
++					// R2PORT: R2_ACQ_NOTYET_WAIT=1 (default off, with R2_ACQ_LABEL_KEEP): no queued release of this label
++					// carries the value, so draining the others first only waits on the GPU; the wait loop below keeps
++					// polling them and drains them if the value has not arrived after R2_SEMWAIT_ZCULL_US (200 us)
++					static const bool lazy = []
++					{
++						const char* v = std::getenv("R2_ACQ_NOTYET_WAIT");
++						const bool r = v && *v == '1';
++						if (r) std::fprintf(stderr, "[r2rsx] R2_ACQ_NOTYET_WAIT=1: an acquire whose value is in no queued label waits without draining them first\n");
++						return r;
++					}();
++					if (keep && lazy && !own)
++						r2_acq_lazy = true;
++					else
++						RSX(ctx)->r2_poll_deferred_labels(true, 1);
 +				}
 +			}
 +
@@ -7028,12 +7043,13 @@ index 7cb1137..0569a4d 100644
 +
  			if (sema == arg)
  			{
++				if (r2_acq_lazy) r2prof::addx(r2prof::zc_acq_lazy_ok);
 +				if (g_semfix_base) semfix_acquired(addr);
 +
  				// Flip semaphore doesnt need wake-up delay
  				if (addr != ctx->fw.label_addr + 0x10)
  				{
-@@ -49,13 +154,25 @@ namespace rsx
+@@ -49,13 +170,36 @@ namespace rsx
  
  				return;
  			}
@@ -7060,10 +7076,21 @@ index 7cb1137..0569a4d 100644
 +			port_rsx_stall::sem_arg.store(arg, std::memory_order_relaxed);
 +			port_rsx_stall::sem_since.store(start, std::memory_order_release);
 +			struct r2_stall_clear { ~r2_stall_clear() { port_rsx_stall::sem_since.store(0, std::memory_order_release); } } r2_stall_clear_on_exit;
++			// R2_ACQ_NOTYET_WAIT: how the wait ended (value arrived with the labels still queued, or after draining them)
++			struct r2_lazy_count
++			{
++				bool& lazy; const bool armed; const u64 t0;
++				~r2_lazy_count()
++				{
++					if (!armed) return;
++					r2prof::addx(lazy ? r2prof::zc_acq_lazy_ok : r2prof::zc_acq_lazy_drain);
++					r2prof::addx(r2prof::zc_acq_lazy_us, get_system_time() - t0);
++				}
++			} r2_lazy_count_on_exit{ r2_acq_lazy, r2_acq_lazy, start };
  
  			while (sema != arg)
  			{
-@@ -71,6 +188,37 @@ namespace rsx
+@@ -71,6 +215,52 @@ namespace rsx
  					break;
  				}
  
@@ -7083,6 +7110,21 @@ index 7cb1137..0569a4d 100644
 +
 +					r3_semwait_zcull(ctx, r3_now - r3_wait_begin, r3_now, r3_next_zsync);
 +
++					if (r2_acq_lazy)
++					{
++						// R2_ACQ_NOTYET_WAIT: land the labels whose reports are done; drain the rest once the wait is long
++						const u32 lazy_us = r3_semwait_zcull_us() == ~0u ? 200u : r3_semwait_zcull_us();
++						if (r3_now - r3_wait_begin < lazy_us)
++						{
++							RSX(ctx)->r2_poll_deferred_labels(false);
++						}
++						else
++						{
++							r2_acq_lazy = false;
++							RSX(ctx)->r2_poll_deferred_labels(true, 1);
++						}
++					}
++
 +					// The short circular-wait cap only applies once no report the guest may be polling is still queued
 +					if (r3_cap && r3_now - r3_wait_begin > r3_cap &&
 +						(r3_now - r3_wait_begin > r3_cap + 50'000 || r3_semwait_zcull_us() == ~0u || !RSX(ctx)->zcull().has_pending()))
@@ -7101,7 +7143,7 @@ index 7cb1137..0569a4d 100644
  				if (const auto tdr = static_cast<u64>(g_cfg.video.driver_recovery_timeout))
  				{
  					const u64 current = get_system_time();
-@@ -89,6 +237,14 @@ namespace rsx
+@@ -89,6 +279,14 @@ namespace rsx
  					{
  						// If longer than driver timeout force exit
  						rsx_log.error("nv406e::semaphore_acquire has timed out. semaphore_address=0x%X", addr);
@@ -7116,7 +7158,7 @@ index 7cb1137..0569a4d 100644
  						break;
  					}
  				}
-@@ -106,6 +262,8 @@ namespace rsx
+@@ -106,6 +304,8 @@ namespace rsx
  				utils::spin_on_cacheline_once(atomic_sema, sema, 100);
  			}
  
@@ -66308,7 +66350,7 @@ index 0000000..62af424
 +}
 diff --git a/rpcs3/Emu/RSX/port_prof.h b/rpcs3/Emu/RSX/port_prof.h
 new file mode 100644
-index 0000000..db97e88
+index 0000000..0746c9a
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_prof.h
 @@ -0,0 +1,350 @@
@@ -66386,7 +66428,7 @@ index 0000000..db97e88
 +		zc_dsite0, zc_dsite1, zc_dsite2, zc_dsite3, zc_dsite4, zc_dsite5, zc_dsite6, zc_dsite7,
 +		zc_dsns0, zc_dsns1, zc_dsns2, zc_dsns3, zc_dsns4, zc_dsns5, zc_dsns6, zc_dsns7,
 +		// R2_ACQ_LABEL_KEEP: semaphore acquires that kept the label queue instead of draining it
-+		zc_acq_kept, zc_acq_own, zc_acq_own_other, zc_acq_notyet,
++		zc_acq_kept, zc_acq_own, zc_acq_own_other, zc_acq_notyet, zc_acq_lazy_ok, zc_acq_lazy_drain, zc_acq_lazy_us,
 +		// Round 4: fb-bind lock phase split (ns), worst rebind lock time, rebinds whose lock phase took > 20 us
 +		fbb_lk_discard_ns, fbb_lk_orphan_ns, fbb_lk_color_ns, fbb_lk_depth_ns, fbb_lk_max_ns, fbb_lk_slow,
 +		// texture cache: m_cache_mutex wait on rsx::thread, invalidate_range_impl_base calls/ns/sections unprotected,
