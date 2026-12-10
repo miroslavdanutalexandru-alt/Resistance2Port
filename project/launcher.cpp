@@ -295,7 +295,7 @@ static void register_options()
                "invisible. Rarely needed; Off is recommended.",
                "R2_SHADER_INTERP", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
     // VKR2Preload.cpp r2seed (port_r2seed.h): tools\pipeline_seed.bin joins the preload (identifiers only, no shader code)
-    add_option(SEC_SHADERS, "shaderseed", "Shared shader list (preload shaders other players recorded)",
+    add_option(SEC_SHADERS, "shaderseed", "Shared shader list",
                "Also builds shaders recorded by other players, so new areas do not stutter the first time. "
                "Recommended: On.",
                "PORT_SHADER_SEED", { {"On", ""}, {"Off", "0"} }, 0, {}, "rpcs3");
