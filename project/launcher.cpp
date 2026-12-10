@@ -2453,7 +2453,7 @@ static void reload_art();
 #include "launcher_cats.inc"                // which options each page lists
 
 // ---- Home page: key art banner, title, version, Play, status, what's new, this PC ----------------------------
-#define PORT_RELEASE_VERSION "0.4.0-beta"
+#define PORT_RELEASE_VERSION "0.4.1-beta"
 // the version shown in the launcher: this build's release, or the VERSION file when an update made it newer
 static const std::string& port_version()
 {
@@ -2465,11 +2465,10 @@ static const std::string& port_version()
     return v;
 }
 static const char* const g_whats_new[] = {
-    "New launcher: a Home page and simpler, shorter settings.",
-    "Faster in busy scenes, and less shader stutter thanks to a shared shader list.",
-    "Optional water reflections, HD texture packs and headphone 3D audio.",
-    "Modern aiming for controllers and a Handheld 800p preset.",
-    "Verify game files from the launcher, plus many crash and graphics fixes.",
+    "New Compendium: weapons and intel from your own game files (About page).",
+    "Better mouse: menu clicks and wheel, absolute-position mice, aiming sliders.",
+    "Setup shows a time estimate for your PC at the start.",
+    "Fewer antivirus false alarms: developer tools left out of the download.",
 };
 static std::string game_files_missing();
 static const std::string& home_missing()     // game_files_missing(), re-checked at most every 2 s (layout runs often)
