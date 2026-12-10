@@ -18,8 +18,8 @@ keyboard and mouse, and higher resolutions.
 >   30-75 minutes. Install to a folder with no spaces in its path (default `C:\Games\Resistance2Port`).
 > - **Frame Generation is experimental** and off by default. If you want the safe choice, use FSR 3.1 or DLSS
 >   without Frame Generation.
-> - **Tested on one PC** (Ryzen 5 5600X, RTX 5070, Windows 11), mostly in the Iceland levels. Later levels may still
->   have problems. Please report them ([REPORTING.md](REPORTING.md)).
+> - **Every chapter has been played** on my PC (Ryzen 5 5600X, RTX 5070, Windows 11), but not the whole campaign in
+>   one run yet. Please report problems ([REPORTING.md](REPORTING.md)).
 > - Downloads: `Resistance2Port-Setup-0.4.0-beta.exe` (recommended), the Windows zip, the source zip, and
 >   `SHA256SUMS.txt` to check them.
 
@@ -57,7 +57,7 @@ Either way, the game itself is built on your PC; no built game program is publis
 
 ## Known issues
 
-- Only tested on one PC, mostly in the opening Iceland levels. Occasional freezes can still happen.
+- Every chapter has been played, but not the whole campaign in one run. Occasional freezes can still happen.
 - Lighting and bloom can look brighter in some spots at 60 fps. If it bothers you, use 30 fps.
 - With DLSS, some foliage and wire fences can still shimmer.
 - The biggest fights are CPU-bound (high 30s on a mid-range CPU).

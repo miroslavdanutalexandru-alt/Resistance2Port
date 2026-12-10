@@ -5,7 +5,7 @@ What's planned after the 0.4.0-beta, roughly in priority order. Nothing here has
 ## Stability
 
 - Find and fix the remaining causes of the occasional freezes.
-- Test levels past the opening Iceland levels, using testers' reports and logs.
+- Play the whole campaign through in one run, using testers' reports and logs.
 
 ## Visual quality
 

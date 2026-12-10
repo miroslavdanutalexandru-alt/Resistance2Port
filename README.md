@@ -76,7 +76,7 @@ The full technical notes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
 ## Known issues
 
-- Only tested on one PC, mostly in the opening Iceland levels. Occasional freezes can still happen.
+- Every chapter has been played on my PC, but not the whole campaign in one run. Occasional freezes can still happen.
 - Lighting and bloom can look brighter in some spots at 60 fps. Use 30 fps if it bothers you.
 - With DLSS, some foliage and wire fences can still shimmer.
 - The biggest fights are CPU-bound (high 30s on a mid-range CPU).

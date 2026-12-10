@@ -20,7 +20,7 @@ Opt-in environment variables, all off by default: `PORT_FAST_BOOT=1` skips the s
 
 ## Status
 
-This is a work in progress, tested on a single PC.
+This is a work in progress, developed and tested mainly on my PC, with reports from community testers.
 
 - Runs at a steady 60 fps in most places on my PC; the biggest fights are CPU-bound and can drop to the high 30s, and level streaming can dip briefly lower.
 - Performance is mostly limited by the game's SPU job system, so a decent CPU helps most.
