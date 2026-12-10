@@ -7229,15 +7229,17 @@ index e6f0a4b..7047529 100644
  				util::write_gcm_label<true, true>(ctx, reg, addr, arg);
  			}
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
-index 11910b8..11f4dce 100644
+index 11910b8..2517758 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
-@@ -3,9 +3,23 @@
+@@ -3,17 +3,55 @@
  #include "util/types.hpp"
  #include "Emu/RSX/RSXThread.h"
  #include "Emu/RSX/Host/MM.h"
 +#include "Emu/RSX/port_prof.h" // R2PORT
 +#include "Emu/RSX/port_guest_kick.h" // PORT R2_LABEL_KICK
++#include <cstdio>
++#include <cstdlib>
  
  #include "context_accessors.define.h"
  
@@ -7256,7 +7258,27 @@ index 11910b8..11f4dce 100644
  namespace rsx
  {
  	namespace util
-@@ -14,6 +28,9 @@ namespace rsx
+ 	{
++		// R2PORT: R2_FRAME_LABEL_EARLY (default 0 = off; 1 = on). R2's frame end (func_0063afc4) waits on label 0x41
++		// (offset 0x410), released by the RSX right after the previous frame's flip, before it kicks the next frame.
++		// Behind ZCULL reports that label is queued until the GPU has finished them (R2_ZCULL_EXACTFAST), so the main
++		// thread waits for the GPU and rsx::thread runs dry meanwhile (grass_G_1: main thread 48% in that wait,
++		// rsx::thread busy 68%). On: that one label is written as soon as rsx::thread reaches it. The occlusion reads
++		// keep their own wait (r2_occ_wait polls each report's timestamp), only the frame pacing stops waiting for the GPU.
++		static inline bool r2_frame_label_early(u32 offset)
++		{
++			static const bool on = []
++			{
++				const char* v = std::getenv("R2_FRAME_LABEL_EARLY");
++				const bool r = v && *v == '1';
++				if (r) std::fprintf(stderr, "[r2rsx] R2_FRAME_LABEL_EARLY=1: the frame-end label 0x41 is written when rsx::thread reaches it, "
++					"not after the GPU has finished the occlusion reports in front of it\n");
++				return r;
++			}();
++			return on && offset == 0x410;
++		}
++
+ 		template <bool FlushDMA, bool FlushPipe>
  		static void write_gcm_label(context* ctx, u32 type, u32 address, u32 data)
  		{
  			// Ensure atomic seq-cst memory ordering for FIFO GET updates
@@ -7266,7 +7288,7 @@ index 11910b8..11f4dce 100644
  			atomic_fence_seq_cst();
  
  			const bool is_flip_sema = (address == (ctx->fw.label_addr + 0x10) || address == (RSX(ctx)->device_addr + 0x30));
-@@ -22,7 +39,10 @@ namespace rsx
+@@ -22,7 +60,10 @@ namespace rsx
  				// First, queue the GPU work. If it flushes the queue for us, the following routines will be faster.
  				const bool handled = RSX(ctx)->get_backend_config().supports_host_gpu_labels && RSX(ctx)->renderer()->release_GCM_label(type, address, data);
  
@@ -7278,12 +7300,19 @@ index 11910b8..11f4dce 100644
  				{
  					// It's a no-op to write the same value (although there is a delay in real-hw so it's more accurate to allow GPU label in this case)
  					// There is no possible way for the guest to know that the label has been processed so we can skip MM sync here.
-@@ -41,6 +61,17 @@ namespace rsx
+@@ -41,7 +82,23 @@ namespace rsx
  						g_fxo->get<rsx::dma_manager>().sync();
  					}
  
+-					if constexpr (FlushPipe)
++					// R2PORT: R2_FRAME_LABEL_EARLY: the frame-end label lands now (no queue, no GPU wait)
++					if (FlushPipe && !handled && r2_frame_label_early(address - ctx->fw.label_addr))
++					{
++						rsx::mm_flush();
++						ctx->graphics_state |= rsx::pipeline_state::fragment_program_needs_rehash;
++					}
 +					// R2PORT: queue the label behind the ZCULL reports instead of waiting for the GPU (R2_ZCULL_DEFER)
-+					if (!handled && RSX(ctx)->r2_try_defer_label(address, data, FlushPipe))
++					else if (!handled && RSX(ctx)->r2_try_defer_label(address, data, FlushPipe))
 +					{
 +						// R2_SEMFIX bookkeeping and the SPURS wake follow the store (r2_deferred_label_landed)
 +						if constexpr (FlushPipe)
@@ -7292,11 +7321,11 @@ index 11910b8..11f4dce 100644
 +						}
 +						return;
 +					}
-+
- 					if constexpr (FlushPipe)
++					else if constexpr (FlushPipe)
  					{
  						// Syncronization point, may be associated with memory changes without actually changing addresses
-@@ -58,8 +89,17 @@ namespace rsx
+ 						ctx->graphics_state |= rsx::pipeline_state::fragment_program_needs_rehash;
+@@ -58,8 +115,17 @@ namespace rsx
  					return;
  				}
  			}
