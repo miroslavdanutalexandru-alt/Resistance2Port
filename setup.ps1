@@ -647,6 +647,7 @@ function Get-R2GenWhy {
     elseif ($env:R2_REGEN) { 'forced' } else { Test-GenStale $Port $GenScript }
 }
 Initialize-SpProgress $Port -Unattended:$Unattended
+Write-SpFirstEstimate
 if (Get-R2GenWhy) { Set-SpGenPlan $GenStages -Full } else { Set-SpGenPlan @() }
 if ($GetSdks) {
     # The optional SDKs after the install: download what is missing, then build again. build.bat configures RPCS3's
