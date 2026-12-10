@@ -37812,10 +37812,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..6c7f49e
+index 0000000..3dbc01a
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,14132 @@
+@@ -0,0 +1,14156 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -41744,6 +41744,16 @@ index 0000000..6c7f49e
 +		std::atomic<u64> ns[osp_count]{}, n[osp_count]{};
 +		std::atomic<u64> job_cyc{}, job_tsc{}; // lane jobs: thread cycles on the CPU vs TSC ticks of wall time
 +	};
++	// RSX_DLSS_OBJMV_CLEAR_BUDGET (default 8192; 0 = unlimited, the old cost): previous-frame occurrences om_clear_pair may
++	// compare per frame. Bay Area grass (thousands of skinned copies of one draw, palettes all within a few times of each
++	// other) made it compare ~64 full palettes per draw: 61 ms/frame on the objmv lane, rsx::thread waiting ~73 ms/frame for it
++	// (grass_A_2.log). Past the budget a draw is left untrusted (far guard kept, as for an ambiguous pair) for the rest of the frame.
++	std::atomic<u32> g_clear_used{0}, g_clear_over{0};
++	inline u32 om_clear_budget()
++	{
++		static const u32 b = [] { const char* e = std::getenv("RSX_DLSS_OBJMV_CLEAR_BUDGET"); return e && *e ? static_cast<u32>(std::strtoul(e, nullptr, 10)) : 8192u; }();
++		return b;
++	}
 +	om_step_prof_t g_osp;
 +	struct om_step_scope
 +	{
@@ -42749,17 +42759,30 @@ index 0000000..6c7f49e
 +		const double d1 = dist(st.prev_F.e[e.prev], HUGE_VAL);
 +		if (!(d1 >= 0) || !std::isfinite(d1)) return false;
 +		const double bound = d1 * 4.0;
++		const u32 budget = om_clear_budget();
++		if (budget && g_clear_used.load(std::memory_order_relaxed) >= budget)
++		{
++			g_clear_over.fetch_add(1, std::memory_order_relaxed);
++			return false;
++		}
 +		const om_occ oc(0, st.om_prev, e.kbase);
-+		u32 q;
++		u32 q, used = 0;
++		bool clear = true;
 +		for (u32 k = 0; k < 64; ++k)
 +		{
 +			if (!oc.at(k, q)) break;
 +			if (q == e.prev || q >= st.prev_F.e.size()) continue;
++			++used;
 +			const double d = dist(st.prev_F.e[q], bound);
 +			if (d < 0 || d == d1) continue;
-+			if (d < bound) return false;
++			if (d < bound)
++			{
++				clear = false;
++				break;
++			}
 +		}
-+		return true;
++		g_clear_used.fetch_add(used, std::memory_order_relaxed);
++		return clear;
 +	}
 +
 +	// L1 distance of two bone palettes (the same per-element double math as the scalar loop it replaced; SSE2, two
@@ -46155,6 +46178,7 @@ index 0000000..6c7f49e
 +	om_lane_join("r2aa_on_flip"); // RSX_RECORD_DEFER
 +	g_lane.fb_wait_ns = 0; // R2_OMLANE_INLINE_FALLBACK: per frame
 +	g_lane.fb_inline = false;
++	g_clear_used.store(0, std::memory_order_relaxed); // RSX_DLSS_OBJMV_CLEAR_BUDGET: per frame
 +	if (g_lane.mid_spin_us) g_lane.frame_end.store(1, std::memory_order_relaxed); // R2_OMLANE_SPIN
 +	if (r2_fxq_pending()) { vk::g_r2_fxq_why = vk::fxq_why_upscaler; r2_fxq_flush(); } // R2_FX_MASK_BATCH
 +	g_r2.fast_gen++; // RSX_AA_FAST_EXIT
@@ -46301,9 +46325,9 @@ index 0000000..6c7f49e
 +							ns[k] = g_osp.ns[k].exchange(0, std::memory_order_relaxed);
 +							n[k] = g_osp.n[k].exchange(0, std::memory_order_relaxed);
 +						}
-+						std::snprintf(osp_txt, sizeof(osp_txt), "; classify steps us/frame (calls/frame): pair-nearest %.0f (%.0f), nearest search %.0f (%.0f), exact-ref %.0f (%.0f), matrix extraction %.0f (%.0f), non-affine (foliage) pairing %.0f (%.0f); defer predict %.0f (%.0f), whole pairing %.0f (%.0f), unique-key check %.0f (%.0f), clear-pair %.0f (%.0f), nearest copy %.0f (%.0f), sway %.0f (%.0f); lane on-CPU %.0f%%",
++						std::snprintf(osp_txt, sizeof(osp_txt), "; classify steps us/frame (calls/frame): pair-nearest %.0f (%.0f), nearest search %.0f (%.0f), exact-ref %.0f (%.0f), matrix extraction %.0f (%.0f), non-affine (foliage) pairing %.0f (%.0f); defer predict %.0f (%.0f), whole pairing %.0f (%.0f), unique-key check %.0f (%.0f), clear-pair %.0f (%.0f), nearest copy %.0f (%.0f), sway %.0f (%.0f); lane on-CPU %.0f%%; clear-pair over budget %.0f/frame (RSX_DLSS_OBJMV_CLEAR_BUDGET=%u)",
 +							ns[osp_pair_nearest] / 1000.0 / fr, n[osp_pair_nearest] / fr, ns[osp_pick_nearest] / 1000.0 / fr, n[osp_pick_nearest] / fr,
-+							ns[osp_exact_ref] / 1000.0 / fr, n[osp_exact_ref] / fr, ns[osp_extract] / 1000.0 / fr, n[osp_extract] / fr, ns[osp_nonaffine] / 1000.0 / fr, n[osp_nonaffine] / fr, ns[osp_predict] / 1000.0 / fr, n[osp_predict] / fr, ns[osp_cpair] / 1000.0 / fr, n[osp_cpair] / fr, ns[osp_unique] / 1000.0 / fr, n[osp_unique] / fr, ns[osp_clear] / 1000.0 / fr, n[osp_clear] / fr, ns[osp_npx] / 1000.0 / fr, n[osp_npx] / fr, ns[osp_sway] / 1000.0 / fr, n[osp_sway] / fr, [] { const u64 c = g_osp.job_cyc.exchange(0), t = g_osp.job_tsc.exchange(0); return t ? 100.0 * c / t : 0.0; }());
++							ns[osp_exact_ref] / 1000.0 / fr, n[osp_exact_ref] / fr, ns[osp_extract] / 1000.0 / fr, n[osp_extract] / fr, ns[osp_nonaffine] / 1000.0 / fr, n[osp_nonaffine] / fr, ns[osp_predict] / 1000.0 / fr, n[osp_predict] / fr, ns[osp_cpair] / 1000.0 / fr, n[osp_cpair] / fr, ns[osp_unique] / 1000.0 / fr, n[osp_unique] / fr, ns[osp_clear] / 1000.0 / fr, n[osp_clear] / fr, ns[osp_npx] / 1000.0 / fr, n[osp_npx] / fr, ns[osp_sway] / 1000.0 / fr, n[osp_sway] / fr, [] { const u64 c = g_osp.job_cyc.exchange(0), t = g_osp.job_tsc.exchange(0); return t ? 100.0 * c / t : 0.0; }(), g_clear_over.exchange(0) / fr, om_clear_budget());
 +						if (r2cfg().om_cache)
 +						{
 +							auto& c = g_omc;
