@@ -15939,7 +15939,7 @@ index 439cd37..81ddd8a 100644
  	decompiler.device_props.has_low_precision_rounding = vk::is_NVIDIA(vk::get_driver_vendor());
  	decompiler.Task();
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.cpp b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
-index b101a27..31a9e09 100644
+index b101a27..c67d49f 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 @@ -5,6 +5,7 @@
@@ -17860,7 +17860,7 @@ index b101a27..31a9e09 100644
  	return true;
  }
  
-@@ -2758,20 +3968,39 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
+@@ -2758,20 +3968,77 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
  
  bool VKGSRender::scaled_image_from_memory(const rsx::blit_src_info& src, const rsx::blit_dst_info& dst, bool interpolate)
  {
@@ -17877,9 +17877,46 @@ index b101a27..31a9e09 100644
 +	port_rcpu_scope r2_rc(RC_BLIT); // R2PORT: PORT_RSX_CPU_PROF
 +	rbattr::scope rb_scope(rbattr::c_blit); // R3PORT RSX_RB_ATTRIB
 +	const u64 blit_t0 = port_hitch_t0(); // R2PORT: [spike] blit engine time
++	// R2PORT R2_BLIT_SLOW_US=N (diagnostic, default off; needs PORT_HITCH_LOG=1): "[blit-slow]" for each blit over N us
++	// with what it spent inside (readbacks, texture uploads, submits, hard syncs); 400 lines, 4 per source/destination pair
++	static const u32 s_blit_slow_us = [] { const char* e = std::getenv("R2_BLIT_SLOW_US"); return e && *e ? static_cast<u32>(std::strtoul(e, nullptr, 10)) : 0u; }();
++	const bool blit_slow_on = s_blit_slow_us && !g_port_hitch.off;
++	static constexpr int blit_slow_cat[] = { PH_READBACK, PH_TEX, PH_SUBMIT, PH_HARDSYNC };
++	int64_t blit_slow_acc[4]{};
++	long blit_slow_cnt[4]{};
++	if (blit_slow_on)
++		for (int i = 0; i < 4; ++i)
++		{
++			blit_slow_acc[i] = g_port_hitch.acc[blit_slow_cat[i]];
++			blit_slow_cnt[i] = g_port_hitch.cnt[blit_slow_cat[i]];
++		}
++	const auto blit_slow_log = [&](bool handled)
++	{
++		if (!blit_slow_on || g_port_hitch.tsc_per_ns <= 0.0) return;
++		const double tpus = g_port_hitch.tsc_per_ns * 1000.0;
++		const double us = static_cast<double>(port_hitch_t0() - blit_t0) / tpus;
++		if (us < s_blit_slow_us) return;
++		static u32 s_lines = 0;
++		static std::unordered_map<u64, u32> s_pairs;
++		if (s_lines >= 400 || s_pairs[(static_cast<u64>(src.rsx_address) << 32) | dst.rsx_address]++ >= 4) return;
++		s_lines++;
++		double ms[4];
++		long n[4];
++		for (int i = 0; i < 4; ++i)
++		{
++			ms[i] = static_cast<double>(g_port_hitch.acc[blit_slow_cat[i]] - blit_slow_acc[i]) / tpus / 1000.0;
++			n[i] = g_port_hitch.cnt[blit_slow_cat[i]] - blit_slow_cnt[i];
++		}
++		std::printf("[blit-slow] %.2f ms %s | src 0x%08x fmt %u %ux%u pitch %u (+%u,%u) -> dst 0x%08x fmt %u %ux%u pitch %u clip %ux%u%s filter %s | inside: readback %.2f/%ld tex-upload %.2f/%ld submit %.2f/%ld hard-sync %.2f/%ld\n",
++			us / 1000.0, handled ? "gpu" : "cpu-fallback", src.rsx_address, static_cast<u32>(src.format), src.width, src.height, src.pitch, src.offset_x, src.offset_y,
++			dst.rsx_address, static_cast<u32>(dst.format), dst.width, dst.height, dst.pitch, dst.clip_width, dst.clip_height, dst.swizzled ? " swizzled" : "",
++			interpolate ? "linear" : "nearest", ms[0], n[0], ms[1], n[1], ms[2], n[2], ms[3], n[3]);
++		std::fflush(stdout);
++	};
  	if (res()->texture_cache.blit(src, dst, interpolate, res()->surface_cache, *m_current_command_buffer))
  	{
 +		port_hitch_end(PH_BLIT, blit_t0);
++		blit_slow_log(true);
  		m_samplers_dirty.store(true);
  		m_current_command_buffer->set_flag(vk::command_buffer::cb_has_blit_transfer);
  
@@ -17897,10 +17934,11 @@ index b101a27..31a9e09 100644
  	}
  
 +	port_hitch_end(PH_BLIT, blit_t0);
++	blit_slow_log(false);
  	return false;
  }
  
-@@ -2826,21 +4055,67 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
+@@ -2826,21 +4093,67 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
  	if (data.is_current(m_current_command_buffer))
  		return false;
  
@@ -17968,7 +18006,7 @@ index b101a27..31a9e09 100644
  			flush_command_queue();
  
  			if (m_flush_requests.pending())
-@@ -2852,7 +4127,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
+@@ -2852,7 +4165,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
  			busy_wait();
  		}
  
@@ -18005,7 +18043,7 @@ index b101a27..31a9e09 100644
  
  		// Gather data
  		for (const auto occlusion_id : data.indices)
-@@ -2864,6 +4167,39 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
+@@ -2864,6 +4205,39 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
  				break;
  			}
  		}
@@ -18045,7 +18083,7 @@ index b101a27..31a9e09 100644
  	}
  
  	m_occlusion_query_manager->free_queries(*m_current_command_buffer, data.indices);
-@@ -2974,8 +4310,59 @@ void VKGSRender::on_begin_conditional_rendering(const std::vector<rsx::reports::
+@@ -2974,8 +4348,59 @@ void VKGSRender::on_begin_conditional_rendering(const std::vector<rsx::reports::
  		dst_access = VK_ACCESS_SHADER_READ_BIT;
  	}
  
@@ -18105,7 +18143,7 @@ index b101a27..31a9e09 100644
  		// Accept the first available query handle as the source of truth. No aggregation is required.
  		for (usz i = first; i < last; ++i)
  		{
-@@ -3060,6 +4447,27 @@ void VKGSRender::on_begin_conditional_rendering(const std::vector<rsx::reports::
+@@ -3060,6 +4485,27 @@ void VKGSRender::on_begin_conditional_rendering(const std::vector<rsx::reports::
  		// Sanity check
  		ensure(scratch && dst_offset <= scratch->size());
  
