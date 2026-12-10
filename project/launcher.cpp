@@ -2278,7 +2278,7 @@ static int g_drag = 0;                   // slider being dragged
 // toggles
 enum { TG_INVERT = 1 };
 // buttons
-enum { BT_RESET_CTL = 1, BT_RESET_GFX, BT_FOLDER, BT_LOGS, BT_WEB, BT_CONTROLS_TXT, BT_SAVES, BT_SHOTS, BT_RESET_ALL, BT_REBUILD_SHADERS, BT_REPORT, BT_DECK, BT_HANDHELD,
+enum { BT_RESET_CTL = 1, BT_RESET_GFX, BT_FOLDER, BT_LOGS, BT_WEB, BT_CONTROLS_TXT, BT_SAVES, BT_SHOTS, BT_RESET_ALL, BT_REBUILD_SHADERS, BT_REPORT, BT_DECK, BT_HANDHELD, BT_COMPENDIUM,
        BT_HOME_PLAY = 60, BT_HOME_UPDATE, BT_HOME_SETTINGS };
 // key capture
 static int g_cap_a = -1, g_cap_k = -1;   // action/slot being captured (-2 = mouse release key)
@@ -2745,6 +2745,9 @@ static void layout()
         b1.title = "Open game folder"; b1.help = "Opens the folder the game is installed in.";
         Widget& b2 = add(W_BUTTON, RectF(x + SF(182), y, SF(150), SF(38)), BT_LOGS);
         b2.title = "Open logs"; b2.help = "Opens the log files from the last run.";
+        Widget& bc = add(W_BUTTON, RectF(x + SF(344), y, SF(170), SF(38)), BT_COMPENDIUM);
+        bc.title = "Compendium";
+        bc.help = "Weapons, enemies and intel, read from your own game files by Setup (opens in your web browser).";
         y += SF(50);
         Widget& b3 = add(W_BUTTON, RectF(x, y, SF(170), SF(38)), BT_SAVES);
         b3.title = "Open save folder";
@@ -3801,6 +3804,11 @@ static void click(int i, float x, float y)
         else if (w.id == BT_HANDHELD) handheld_preset();
         else if (w.id == BT_FOLDER) ShellExecuteA(g_hw, "open", g_dir, NULL, NULL, SW_SHOWNORMAL);
         else if (w.id == BT_REPORT) port_report_ui(g_hw);
+        else if (w.id == BT_COMPENDIUM) {
+            const std::string c = path_of("compendium\\index.html");
+            if (GetFileAttributesA(c.c_str()) != INVALID_FILE_ATTRIBUTES) ShellExecuteA(g_hw, "open", c.c_str(), NULL, NULL, SW_SHOWNORMAL);
+            else MessageBoxA(g_hw, "The Compendium is made by Setup from your own game files, after the build.\n\nRun Setup again to make it (the game is not rebuilt when nothing changed).", "Compendium", MB_OK | MB_ICONINFORMATION);
+        }
         else if (w.id == BT_LOGS) { CreateDirectoryA(path_of("logs").c_str(), NULL);
                                     ShellExecuteA(g_hw, "open", path_of("logs").c_str(), NULL, NULL, SW_SHOWNORMAL); }
         else if (w.id == BT_CONTROLS_TXT) { ctl_save(); ShellExecuteA(g_hw, "open", "notepad.exe", path_of("controls.txt").c_str(), NULL, SW_SHOWNORMAL); }

@@ -48,3 +48,9 @@ Install problems (SmartScreen, antivirus, memory, downloads) are in [INSTALL.md]
 - **Changing Frame Generation in-game** takes effect the next time the game starts (the menu row is marked so); nothing changes mid-game. The doubled sound and constant static reported after changing it in 0.2.0 came from the PC menu pausing the game, not from Frame Generation, and are fixed since 0.3.0 (`PORT_AUDIO_PAUSE_FREEZE`, `PORT_AUDIO_FOCUS_REPRIME`). If you still hear it, please report it with `logs\run.log`.
 - Exclusive fullscreen can give black F12 screenshots. Use borderless.
 - Some streaming sound/dialogue files that the EU disc doesn't have show "open FAIL" lines in the log. That's harmless.
+
+## What is the Compendium?
+
+Setup reads the game's own weapon, enemy and intel entries (text, pictures and stat sheets) from your copy of the game and makes a local page, `compendium\index.html`. The launcher's **Compendium** button (under *Folders*) opens it in your web browser; it has a search box. Nothing is downloaded or shipped with the port: the page is made on your PC in a few seconds, and only made again when the game files change. To make it by hand: `python tools\compendium\build_compendium.py` (`--force` makes it again).
+
+Resistance 2: weapon cards with their stats per mode (campaign, enemy, multiplayer, co-op), and the campaign and co-op intel. Resistance 2 has no bestiary, so enemies are names only.
