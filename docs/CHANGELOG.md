@@ -111,7 +111,7 @@ detailed notes, so please report anything that looks wrong ([REPORTING.md](REPOR
 - *Modern aiming* option for controllers (not yet tested in game).
 - Key bindings changed in game (F9) no longer revert the next time you press Play (#28).
 - Binding a key in game now moves it instead of leaving it on two actions.
-- Player 2 on keyboard and mouse: mouse look fixed (#49).
+- Player 2 on keyboard and mouse: mouse look fixed.
 - The PC stays awake while you play (can be switched off).
 - Movies play with their bass (subwoofer) channel on 5.1 / 7.1 (#12).
 - Smoother audio limiter: no crackle on loud sounds (#12).
