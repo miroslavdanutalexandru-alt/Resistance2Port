@@ -5649,7 +5649,7 @@ index ded903a..5c95f94 100644
  		/**
  		 * Computes VRAM requirements needed to upload raw vertex streams
 diff --git a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
-index af17bac..33e6ad9 100644
+index af17bac..0f12635 100644
 --- a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 +++ b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 @@ -1,4 +1,5 @@
@@ -5658,7 +5658,7 @@ index af17bac..33e6ad9 100644
  #include "RSXGraphEngine.h"
  
  #include "Emu/RSX/Common/surface_store.h"
-@@ -9,17 +10,231 @@
+@@ -9,17 +10,247 @@
  #include "Emu/RSX/RSXThread.h"
  #include "Emu/RSX/rsx_methods.h"
  #include "Emu/system_config.h"
@@ -5667,6 +5667,8 @@ index af17bac..33e6ad9 100644
 +#include "Emu/RSX/port_r2memo.h" // R2PORT: RSX_AA_VP_GEN_MEMO
 +
 +#include <chrono>
++#include <algorithm>
++#include <unordered_map>
  
  #include "Emu/RSX/NV47/HW/context_accessors.define.h"
  
@@ -5803,27 +5805,51 @@ index af17bac..33e6ad9 100644
 +
 +		struct fp_analysis_entry
 +		{
-+			const void* ptr = nullptr;
 +			program_hash_util::fragment_program_utils::fragment_program_metadata md{};
 +			std::vector<u8> words;
-+			u64 used = 0;
 +		};
-+		constexpr usz fp_analysis_ways = 64;
-+		fp_analysis_entry g_fp_analysis[fp_analysis_ways];
-+		u64 g_fp_analysis_clock = 0;
++		// Was 64 ways scanned linearly (port of R3 8acb09d): R2's heavy scenes switch between ~200 programs a frame
++		// (omc_A_1.log Bay Area: 38 hits vs 178 analyses a frame). Hashed by address, RSX_FP_ANALYSIS_CACHE_MAX entries
++		// (default 4096; emptied when full). Same exact word compare on every hit.
++		struct fp_analysis_slot
++		{
++			fp_analysis_entry v[4];
++			u32 n = 0, next = 0;
++		};
++		std::unordered_map<const void*, fp_analysis_slot> g_fp_analysis;
++
++		// RSX_FP_ANALYSIS_WAYS (1-4, default 1): programs kept per address (R3's 4-way default is a rainbow suspect)
++		u32 fp_analysis_ways()
++		{
++			static const u32 n = []
++			{
++				const char* v = std::getenv("RSX_FP_ANALYSIS_WAYS");
++				return v && *v ? static_cast<u32>(std::clamp(std::atoi(v), 1, 4)) : 1u;
++			}();
++			return n;
++		}
++
++		usz fp_analysis_max()
++		{
++			static const usz n = []
++			{
++				const char* v = std::getenv("RSX_FP_ANALYSIS_CACHE_MAX");
++				const long long r = v && *v ? std::atoll(v) : 4096;
++				return static_cast<usz>(std::clamp<long long>(r, 64, 65536));
++			}();
++			return n;
++		}
 +
 +		bool fp_analysis_lookup(const void* ptr, program_hash_util::fragment_program_utils::fragment_program_metadata& md)
 +		{
-+			for (auto& e : g_fp_analysis)
++			const auto it = g_fp_analysis.find(ptr);
++			if (it == g_fp_analysis.end()) return false;
++			const auto& s = it->second;
++			for (u32 i = 0; i < s.n; ++i)
 +			{
-+				if (e.ptr == ptr)
++				const auto& e = s.v[i];
++				if (r3_fp_words_match(static_cast<const u8*>(ptr), e.words.data(), e.md.program_start_offset, e.words.size()))
 +				{
-+					if (!r3_fp_words_match(static_cast<const u8*>(ptr), e.words.data(), e.md.program_start_offset, e.words.size()))
-+					{
-+						return false;
-+					}
-+
-+					e.used = ++g_fp_analysis_clock;
 +					md = e.md;
 +					return true;
 +				}
@@ -5833,26 +5859,16 @@ index af17bac..33e6ad9 100644
 +
 +		void fp_analysis_store(const void* ptr, const program_hash_util::fragment_program_utils::fragment_program_metadata& md)
 +		{
-+			fp_analysis_entry* slot = &g_fp_analysis[0];
-+			for (auto& e : g_fp_analysis)
++			if (g_fp_analysis.size() >= fp_analysis_max() && !g_fp_analysis.contains(ptr))
 +			{
-+				if (e.ptr == ptr)
-+				{
-+					slot = &e;
-+					break;
-+				}
-+
-+				if (e.used < slot->used)
-+				{
-+					slot = &e;
-+				}
++				g_fp_analysis.clear();
 +			}
-+
++			auto& s = g_fp_analysis[ptr];
++			const u32 w = fp_analysis_ways();
++			auto& e = s.n < w ? s.v[s.n++] : s.v[s.next++ % w];
 +			const usz total = static_cast<usz>(md.program_start_offset) + md.program_ucode_length;
-+			slot->ptr = ptr;
-+			slot->md = md;
-+			slot->words.assign(static_cast<const u8*>(ptr), static_cast<const u8*>(ptr) + total);
-+			slot->used = ++g_fp_analysis_clock;
++			e.md = md;
++			e.words.assign(static_cast<const u8*>(ptr), static_cast<const u8*>(ptr) + total);
 +		}
 +
 +		// R2PORT: the vertex program equivalent. The transform program words (base..base+count, every instruction the
@@ -5890,7 +5906,7 @@ index af17bac..33e6ad9 100644
  	static bool evaluate_programmable_blending_state(rsx::context* ctx, u32& fragment_ctrl)
  	{
  		const bool is_blend_config_dirty = ctx->graphics_state.test(rsx::blend_config_dirty);
-@@ -303,6 +518,12 @@ namespace rsx
+@@ -303,6 +534,12 @@ namespace rsx
  					{
  						depth_buffer_unused = false;
  					}
@@ -5903,7 +5919,7 @@ index af17bac..33e6ad9 100644
  				}
  			}
  
-@@ -316,6 +537,50 @@ namespace rsx
+@@ -316,6 +553,50 @@ namespace rsx
  			fmt::throw_exception("Unknown framebuffer context 0x%x", static_cast<u32>(context));
  		}
  
@@ -5954,7 +5970,7 @@ index af17bac..33e6ad9 100644
  		// Swizzled render does tight packing of bytes
  		bool packed_render = false;
  		u32 minimum_color_pitch = 64u;
-@@ -998,7 +1263,44 @@ namespace rsx
+@@ -998,7 +1279,44 @@ namespace rsx
  		const auto prev_textures_reference_mask = m_ctx->program.fp_metadata.referenced_textures_mask;
  
  		auto data_ptr = vm::base(rsx::get_address(m_ctx, program_offset, program_location));
@@ -6000,7 +6016,7 @@ index af17bac..33e6ad9 100644
  
  		m_ctx->program.fragment_program.data = (static_cast<u8*>(data_ptr) + m_ctx->program.fp_metadata.program_start_offset);
  		m_ctx->program.fragment_program.offset = program_offset + m_ctx->program.fp_metadata.program_start_offset;
-@@ -1006,6 +1308,7 @@ namespace rsx
+@@ -1006,6 +1324,7 @@ namespace rsx
  		m_ctx->program.fragment_program.total_length = m_ctx->program.fp_metadata.program_ucode_length + m_ctx->program.fp_metadata.program_start_offset;
  		m_ctx->program.fragment_program.texture_state.import(m_ctx->program.fp_texture_state, m_ctx->program.fp_metadata.referenced_textures_mask);
  		m_ctx->program.fragment_program.valid = true;
@@ -6008,7 +6024,7 @@ index af17bac..33e6ad9 100644
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.fragment_textures_dirty & m_ctx->program.fp_metadata.referenced_textures_mask)
-@@ -1037,6 +1340,7 @@ namespace rsx
+@@ -1037,6 +1356,7 @@ namespace rsx
  		const u32 transform_program_start = REGS(m_ctx)->transform_program_start();
  		m_ctx->program.vertex_program.data.reserve(512 * 4);
  		m_ctx->program.vertex_program.jump_table.clear();
@@ -6016,7 +6032,7 @@ index af17bac..33e6ad9 100644
  
  		m_ctx->program.vp_metadata = program_hash_util::vertex_program_utils::analyse_vertex_program
  		(
-@@ -1046,6 +1350,8 @@ namespace rsx
+@@ -1046,6 +1366,8 @@ namespace rsx
  		);
  
  		m_ctx->program.vertex_program.texture_state.import(m_ctx->program.vp_texture_state, m_ctx->program.vp_metadata.referenced_textures_mask);
@@ -6025,7 +6041,7 @@ index af17bac..33e6ad9 100644
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.vertex_textures_dirty & m_ctx->program.vp_metadata.referenced_textures_mask)
-@@ -1056,7 +1362,69 @@ namespace rsx
+@@ -1056,7 +1378,69 @@ namespace rsx
  
  	void graph_engine::analyse_current_rsx_pipeline()
  	{
@@ -6096,7 +6112,7 @@ index af17bac..33e6ad9 100644
  
  		if (u32 export_ctrl = get_fragment_program_export_config();
  			(m_ctx->program.fragment_program.ctrl & fs_export_config_mask) != export_ctrl)
-@@ -1069,8 +1437,78 @@ namespace rsx
+@@ -1069,8 +1453,78 @@ namespace rsx
  			m_ctx->graphics_state.set(rsx::pipeline_state::fragment_program_state_dirty);
  		}
  
@@ -6175,7 +6191,7 @@ index af17bac..33e6ad9 100644
  	}
  
  	void graph_engine::get_current_vertex_program(const std::array<std::unique_ptr<rsx::sampled_image_descriptor_base>, rsx::limits::vertex_textures_count>& sampler_descriptors)
-@@ -1148,6 +1586,10 @@ namespace rsx
+@@ -1148,6 +1602,10 @@ namespace rsx
  		m_ctx->program.fragment_program.ctrl &= fs_export_config_mask;
  		m_ctx->program.fragment_program.ctrl |= REGS(m_ctx)->shader_control() & (CELL_GCM_SHADER_CONTROL_32_BITS_EXPORTS | CELL_GCM_SHADER_CONTROL_DEPTH_EXPORT | RSX_SHADER_CONTROL_USES_KIL);
  		m_ctx->program.fragment_program.texcoord_control_mask = REGS(m_ctx)->texcoord_control_mask();
@@ -6186,7 +6202,7 @@ index af17bac..33e6ad9 100644
  		m_ctx->program.fragment_program.two_sided_lighting = REGS(m_ctx)->two_side_light_en();
  		m_ctx->program.fragment_program.mrt_buffers_count = rsx::utility::get_mrt_buffers_count(REGS(m_ctx)->surface_color_target());
  
-@@ -1350,7 +1792,7 @@ namespace rsx
+@@ -1350,7 +1808,7 @@ namespace rsx
  
  				if (sampler_descriptors[i]->is_cyclic_reference &&
  					m_ctx->fb.layout.zeta_address != 0 &&
@@ -6195,7 +6211,7 @@ index af17bac..33e6ad9 100644
  					g_cfg.video.shader_precision != gpu_preset_level::low)
  				{
  					m_ctx->graphics_state |= rsx::zeta_address_is_cyclic;
-@@ -1447,7 +1889,9 @@ namespace rsx
+@@ -1447,7 +1905,9 @@ namespace rsx
  			return false;
  		}
  
@@ -37796,10 +37812,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..a10f3a8
+index 0000000..f5b3bef
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,14068 @@
+@@ -0,0 +1,14090 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -37815,6 +37831,7 @@ index 0000000..a10f3a8
 +
 +#include "stdafx.h"
 +#include "VKR2Upscaler.h"
++#include <emmintrin.h> // om_pal_l1
 +#include "VKR2Hdr.h" // R3 #13: *_HDR_FIX (r2_present_crop)
 +#include "VKR2XeSS.h"
 +#include "VKR2FrameGen.h" // R2PORT frame generation
@@ -38220,7 +38237,7 @@ index 0000000..a10f3a8
 +		// (branch flicker suspect). Costs 2 x N x 7.3 KB of device memory (15 MB at 1024). See scratch\dlss_veg.md.
 +		// r8b: 2048 (30 MB; R3 parity: its grass field took all 1024 slots 331-3262 times per 5 s).
 +		// 0.3.1.1: 3072 (45 MB; the FB16-FB21 frame generation test settings, with RSX_DLSS_OBJMV_DEFORM_WARM).
-+		u32 om_slots = 3072; // RSX_DLSS_OBJMV_SLOTS up to 4096 (61 MB)
++		u32 om_slots = 4096; // RSX_DLSS_OBJMV_SLOTS up to 8192; R2PORT caps raised: was 3072 (61 MB at 4096)
 +		float om_max_motion = 0.1f; // RSX_DLSS_OBJMV_LIMIT: larger per-object motion (screen fraction) = a wrong match
 +		// RSX_DLSS_OBJMV_REPAIR=0: off. A draw paired with last frame's same-key draw by occurrence ordinal whose motion
 +		// disagrees with the camera is first re-paired with another occurrence of that key that agrees with it (rows of
@@ -38315,8 +38332,8 @@ index 0000000..a10f3a8
 +		// neither. Old: skipped -> camera motion only. FB14 Iceland door run: 51 such moving draws per frame (FB15 up to
 +		// 81), the largest camera-only class left (deform fallbacks ~37, no-history 18): doors / foliage ghosting in FG.
 +		bool om_cond = true;
-+		u32 om_deform_mb = 48;
-+		u32 om_deform_max = 768;
++		u32 om_deform_mb = 96; // R2PORT caps raised (12 GB GPU): was 48
++		u32 om_deform_max = 1536; // R2PORT caps raised: was 768
 +		// RSX_DLSS_OBJMV_DEFORM_CARRY=<frames> (default 12; 1 = the old one-frame carry, 0 = off): a draw whose vertex data
 +		// changed within the last n frames keeps its vertex stream copied while unchanged, so its next change finds a
 +		// previous copy (R3 diner 1117: animated meshes paused 2+ frames between updates: "no previous copy" > used).
@@ -38482,7 +38499,7 @@ index 0000000..a10f3a8
 +		// this many render pixels is written as exactly zero (float noise of the per-draw previous-frame evaluation)
 +		float om_deadzone = 0.01f;
 +		// RSX_AA_EVALS (default 2048; 1024 / 640 before, 384 originally): scene draws captured per frame (matrix vote + object motion)
-+		u32 evals_max = 4096; // RSX_AA_EVALS 16..4096 (RSX_AA_EVALS=2048: the previous default; FB3 run.log iceland: draw cap hit in 193 of 1040 frames, the later draws got camera motion only); was 1024 (R3 t2: draw-cap in 239 of 278 frames: later moving draws got camera motion only, the vote saw part of the frame); 640 before: R2 jungle intro / R3 battles hit it every frame (later draws: no capture, no object motion)
++		u32 evals_max = 8192; // R2PORT caps raised (Bay Area grass: 7,400 scene draws/f); RSX_AA_EVALS 16..8192, was 4096 (RSX_AA_EVALS=2048: the previous default; FB3 run.log iceland: draw cap hit in 193 of 1040 frames, the later draws got camera motion only); was 1024 (R3 t2: draw-cap in 239 of 278 frames: later moving draws got camera motion only, the vote saw part of the frame); 640 before: R2 jungle intro / R3 battles hit it every frame (later draws: no capture, no object motion)
 +		// RSX_AA_VOTE_HOLD=<n> (default 1; 6 before; -1 = old: forever): frames a failed camera vote keeps the last voted
 +		// motion. Beyond that the largest agreeing group is used when its motion is plausible (< RSX_AA_CUT), else no
 +		// motion. A camera held for 6 frames while turning smeared the whole screen.
@@ -38735,7 +38752,7 @@ index 0000000..a10f3a8
 +			r.reset_hitch_ms = std::fmax(pdq_env_float("PORT_DLSS_RESET_HITCH_MS", 250.f), 0.f);
 +			r.reset_cuts = pdq_env_int("PORT_DLSS_RESET_CUTS", 0) != 0;
 +			if (const char* e = std::getenv("RSX_DLSS_OBJMV_MAX")) r.om_max_replays = static_cast<u32>(std::max(0, std::min(384, std::atoi(e))));
-+			if (const char* e = std::getenv("RSX_DLSS_OBJMV_SLOTS"); e && *e) r.om_slots = std::atoi(e) > 0 ? static_cast<u32>(std::max(16, std::min(4096, std::atoi(e)))) : 0u;
++			if (const char* e = std::getenv("RSX_DLSS_OBJMV_SLOTS"); e && *e) r.om_slots = std::atoi(e) > 0 ? static_cast<u32>(std::max(16, std::min(8192, std::atoi(e)))) : 0u;
 +			if (const char* e = std::getenv("RSX_DLSS_OBJMV_LIMIT")) r.om_max_motion = std::fmax(static_cast<float>(std::atof(e)), 0.001f);
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_REPAIR")) r.om_repair = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_NEAREST")) r.om_nearest = std::atoi(e) != 0;
@@ -38759,8 +38776,8 @@ index 0000000..a10f3a8
 +		}
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM")) r.om_deform = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_COND"); e && *e) r.om_cond = std::atoi(e) != 0;
-+		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_MB")) r.om_deform_mb = static_cast<u32>(std::max(1, std::min(128, std::atoi(e))));
-+		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_MAX")) r.om_deform_max = static_cast<u32>(std::max(0, std::min(1024, std::atoi(e))));
++		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_MB")) r.om_deform_mb = static_cast<u32>(std::max(1, std::min(256, std::atoi(e))));
++		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_MAX")) r.om_deform_max = static_cast<u32>(std::max(0, std::min(4096, std::atoi(e))));
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_CARRY"); e && *e) r.om_deform_carry = static_cast<u32>(std::max(0, std::min(250, std::atoi(e))));
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_WARM"); e && *e) r.om_deform_warm = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_ID"); e && *e) r.om_deform_id = std::atoi(e) != 0;
@@ -38792,7 +38809,7 @@ index 0000000..a10f3a8
 +		for (const char* name : { "R2_FG_CAM_SANITY", "R3_FG_CAM_SANITY" })
 +			if (const char* e = std::getenv(name); e && *e) { r.cam_sanity = std::clamp(std::atoi(e), 0, 3); break; }
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEADZONE_PX"); e && *e) r.om_deadzone = std::clamp(static_cast<float>(std::atof(e)), 0.f, 1.f);
-+		if (const char* e = std::getenv("RSX_AA_EVALS")) r.evals_max = static_cast<u32>(std::max(16, std::min(4096, std::atoi(e))));
++		if (const char* e = std::getenv("RSX_AA_EVALS")) r.evals_max = static_cast<u32>(std::max(16, std::min(8192, std::atoi(e))));
 +		if (const char* e = std::getenv("RSX_AA_VOTE_HOLD")) r.vote_hold = std::max(-1, std::atoi(e));
 +		if (const char* e = std::getenv("RSX_AA_VOTE_AB_EVERY")) r.vote_ab_every = static_cast<u32>(std::max(0, std::atoi(e)));
 +		if (const char* e = std::getenv("RSX_AA_VOTE_SCREEN")) r.vote_screen = std::fmax(0.f, static_cast<float>(std::atof(e)));
@@ -41133,7 +41150,7 @@ index 0000000..a10f3a8
 +	// Open-addressed u64 -> u32 table, cleared in O(1) by bumping the generation (no allocations)
 +	// RSX_AA_EVALS allows up to 4096 captures per frame: the per-frame key tables stay at <= 50% load (linear probing
 +	// near full cost up to N probes per failed lookup; above N inserts were dropped)
-+	constexpr u32 om_map_n = 8192;
++	constexpr u32 om_map_n = 16384; // RSX_AA_EVALS up to 8192
 +	template <u32 N>
 +	struct flat_map
 +	{
@@ -42742,6 +42759,33 @@ index 0000000..a10f3a8
 +		return true;
 +	}
 +
++	// L1 distance of two bone palettes (the same per-element double math as the scalar loop it replaced; SSE2, two
++	// accumulators, the bound tested every 4 constants: any value >= bound is returned once it reaches bound).
++	// Port of R3 ca9a278 (R3 caps_1.log: the scalar loop was ~60% of the objmv lane job).
++	inline double om_pal_l1(const float* a, const float* b, const u16* pal, usz n, double bound)
++	{
++		const __m128d abs_mask = _mm_castsi128_pd(_mm_set1_epi64x(0x7fffffffffffffffll));
++		__m128d acc0 = _mm_setzero_pd(), acc1 = _mm_setzero_pd();
++		usz i = 0;
++		while (i < n)
++		{
++			const usz end = std::min(n, i + 4);
++			for (; i < end; ++i)
++			{
++				const u32 k = pal[i] * 4u;
++				const __m128 va = _mm_loadu_ps(a + k), vb = _mm_loadu_ps(b + k);
++				const __m128d d0 = _mm_sub_pd(_mm_cvtps_pd(va), _mm_cvtps_pd(vb));
++				const __m128d d1 = _mm_sub_pd(_mm_cvtps_pd(_mm_movehl_ps(va, va)), _mm_cvtps_pd(_mm_movehl_ps(vb, vb)));
++				acc0 = _mm_add_pd(acc0, _mm_and_pd(d0, abs_mask));
++				acc1 = _mm_add_pd(acc1, _mm_and_pd(d1, abs_mask));
++			}
++			const __m128d s = _mm_add_pd(acc0, acc1);
++			const double d = _mm_cvtsd_f64(_mm_add_sd(s, _mm_unpackhi_pd(s, s)));
++			if (d >= bound || i >= n) return d;
++		}
++		return 0;
++	}
++
 +	// RSX_DLSS_OBJMV_PAIR_NEAREST (om_classify, exact-key pairs whose constants changed): re-pairs e with the closest
 +	// previous occurrence of its draw (r2om_pair_nearest, under half the ordinal pair's distance d0). True: identical
 +	// constants, static (camera motion); false: own motion, e.prev possibly re-paired.
@@ -43099,13 +43143,7 @@ index 0000000..a10f3a8
 +					const auto pal_dist = [&](const mvp_entry& q, double bound) -> double
 +					{
 +						const float* qb = st.prev_F.consts.data() + q.const_off;
-+						double d = 0;
-+						for (const u16 k : e.prog->pal)
-+						{
-+							for (u32 j = 0; j < 4; ++j) d += std::fabs(static_cast<double>(a[k * 4 + j]) - qb[k * 4 + j]);
-+							if (d >= bound) break;
-+						}
-+						return d;
++						return om_pal_l1(a, qb, e.prog->pal.data(), e.prog->pal.size(), bound);
 +					};
 +					if (np_clear)
 +					{
@@ -60144,7 +60182,7 @@ index ac91c2e..0036915 100644
 +	}
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKTextureCache.cpp b/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
-index 0ecf55d..53f23c7 100644
+index 0ecf55d..f74bf38 100644
 --- a/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
 @@ -6,6 +6,25 @@
@@ -60429,30 +60467,65 @@ index 0ecf55d..53f23c7 100644
  
  		any_released |= !m_temporary_subresource_cache.empty();
  		for (auto& e : m_temporary_subresource_cache)
-@@ -1596,7 +1708,22 @@ namespace vk
+@@ -1596,18 +1708,51 @@ namespace vk
  			purge_unreleased_sections();
  		}
  
 -		if (m_cached_images.size() > max_cached_image_pool_size ||
+-			m_cached_memory_size > 256 * 0x100000)
+-		{
+-			std::lock_guard lock(m_cached_pool_lock);
+-
+-			const auto new_size = m_cached_images.size() / 2;
+-			for (usz i = new_size; i < m_cached_images.size(); ++i)
++		// R2PORT RSX_TEMP_SUBRES_RECYCLE (default 1; port of R3 8acb09d: at 3x scale the 256 MB cap trimmed ~3.5 images
++		// (85 MB) every frame and ~1.6 a frame were re-created at ~700-900 us each; 0 = upstream: when the pool holds more
++		// than 256 images or 256 MB, the older half is destroyed every frame end). 1 = caps of 1024 images /
++		// RSX_TEMP_SUBRES_POOL_MB (default 1024) MB, trimmed only down to the caps, oldest first. Pool images are reused
++		// exactly as before, only fewer are destroyed; memory pressure still empties the pool.
++		static const bool r2_recycle = [] { const char* e = std::getenv("RSX_TEMP_SUBRES_RECYCLE"); return !(e && *e == '0'); }();
++		static const u64 r2_pool_bytes = [] { const char* e = std::getenv("RSX_TEMP_SUBRES_POOL_MB"); const u64 mb = e && *e ? std::strtoull(e, nullptr, 10) : 1024ull; return std::max<u64>(mb, 256) * 0x100000; }();
++		const usz pool_cap = r2_recycle ? 1024 : max_cached_image_pool_size;
++		const u64 pool_bytes = r2_recycle ? r2_pool_bytes : 256 * 0x100000;
++		auto r2_trim = [&]()
++		{
++			const usz old_size = m_cached_images.size();
++			usz new_size = old_size / 2;
++			if (r2_recycle)
++			{
++				// oldest (back) first, down to both caps
++				u64 bytes = m_cached_memory_size;
++				new_size = old_size;
++				while (new_size && (new_size > pool_cap || bytes > pool_bytes))
++				{
++					bytes -= m_cached_images[--new_size].data->memory->size();
++				}
++			}
++			for (usz i = new_size; i < old_size; ++i)
+ 			{
+ 				m_cached_memory_size -= m_cached_images[i].data->memory->size();
+ 			}
+ 
+ 			m_cached_images.resize(new_size);
++		};
++
 +		if (texpool_lock())
 +		{
 +			std::lock_guard lock(m_cached_pool_lock);
-+			if (m_cached_images.size() > max_cached_image_pool_size ||
-+				m_cached_memory_size > 256 * 0x100000)
++			if (m_cached_images.size() > pool_cap ||
++				m_cached_memory_size > pool_bytes)
 +			{
-+				const auto new_size = m_cached_images.size() / 2;
-+				for (usz i = new_size; i < m_cached_images.size(); ++i)
-+				{
-+					m_cached_memory_size -= m_cached_images[i].data->memory->size();
-+				}
-+
-+				m_cached_images.resize(new_size);
++				r2_trim();
 +			}
 +		}
-+		else if (m_cached_images.size() > max_cached_image_pool_size ||
- 			m_cached_memory_size > 256 * 0x100000)
- 		{
- 			std::lock_guard lock(m_cached_pool_lock);
++		else if (m_cached_images.size() > pool_cap ||
++			m_cached_memory_size > pool_bytes)
++		{
++			std::lock_guard lock(m_cached_pool_lock);
++			r2_trim();
+ 		}
+ 
+ 		baseclass::on_frame_end();
 diff --git a/rpcs3/Emu/RSX/VK/VKTextureCache.h b/rpcs3/Emu/RSX/VK/VKTextureCache.h
 index 597de75..2cf9023 100644
 --- a/rpcs3/Emu/RSX/VK/VKTextureCache.h
