@@ -1570,9 +1570,6 @@ static void register_input_options()
                "Vertical mouse speed compared to horizontal.",
                "PAD_MOUSE_SENS_Y", { {"Same as horizontal", ""}, {"50%", "0.5"}, {"75%", "0.75"}, {"125%", "1.25"},
                                      {"150%", "1.5"}, {"200%", "2"} }, 0);
-    add_option(SEC_INPUT, "adssens", "Aiming sensitivity",
-               "Mouse speed while aiming down the sights, compared to normal.",
-               "R2_ADS_SENS", { {"Game default", ""}, {"50%", "0.5"}, {"75%", "0.75"}, {"125%", "1.25"}, {"150%", "1.5"} }, 0);
     add_option(SEC_INPUT, "aimtoggle", "Aim mode",
                "Hold: aim while the button is held. Toggle: press once to aim, again to stop.",
                "PAD_AIM_TOGGLE", { {"Hold", ""}, {"Toggle", "1"} }, 0);
@@ -1761,10 +1758,14 @@ static const char* const k_gf_title_ids[] = { "BCES00226", nullptr };
 static std::string gf_dir(int* source = nullptr) { return port_gamefiles_effective(g_dir, g_gamefiles, source); }
 static std::string gf_path(const char* rel) { return gf_dir() + "\\" + rel; }
 
+static std::string g_migrated_adssens;   // legacy settings.ini adssens -> controls.txt mouse_ads_sensitivity
+static bool g_ctl_migrated = false;
+
 static void load_settings()
 {
     for (auto& s : g_set) s.sel = s.def;
     g_gamefiles.clear();
+    g_migrated_adssens.clear();
     FILE* f = fopen(path_of("settings.ini").c_str(), "r");
     if (!f) return;
     std::vector<std::string> lines;
@@ -1792,6 +1793,7 @@ static void load_settings()
             v = (char*)(*v && strcmp(v, "0") ? "1" : "0");
         }
         if (!strcmp(line, "gamefiles")) g_gamefiles = port_gamefiles_path_problem(v).empty() ? port_gamefiles_clean(v) : "";
+        if (!strcmp(line, "adssens") && *v) g_migrated_adssens = v;
         for (auto& s : g_set)
             if (!s.hidden && !strcmp(s.key, line))
                 for (size_t i = 0; i < s.choices.size(); i++)
@@ -1905,7 +1907,7 @@ static const int NACT = sizeof g_acts / sizeof g_acts[0];
 static const int NSLOT = 3;            // the file may hold 3; the page shows 2 (a 3rd is kept)
 static const int NSHOW = 2;
 static std::string g_bind[NACT][NSLOT];
-static double g_msens = 1.0; static int g_minv = 0, g_mdirect = 1;
+static double g_msens = 1.0, g_mads = 1.0, g_mzoom = 1.0; static int g_minv = 0, g_mdirect = 1;
 static std::string g_mrelease = "F8";
 static double g_mdeg = 0.05, g_mdz = 0.28, g_msmooth = 0.03;
 static const char* g_padint_opts[][2] = {
@@ -1970,7 +1972,7 @@ static void ctl_defaults()
 {
     for (auto& r : g_bind) for (auto& k : r) k.clear();
     for (auto& d : g_default_binds) { int a = act_named(d[1]); if (a >= 0) bind_add(a, d[0]); }
-    g_msens = 1.0; g_minv = 0; g_mdirect = 1; g_mrelease = "F8"; g_mdeg = 0.05; g_mdz = 0.28; g_msmooth = 0.03;
+    g_msens = 1.0; g_mads = 1.0; g_mzoom = 1.0; g_minv = 0; g_mdirect = 1; g_mrelease = "F8"; g_mdeg = 0.05; g_mdz = 0.28; g_msmooth = 0.03;
     g_padint = 0;
 }
 // rows no other row stands in for: their last key can't be cleared
@@ -2014,9 +2016,21 @@ static unsigned long long ctl_file_stamp()
 static void ctl_load()
 {
     g_ctl_stamp = ctl_file_stamp();
+    g_msens = 1.0; g_mads = 1.0; g_mzoom = 1.0;
+    g_ctl_migrated = false;
     FILE* f = fopen(path_of("controls.txt").c_str(), "r");
-    if (!f) { ctl_defaults(); return; }
+    if (!f) {
+        ctl_defaults();
+        if (!g_migrated_adssens.empty()) {
+            g_mads = atof(g_migrated_adssens.c_str());
+            if (g_mads < 0.05) g_mads = 0.05; if (g_mads > 3.0) g_mads = 3.0;
+            g_ctl_migrated = true;
+            g_migrated_adssens.clear();
+        }
+        return;
+    }
     for (auto& r : g_bind) for (auto& k : r) k.clear();
+    bool have_ads = false;
     char line[256];
     while (fgets(line, sizeof line, f)) {
         char cmt[128] = "";
@@ -2031,6 +2045,8 @@ static void ctl_load()
         char k[64] = "", v[64] = "";
         if (sscanf(line, " %63s", k) != 1 || sscanf(eq + 1, " %63s", v) != 1) continue;
         if (!_stricmp(k, "mouse_sensitivity")) { g_msens = atof(v); continue; }
+        if (!_stricmp(k, "mouse_ads_sensitivity")) { g_mads = atof(v); have_ads = true; continue; }
+        if (!_stricmp(k, "mouse_zoom_slowdown")) { g_mzoom = atof(v); continue; }
         if (!_stricmp(k, "mouse_invert_y")) { g_minv = atoi(v); continue; }
         if (!_stricmp(k, "mouse_look")) { g_mdirect = _stricmp(v, "stick") ? 1 : 0; continue; }
         if (!_stricmp(k, "mouse_release_key")) { g_mrelease = v; continue; }
@@ -2045,7 +2061,11 @@ static void ctl_load()
         if (a >= 0) { for (char* p = k; *p; p++) *p = (char)toupper((unsigned char)*p); bind_add(a, k); }
     }
     fclose(f);
+    if (!have_ads && !g_migrated_adssens.empty()) { g_mads = atof(g_migrated_adssens.c_str()); g_ctl_migrated = true; }
+    g_migrated_adssens.clear();
     if (g_msens < 0.1) g_msens = 0.1; if (g_msens > 4.0) g_msens = 4.0;
+    if (g_mads < 0.05) g_mads = 0.05; if (g_mads > 3.0) g_mads = 3.0;
+    if (g_mzoom < 0.0) g_mzoom = 0.0; if (g_mzoom > 2.0) g_mzoom = 2.0;
 }
 static bool ctl_save()
 {
@@ -2070,6 +2090,8 @@ static bool ctl_save()
                 fprintf(f, "%-10s = %-10s # %s\n", g_bind[a][k].c_str(), g_acts[a].pad, g_acts[a].name);
     fprintf(f, "\n# Mouse\n");
     fprintf(f, "mouse_sensitivity = %.2f\n", g_msens);
+    fprintf(f, "mouse_ads_sensitivity = %.2f\n", g_mads);
+    fprintf(f, "mouse_zoom_slowdown = %.2f   # 0 = same speed as hip-fire, 1 = scale by zoom (default), up to 2\n", g_mzoom);
     fprintf(f, "mouse_invert_y = %d\n", g_minv);
     fprintf(f, "mouse_look = %s        # direct: the mouse turns the camera 1:1 on foot; stick: old stick emulation\n", g_mdirect ? "direct" : "stick");
     fprintf(f, "mouse_degrees_per_count = %.3f   # direct look speed (x mouse_sensitivity, x the game's Look Sensitivity)\n", g_mdeg);
@@ -2251,7 +2273,7 @@ static HWND g_hw;
 enum { DD_SETTING = 1, DD_PADINT, DD_MLOOK };
 static struct { bool open = false; int kind = 0, idx = 0, hot = -1; RectF anchor, list; float item_h = 0; } g_dd;
 // sliders
-enum { SL_FOV = 1, SL_SENS };
+enum { SL_FOV = 1, SL_SENS, SL_ADS_SENS, SL_ZOOM_SENS };
 static int g_drag = 0;                   // slider being dragged
 // toggles
 enum { TG_INVERT = 1 };
@@ -2628,6 +2650,24 @@ static void layout()
             sl.title = row.title; sl.help = row.help; y += SF(ROWH);
         }
         {
+            Widget& row = add(W_ROW, RectF(x - SF(12), y, w + SF(24), SF(ROWH)), -12);
+            row.title = "Aiming sensitivity";
+            row.help = "Mouse speed while aiming down the sights or through a scope, relative to hip-fire "
+                       "(0.05x\xE2\x80\x93" "3.0x, default 1.00x). Applied on top of Zoom slowdown.";
+            deco(D_LABEL, RectF(x, y, w - SF(CTLW) - SF(16), SF(ROWH)), "Aiming sensitivity");
+            Widget& sl = add(W_SLIDER, RectF(x + w - SF(CTLW), y + SF(12), SF(CTLW), SF(ROWH - 24)), SL_ADS_SENS);
+            sl.title = row.title; sl.help = row.help; y += SF(ROWH);
+        }
+        {
+            Widget& row = add(W_ROW, RectF(x - SF(12), y, w + SF(24), SF(ROWH)), -13);
+            row.title = "Zoom slowdown";
+            row.help = "How much aiming / scope zoom slows down mouse movement. "
+                       "0 = same speed as hip-fire, 1 = scale by zoom (default), up to 2.";
+            deco(D_LABEL, RectF(x, y, w - SF(CTLW) - SF(16), SF(ROWH)), "Zoom slowdown");
+            Widget& sl = add(W_SLIDER, RectF(x + w - SF(CTLW), y + SF(12), SF(CTLW), SF(ROWH - 24)), SL_ZOOM_SENS);
+            sl.title = row.title; sl.help = row.help; y += SF(ROWH);
+        }
+        {
             Widget& row = add(W_ROW, RectF(x - SF(12), y, w + SF(24), SF(ROWH)), -3);
             row.title = "Invert vertical look";
             row.help = "Moving the mouse forward looks down. Works on top of the game's own Invert option.";
@@ -2879,11 +2919,23 @@ static void draw_chevron(Graphics& g, float cx, float cy, float sz, const Color&
                       PointF(cx + sz, cy + (up ? sz / 2 : -sz / 2)) };
     g.DrawLines(&p, pts, 3);
 }
-static float slider_frac(int) { return (float)((g_msens - 0.1) / (4.0 - 0.1)); }
-static std::wstring slider_text(int)
+struct SliderSpec { double* val; double lo, hi; const wchar_t* fmt; };
+static SliderSpec slider_spec(int id)
 {
+    if (id == SL_ADS_SENS) return { &g_mads, 0.05, 3.0, L"%.2fx" };
+    if (id == SL_ZOOM_SENS) return { &g_mzoom, 0.0, 2.0, L"%.2f" };
+    return { &g_msens, 0.1, 4.0, L"%.2fx" };
+}
+static float slider_frac(int id)
+{
+    const SliderSpec s = slider_spec(id);
+    return (float)((*s.val - s.lo) / (s.hi - s.lo));
+}
+static std::wstring slider_text(int id)
+{
+    const SliderSpec s = slider_spec(id);
     wchar_t b[64];
-    swprintf(b, 64, L"%.2fx", g_msens);
+    swprintf(b, 64, s.fmt, *s.val);
     return b;
 }
 static std::string key_text(int a, int k)
@@ -3214,11 +3266,14 @@ static int dd_hit(float x, float y)
 
 static void slider_set(int id, float x)
 {
+    const SliderSpec s = slider_spec(id);
     for (const Widget& w : g_w) if (w.t == W_SLIDER && w.id == id) {
         RectF r = wr(w);
         const float tx = r.X + SF(8), tw = r.Width - SF(100);
         float f = (x - tx) / tw; f = std::max(0.0f, std::min(1.0f, f));
-        int st = (int)lround((0.1 + f * 3.9) * 20); g_msens = std::max(2, std::min(80, st)) / 20.0;
+        int st = (int)lround((s.lo + f * (s.hi - s.lo)) * 20);
+        const int lo_st = (int)lround(s.lo * 20), hi_st = (int)lround(s.hi * 20);
+        *s.val = std::max(lo_st, std::min(hi_st, st)) / 20.0;
     }
 }
 static void slider_commit(int) { ctl_save(); }
@@ -3944,6 +3999,8 @@ static int play_headless()
 {
     load_settings();
     save_settings();
+    ctl_load();
+    if (g_ctl_migrated) ctl_save();
     if (!game_files_missing().empty()) return 3;
     SetEnvironmentVariableA("PORT_NOPAUSE", "1");   // run.bat is hidden: never wait for a key
     if (!shaderscan_exe().empty()) scan_thread(NULL);
@@ -4036,7 +4093,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR cmd, int show)
         return 0;
     }
     // test hook: "Launcher.exe --resave" reads settings.ini and writes settings.ini and settings.bat again (no window)
-    if (cmd && strstr(cmd, "--resave")) { load_settings(); return save_settings() ? 0 : 1; }
+    if (cmd && strstr(cmd, "--resave")) { load_settings(); ctl_load(); return (save_settings() && (!g_ctl_migrated || ctl_save())) ? 0 : 1; }
     if (cmd && strstr(cmd, "--play")) return play_headless();
     load_settings();
     // keep settings.bat in step with what the window shows: a settings.bat restored on its own (Saved Games
@@ -4044,6 +4101,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR cmd, int show)
     // settings.bat while the launcher showed Asynchronous) until something was changed
     save_settings();
     ctl_load();
+    if (g_ctl_migrated) ctl_save();
 
     GdiplusStartupInput gsi; GdiplusStartup(&g_gdip, &gsi, NULL);
     g_no_key_art = cmd && strstr(cmd, "--sim-noart");

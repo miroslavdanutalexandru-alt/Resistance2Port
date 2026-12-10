@@ -61,6 +61,11 @@ extern void (*volatile g_port_close_hook)(void* hwnd);
 void cellpad_set_glyph_pref(const char* v);          /* cellPad.c: live R2_PAD_GLYPHS */
 double cellpad_mouse_sens(void);
 void cellpad_set_mouse_sens(double s);
+double cellpad_mouse_ads_sens(void);
+void cellpad_set_mouse_ads_sens(double s);
+double cellpad_mouse_zoom_slowdown(void);
+void cellpad_set_mouse_zoom_slowdown(double s);
+void r2_mouselook_log_opts(void);
 extern uint8_t* vm_base;
 extern volatile int g_port_input_mode;               /* cellPad.c: 0 PS3, 1 keyboard & mouse, 2 Xbox, 3 Nintendo */
 void r2_button_name(const char* pad, int mode, char* out, int n);   /* stubs.cpp */
@@ -104,10 +109,21 @@ static int s_menu_row_top = 0, s_menu_row_h = 1, s_menu_val_x = 0;   /* last pai
 static POINT s_menu_mouse0; static int s_menu_mouse_armed = 0;        /* cursor at open; moved since */
 static void menu_mouse_reset(void) { GetCursorPos(&s_menu_mouse0); s_menu_mouse_armed = 0; }
 struct PcChoice { std::wstring label; std::string value; };
-enum { OPT_FPS, OPT_FSR, OPT_SENS, OPT_FOV, OPT_ASPECT, OPT_PROMPTS, OPT_COUNT };
+enum { OPT_FPS, OPT_FSR, OPT_SENS, OPT_ADS_SENS, OPT_ZOOM_SENS, OPT_FOV, OPT_ASPECT, OPT_PROMPTS, OPT_COUNT };
 struct PcOpt { const wchar_t* title; const wchar_t* help; const char* ini; int restart; std::vector<PcChoice> ch; int sel, run; };
 static PcOpt s_opt[OPT_COUNT];
-static double s_sens = 1.0;
+static double s_sens = 1.0, s_ads_sens = 1.0, s_zoom_sens = 1.0;
+struct PcMouseSlider { int opt; double* val; double lo, hi; const char* key; const char* log_name; const wchar_t* fmt; void (*setter)(double); };
+static const PcMouseSlider k_msliders[] = {
+    { OPT_SENS,      &s_sens,      0.1, 4.0, "mouse_sensitivity",     "mouse sensitivity",  L"\u25C2  %.2fx  \u25B8", cellpad_set_mouse_sens },
+    { OPT_ADS_SENS,  &s_ads_sens,  0.05, 3.0, "mouse_ads_sensitivity", "aiming sensitivity", L"\u25C2  %.2fx  \u25B8", cellpad_set_mouse_ads_sens },
+    { OPT_ZOOM_SENS, &s_zoom_sens, 0.0, 2.0, "mouse_zoom_slowdown",   "zoom slowdown",      L"\u25C2  %.2f  \u25B8",  cellpad_set_mouse_zoom_slowdown },
+};
+static const PcMouseSlider* mouse_slider(int i)
+{
+    for (const auto& m : k_msliders) if (m.opt == i) return &m;
+    return nullptr;
+}
 static int s_opt_init = 0;
 
 static std::string ltrim(const std::string& s) { size_t i = 0; while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) i++; return s.substr(i); }
@@ -198,6 +214,10 @@ static void opts_init(void)
             { {L"Off (PS3 original)", "0"}, {L"AMD FSR 3.1", "1"}, {L"NVIDIA DLSS", "2"}, {L"Intel XeSS (experimental)", "4"} }, fsr);
     s_sens = cellpad_mouse_sens();
     opt_add(OPT_SENS, L"Mouse sensitivity", L"Also multiplied by the game's own Look Sensitivity option.", NULL, 0, {}, "");
+    s_ads_sens = cellpad_mouse_ads_sens();
+    opt_add(OPT_ADS_SENS, L"Aiming sensitivity", L"Mouse speed while aiming or scoped, relative to hip-fire (on top of Zoom slowdown).", NULL, 0, {}, "");
+    s_zoom_sens = cellpad_mouse_zoom_slowdown();
+    opt_add(OPT_ZOOM_SENS, L"Zoom slowdown", L"How much aiming / scope zoom slows down mouse movement (0 = hip-fire speed, 1 = by zoom, up to 2).", NULL, 0, {}, "");
     std::string fov = env_or("R2_PATCH_FOV_VALUE", "");
     if (fov.empty() && atoi(env_or("R2_PATCH_FOV", "0").c_str()) == 1) fov = "0.7";
     /* the same steps as launcher.cpp "fov" (view width ~ 1/K on the FOV-safe path, r2_patches.cpp) */
@@ -224,11 +244,12 @@ static void fov_live(const std::string& v)
 static void opt_apply(int i)
 {
     PcOpt& o = s_opt[i];
-    if (i == OPT_SENS) {
-        cellpad_set_mouse_sens(s_sens);
-        char l[64]; snprintf(l, sizeof l, "mouse_sensitivity = %.2f", s_sens);
-        file_set("controls.txt", "mouse_sensitivity", l, NULL);
-        fprintf(stderr, "[pcmenu] mouse sensitivity %.2f%c", s_sens, 10);
+    if (const PcMouseSlider* m = mouse_slider(i)) {
+        m->setter(*m->val);
+        char l[64]; snprintf(l, sizeof l, "%s = %.2f", m->key, *m->val);
+        file_set("controls.txt", m->key, l, NULL);
+        fprintf(stderr, "[pcmenu] %s %.2f%c", m->log_name, *m->val, 10);
+        if (i != OPT_SENS) r2_mouselook_log_opts();
         return;
     }
     const std::string v = o.ch[o.sel].value;
@@ -253,12 +274,12 @@ static void opt_apply(int i)
 }
 static void opt_step(int i, int d)
 {
-    if (i == OPT_SENS) {
-        double s = floor(s_sens * 20.0 + 0.5) / 20.0 + d * 0.05;
-        if (s < 0.1) s = 0.1;
-        if (s > 4.0) s = 4.0;
-        if (fabs(s - s_sens) < 1e-9) return;
-        s_sens = s;
+    if (const PcMouseSlider* m = mouse_slider(i)) {
+        double s = floor(*m->val * 20.0 + 0.5) / 20.0 + d * 0.05;
+        if (s < m->lo) s = m->lo;
+        if (s > m->hi) s = m->hi;
+        if (fabs(s - *m->val) < 1e-9) return;
+        *m->val = s;
     } else {
         PcOpt& o = s_opt[i];
         const int n = (int)o.ch.size();
@@ -277,7 +298,7 @@ extern "C" int pcm_opt_find(const char* key)
     opts_init();
     if (!key) return -1;
     if (!strcmp(key, "mouse_sens")) return OPT_SENS;
-    for (int i = 0; i < OPT_COUNT; i++) if (i != OPT_SENS && s_opt[i].ini && !strcmp(s_opt[i].ini, key)) return i;
+    for (int i = 0; i < OPT_COUNT; i++) if (!mouse_slider(i) && s_opt[i].ini && !strcmp(s_opt[i].ini, key)) return i;
     return -1;
 }
 extern "C" int pcm_opt_value(int i, char* out, int n)
@@ -325,7 +346,7 @@ static std::wstring menu_value(int row)
 {
     if (s_menu_page == 0 || row >= OPT_COUNT) return L"";
     wchar_t b[96];
-    if (row == OPT_SENS) swprintf_s(b, L"\u25C2  %.2fx  \u25B8", s_sens);
+    if (const PcMouseSlider* m = mouse_slider(row)) swprintf_s(b, m->fmt, *m->val);
     else {
         const PcOpt& o = s_opt[row];
         swprintf_s(b, L"\u25C2  %s%s  \u25B8", o.ch[o.sel].label.c_str(), o.restart && o.sel != o.run ? L" *" : L"");
