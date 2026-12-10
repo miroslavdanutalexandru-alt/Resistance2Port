@@ -49,7 +49,7 @@ Full controls, gyro aiming, local co-op and online: [docs/CONTROLS.md](docs/CONT
 - Ultrawide, field of view, HDR output, colour-blind filters, sharper shadows and longer detail distances.
 - Raw mouse aiming, key rebinding, controller support with gyro aiming, local split-screen co-op.
 - PC menus in game, screenshots, photo mode, local trophies, Discord status, save backups and RPCS3 save import.
-- Optional **PC remaster** features (off by default): HD texture packs, motion blur, colour grading, headphone 3D audio, full dynamic range, Sixaxis motion, DualSense adaptive triggers, water reflections, soft shadows.
+- Optional **PC remaster** features (off by default): HD texture-pack support (for packs made by modders; none included yet), motion blur, colour grading, headphone 3D audio, full dynamic range, Sixaxis motion, DualSense adaptive triggers, water reflections, soft shadows.
 - **Shared shader list** and **shaderscan** for fewer shader stutters ([docs/SHADERS.md](docs/SHADERS.md)).
 - Mods folder ([docs/MODDING.md](docs/MODDING.md)), built-in benchmark and automatic updates.
 

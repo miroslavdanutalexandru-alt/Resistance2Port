@@ -19,7 +19,7 @@ detailed notes, so please report anything that looks wrong ([REPORTING.md](REPOR
 - **Dark characters fixed.** Soldiers, squad mates and Dr. Malikov's uniform are no longer nearly black.
 - **Smoother Frame Generation.** Less ghosting on the weapon, characters and enemies, no characters vanishing after
   a checkpoint, and a tip when the real frame rate is too low for it.
-- **New PC remaster options, all off by default:** HD texture packs, motion blur, colour grading (LUTs), headphone
+- **New PC remaster options, all off by default:** HD texture-pack support (for modder-made packs; none included yet), motion blur, colour grading (LUTs), headphone
   3D audio, full dynamic range, Sixaxis motion and DualSense adaptive triggers, with an in-game menu and an
   *Original PS3 look* switch.
 - **Fewer crashes and freezes**, including a permanent freeze with some renderer settings and a crash on graphics
@@ -87,7 +87,7 @@ detailed notes, so please report anything that looks wrong ([REPORTING.md](REPOR
 
 ### Remaster options (all optional, off by default)
 
-- **HD texture packs:** loads modder textures from a `textures_hd` folder, in the background.
+- **HD texture-pack support:** loads modder-made textures from a `textures_hd` folder, in the background (no pack is included yet).
 - **Motion blur** (needs DLSS, DLAA or FSR).
 - **Colour grading:** pick a colour look (LUT) from the `luts` folder, with a strength slider.
 - **Headphone 3D audio** through Windows Sonic, Dolby Atmos or DTS.

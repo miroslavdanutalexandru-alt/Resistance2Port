@@ -14,7 +14,7 @@
 - **Water fixed:** new water shader, no more tiles, spikes or streaks, and no caustic flicker with DLSS.
 - **Dark characters fixed:** soldiers, squad mates and Dr. Malikov's uniform look right again.
 - **Smoother Frame Generation:** less ghosting, no vanishing characters after checkpoints.
-- **New remaster options (all off by default):** HD texture packs, motion blur, colour grading, headphone 3D audio, full dynamic range, Sixaxis motion, DualSense adaptive triggers.
+- **New remaster options (all off by default):** HD texture-pack support (for modder-made packs), motion blur, colour grading, headphone 3D audio, full dynamic range, Sixaxis motion, DualSense adaptive triggers.
 - **Fewer crashes and freezes**, and the Holar Tower objective bug (#36) is fixed.
 - **Automatic updates are now on by default**, and a **new launcher look**: a Home page with a big Play button, no debug/test options.
 
