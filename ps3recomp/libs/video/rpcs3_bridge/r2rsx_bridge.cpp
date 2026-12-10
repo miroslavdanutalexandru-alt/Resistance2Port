@@ -858,6 +858,19 @@ namespace
 				dx(r2prof::zc_fence_waits) / fr, dx(r2prof::prog_lookup_ns) / 1000.0 / dr, dx(r2prof::prog_memo_hits) / fr, dx(r2prof::prog_fp_rebind) / fr,
 				dx(r2prof::prog_vp_rebind) / fr,
 				dx(r2prof::prog_vp_ucode) / fr, dx(r2prof::prog_fp_ucode) / fr, dx(r2prof::prog_vp_state) / fr, dx(r2prof::prog_fp_state) / fr);
+			{
+				static const char* const site_names[8] = { "other", "acquire", "REF", "flip-sema", "idle-FIFO", "flip", "exact-sync", "acq-wait" };
+				char sb[640];
+				int n = std::snprintf(sb, sizeof(sb), "[r2rsx-prof]   blocking drains by site /f (ms/f):");
+				for (int s = 0; s < 8; s++)
+				{
+					const double c = dx(static_cast<r2prof::xc>(r2prof::zc_dsite0 + s));
+					if (c > 0 && n > 0 && n < static_cast<int>(sizeof(sb)))
+						n += std::snprintf(sb + n, sizeof(sb) - n, " %s %.2f (%.2f)", site_names[s], c / fr,
+							dx(static_cast<r2prof::xc>(r2prof::zc_dsns0 + s)) / ms);
+				}
+				bp("%s | acquires that kept the queue (R2_ACQ_LABEL_KEEP) %.1f/f\n", sb, dx(r2prof::zc_acq_kept) / fr);
+			}
 			bp("[r2rsx-prof]   FP analyses /f: cached %.1f, run %.1f (RSX_FP_ANALYSIS_CACHE)\n",
 				dx(r2prof::fpa_hits) / fr, dx(r2prof::fpa_runs) / fr);
 
