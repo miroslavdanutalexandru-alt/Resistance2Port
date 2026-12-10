@@ -38136,10 +38136,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..d1ff892
+index 0000000..403dc16
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,14331 @@
+@@ -0,0 +1,14350 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -38541,6 +38541,9 @@ index 0000000..d1ff892
 +		bool caustic_bias = false;
 +		float caustic_value = 1.f;
 +		float caustic_opaque = 0.f;
++		// R2_CAUSTIC_JITTER (default 1 = on; 0 = off): scene draws that sample the caustic texture are exempt from
++		// RSX_FX_UNJITTER; they redraw the jittered floor / walls and, unjittered, flicker under DLSS (depth test vs jitter phase)
++		bool caustic_jit = true;
 +		// R2_FX_MASK_BATCH=1: the effect-mask redraws are queued and recorded together in one side pass (before the next
 +		// depth write, depth clear or pass end) instead of each splitting the scene pass in two. Same coverage. Default 0.
 +		int fx_batch = 0; // R2_FX_MASK_BATCH: 1 = on, 2 = on + flush statistics in the log
@@ -39069,6 +39072,7 @@ index 0000000..d1ff892
 +			unit("PORT_DLSS_BIAS_MASK_ADD_VALUE", r.fx_add_value);
 +			r.fx_dilate = pdq_env_int("PORT_DLSS_BIAS_MASK_DILATE", 1) != 0;
 +			r.caustic_bias = pdq_env_int("R2_CAUSTIC_BIAS", 0) != 0;
++		r.caustic_jit = pdq_env_int("R2_CAUSTIC_JITTER", 1) != 0;
 +			unit("R2_CAUSTIC_BIAS_VALUE", r.caustic_value);
 +			unit("R2_CAUSTIC_BIAS_OPAQUE", r.caustic_opaque);
 +			r.fx_batch = pdq_env_int("R2_FX_MASK_BATCH", 0);
@@ -41616,7 +41620,8 @@ index 0000000..d1ff892
 +		float fx_val = 0.f;            // its mask value (PORT_DLSS_BIAS_MASK_VALUE / _ADD_VALUE)
 +		bool fx_caus = false;          // R2_CAUSTIC_BIAS: the draw samples the caustic texture (MAX-blended value)
 +		bool fx_dw = false;            // R2_CAUSTIC_BIAS: ... and writes depth (the redraw tests LEQUAL / GEQUAL against it)
-+		u32 caus_frame = ~0u, caus_addr = 0; // R2_CAUSTIC_BIAS: this frame's caustic texture address (0: none)
++		u64 caus_jit_keep = 0; // R2_CAUSTIC_JITTER: caustic draws kept jittered
++	u32 caus_frame = ~0u, caus_addr = 0; // R2_CAUSTIC_BIAS: this frame's caustic texture address (0: none)
 +		u64 caus_draws = 0, caus_frames = 0; u32 caus_frame_seen = ~0u;
 +		bool fx_unsupported = false;
 +		u32 fx_draws = 0, fx_skipped = 0, fx_pending = 0; // this frame
@@ -45171,7 +45176,9 @@ index 0000000..d1ff892
 +			st.fx_cur = pdq_is_effect(&d, 0) != 0;
 +			st.fx_val = (r2cfg().fx_add_value >= 0.f && pdq_is_additive(&d)) ? r2cfg().fx_add_value : r2cfg().fx_value;
 +		}
-+		if (r2cfg().caustic_bias && r2cfg().fx_mask && (st.backend == 0 || st.backend == 2) && !st.fx_unsupported &&
++		const bool caus_bias_on = r2cfg().caustic_bias && r2cfg().fx_mask && (st.backend == 0 || st.backend == 2) && !st.fx_unsupported;
++		bool caus_hit = false;
++		if ((caus_bias_on || (r2cfg().caustic_jit && r2cfg().fx_unjit)) &&
 +			(rt_addr == st.scene_rt || (st.scene_ds && ds_addr == st.scene_ds)))
 +		{
 +			// R2_CAUSTIC_BIAS: the caustic projector's texture descriptor (S + 0x288: RSX local offset, S + 0x2a0: 256x256),
@@ -45193,6 +45200,8 @@ index 0000000..d1ff892
 +					if (!(mask & 1) || !regs->fragment_textures[i].enabled()) continue;
 +					const auto& t = regs->fragment_textures[i];
 +					if (rsx::get_address(m_ctx, t.offset(), t.location()) != st.caus_addr) continue;
++					caus_hit = true;
++					if (!caus_bias_on) break;
 +					// a depth-writing (opaque) caustic draw only with R2_CAUSTIC_BIAS_OPAQUE > 0 (its redraw tests LEQUAL / GEQUAL)
 +					const float v = dwrite ? r2cfg().caustic_opaque : r2cfg().caustic_value;
 +					if (v <= 0.f) break;
@@ -45216,6 +45225,16 @@ index 0000000..d1ff892
 +			d.color_write = regs->color_write_enabled(0);
 +			d.depth_write = dwrite;
 +			st.fx_unj = pdq_fx_unjitter(&d, r2cfg().fx_unjit) != 0;
++			if (st.fx_unj && caus_hit && r2cfg().caustic_jit)
++			{
++				// R2_CAUSTIC_JITTER: the caustic overlay redraws the jittered floor / walls (additive, depth test LEQUAL).
++				// Unjittered, its depth is half a jitter step off the jittered depth buffer, so the test passes or fails
++				// with the jitter phase over sloped surfaces: the pattern flickers under DLSS. It keeps the scene jitter.
++				st.fx_unj = false;
++				if (!st.caus_jit_keep++)
++					r2log("R2_CAUSTIC_JITTER: caustic overlay draws keep the scene jitter (first at f%u: blend %d/%d op %d, depth test %d func %d); RSX_FX_UNJITTER would have drawn them unjittered",
++						st.frame, static_cast<int>(d.src), static_cast<int>(d.dst), static_cast<int>(d.op), dtest ? 1 : 0, static_cast<int>(regs->depth_func()));
++			}
 +		}
 +		st.scene_draws++;
 +		st.ds_ptr = ds;
@@ -49691,9 +49710,9 @@ index 0000000..d1ff892
 +	if (static bool pdq_logged = false; !pdq_logged && (r2cfg().fx_mask || r2cfg().reset_cuts || r2cfg().reset_hitch_ms > 0.f))
 +	{
 +		pdq_logged = true;
-+		r2log("DLSS quality: PORT_DLSS_BIAS_MASK=%d (value %.2f, additive %.2f, dilate %d), R2_CAUSTIC_BIAS=%d (value %.2f, opaque %.2f), RSX_AA_JITTER_TIE=%.4f, PORT_DLSS_RESET_CUTS=%d, PORT_DLSS_RESET_HITCH_MS=%.0f",
++		r2log("DLSS quality: PORT_DLSS_BIAS_MASK=%d (value %.2f, additive %.2f, dilate %d), R2_CAUSTIC_BIAS=%d (value %.2f, opaque %.2f), R2_CAUSTIC_JITTER=%d, RSX_AA_JITTER_TIE=%.4f, PORT_DLSS_RESET_CUTS=%d, PORT_DLSS_RESET_HITCH_MS=%.0f",
 +			r2cfg().fx_mask ? 1 : 0, r2cfg().fx_value, r2cfg().fx_add_value >= 0.f ? r2cfg().fx_add_value : r2cfg().fx_value,
-+			r2cfg().fx_dilate ? 1 : 0, r2cfg().caustic_bias ? 1 : 0, r2cfg().caustic_value, r2cfg().caustic_opaque, r2cfg().jit_tie, r2cfg().reset_cuts ? 1 : 0, r2cfg().reset_hitch_ms);
++			r2cfg().fx_dilate ? 1 : 0, r2cfg().caustic_bias ? 1 : 0, r2cfg().caustic_value, r2cfg().caustic_opaque, r2cfg().caustic_jit ? 1 : 0, r2cfg().jit_tie, r2cfg().reset_cuts ? 1 : 0, r2cfg().reset_hitch_ms);
 +	}
 +	if (!st.prev_valid) st.reset_why |= 8;
 +	if (r2cfg().reset_hitch_ms > 0.f || r2cfg().reset_cuts)
