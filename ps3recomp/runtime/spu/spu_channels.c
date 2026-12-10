@@ -2761,20 +2761,24 @@ static DWORD WINAPI spu_prof_sample_thread(LPVOID unused)
                 DWORD64 leaf = 0; int got = 0, depth_lift = -1; uint32_t ridx = 0;
                 if (GetThreadContext(h, &c)) {
                     got = 1;
-                    for (int d = 0; d < 40 && c.Rip; d++) {
-                        DWORD64 base = 0;
-                        PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &base, NULL);
-                        const DWORD64 start = f ? base + f->BeginAddress : c.Rip;
-                        if (d == 0) leaf = start;
-                        if (f && ntab) {
-                            uint32_t lo = 0, hi = ntab;
-                            while (lo < hi) { uint32_t m = (lo + hi) / 2; if (tab[m].fn < start) lo = m + 1; else hi = m; }
-                            if (lo < ntab && tab[lo].fn == start) { depth_lift = d; ridx = tab[lo].idx; break; }
+                    /* a lane caught mid-prologue or in code without unwind data can leave a garbage
+                     * frame: drop that sample instead of faulting inside RtlVirtualUnwind */
+                    __try {
+                        for (int d = 0; d < 40 && c.Rip; d++) {
+                            DWORD64 base = 0;
+                            PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &base, NULL);
+                            const DWORD64 start = f ? base + f->BeginAddress : c.Rip;
+                            if (d == 0) leaf = start;
+                            if (f && ntab) {
+                                uint32_t lo = 0, hi = ntab;
+                                while (lo < hi) { uint32_t m = (lo + hi) / 2; if (tab[m].fn < start) lo = m + 1; else hi = m; }
+                                if (lo < ntab && tab[lo].fn == start) { depth_lift = d; ridx = tab[lo].idx; break; }
+                            }
+                            if (!f) { if (d) break; c.Rip = *(DWORD64*)c.Rsp; c.Rsp += 8; continue; }
+                            PVOID hd; DWORD64 ef;
+                            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, f, &c, &hd, &ef, NULL);
                         }
-                        if (!f) { if (d) break; c.Rip = *(DWORD64*)c.Rsp; c.Rsp += 8; continue; }
-                        PVOID hd; DWORD64 ef;
-                        RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, f, &c, &hd, &ef, NULL);
-                    }
+                    } __except (EXCEPTION_EXECUTE_HANDLER) { got = 0; }
                 }
                 ResumeThread(h);
                 if (!got) continue;
