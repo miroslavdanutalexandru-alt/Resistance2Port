@@ -213,6 +213,14 @@ static void register_options()
                "Draws shadows at a higher resolution for sharper, steadier edges. Costs GPU time and video "
                "memory.",
                "RSX_SHADOW_SCALE", { {"Original", ""}, {"2x", "2"}, {"4x", "4"} }, 0, {}, "rpcs3");
+    // VKPresent.cpp (patch) VKGSRender::r2_dynres_tick: render scale follows the GPU load against the Frame rate setting
+    add_option(SEC_RENDER_QUALITY, "dynres", "Dynamic resolution  (experimental)",
+               "Lowers the render resolution in heavy scenes to hold your Frame rate setting, and raises it "
+               "again when the GPU has room. Each change causes a short hitch.",
+               "RSX_DYN_RES", { {"Off", ""}, {"On", "2"} }, 0, {}, "rpcs3");
+    add_option(SEC_RENDER_QUALITY, "dynresfloor", "Dynamic resolution: lowest",
+               "How far Dynamic resolution may go below your Render resolution.",
+               "RSX_DYN_RES_FLOOR", { {"50%", "0.5"}, {"67%", "0.67"}, {"75%", "0.75"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "fxfullres", "Effects resolution",
                "Draws smoke, particles and glow at full resolution instead of half or quarter. Sharper "
                "effects, costs GPU time.",

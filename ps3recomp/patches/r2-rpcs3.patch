@@ -18339,7 +18339,7 @@ index b101a27..fcfe05c 100644
  		{
  			// Fast path should have been caught above
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.h b/rpcs3/Emu/RSX/VK/VKGSRender.h
-index 07a6b7d..49c4ebb 100644
+index 07a6b7d..31c3650 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.h
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.h
 @@ -23,6 +23,8 @@
@@ -18560,7 +18560,15 @@ index 07a6b7d..49c4ebb 100644
  	void set_viewport();
  	void set_scissor();
  	void bind_viewport();
-@@ -337,6 +487,7 @@ protected:
+@@ -329,6 +479,7 @@ protected:
+ 	void on_release_context_resources(rsx::context* ctx) override;
+ 	bool present_frame(const rsx::display_flip_info_t& info) override;
+ 	void post_present() override;
++	bool r2_dynres_tick(); // RSX_DYN_RES (VKPresent.cpp, ported from R3): true = g_cfg's render scale was just changed
+ 
+ 	bool on_renderctl(u32 request_code, void* args) override;
+ 
+@@ -337,6 +488,7 @@ protected:
  	void notify_tile_unbound(u32 tile) override;
  
  	bool on_access_violation(rsx::context* ctx, u32 address, bool is_writing) override;
@@ -20308,7 +20316,7 @@ index c9bed75..2a9aa6b 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..665a822 100644
+index 4afff84..bfdfb8e 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,13 @@
@@ -20737,7 +20745,7 @@ index 4afff84..665a822 100644
  	}
  	else if (image_to_flip->format() != expected_format)
  	{
-@@ -429,17 +671,51 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -429,17 +671,65 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  		}
  	}
  
@@ -20757,6 +20765,20 @@ index 4afff84..665a822 100644
 +	if (!game_flip) return true;
 +	while (IsIconic(h) && !Emu.IsStopped()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
 +	return false;
++}
++
++// RSX_DYN_RES_HOLD=<n> (default 2, 0 = off; ported from R3): flips not shown after a dynamic-resolution switch
++static std::atomic<int> s_r2_dynres_hold{0};
++static int r2_dynres_hold_frames()
++{
++	static const int n = [] { const char* e = std::getenv("RSX_DYN_RES_HOLD"); return e && *e ? std::clamp(std::atoi(e), 0, 8) : 2; }();
++	return n;
++}
++static bool r2_dynres_hold_take()
++{
++	int v = s_r2_dynres_hold.load(std::memory_order_relaxed);
++	while (v > 0 && !s_r2_dynres_hold.compare_exchange_weak(v, v - 1, std::memory_order_relaxed)) {}
++	return v > 0;
 +}
 +
  bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
@@ -20789,7 +20811,7 @@ index 4afff84..665a822 100644
  	if (!info.emu_flip)
  	{
  		// Native UI flips are requested from the local task. Submit outstanding work first.
-@@ -456,6 +732,11 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -456,6 +746,11 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -20801,7 +20823,7 @@ index 4afff84..665a822 100644
  	if (m_vsync_mode != g_cfg.video.vsync)
  	{
  		swapchain_unavailable = true;
-@@ -484,9 +765,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -484,9 +779,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -20819,7 +20841,26 @@ index 4afff84..665a822 100644
  
  	if (m_current_frame == &m_aux_frame_context)
  	{
-@@ -566,6 +853,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -512,6 +813,18 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+ 		frame_context_cleanup(m_current_frame);
+ 	}
+ 
++	if (info.emu_flip && r2_dynres_hold_take())
++	{
++		// RSX_DYN_RES (ported from R3): a frame drawn right after a render-scale switch (post_present) is not shown, the
++		// screen keeps the last good one (the swapchain-unavailable mini-flip below)
++		m_current_frame->swap_command_buffer = m_current_command_buffer;
++		flush_command_queue(true);
++		vk::advance_frame_counter();
++		frame_context_cleanup(m_current_frame);
++		m_frame->flip(m_context);
++		return false;
++	}
++
+ 	if (info.skip_frame || swapchain_unavailable)
+ 	{
+ 		if (!info.skip_frame)
+@@ -566,6 +879,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (res() && info.buffer < m_ctx->display_buffers_count && buffer_width && buffer_height)
  	{
@@ -20827,7 +20868,7 @@ index 4afff84..665a822 100644
  		vk::present_surface_info present_info
  		{
  			.address = rsx::get_address(m_ctx, display_buffer.offset, CELL_GCM_LOCATION_LOCAL),
-@@ -605,14 +893,19 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -605,14 +919,19 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (info.emu_flip)
  	{
@@ -20847,7 +20888,7 @@ index 4afff84..665a822 100644
  	while (VkResult status = m_swapchain->acquire_next_swapchain_image(m_current_frame->acquire_signal_semaphore, timeout, &m_current_frame->present_image))
  	{
  		switch (status)
-@@ -633,7 +926,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -633,7 +952,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  			continue;
  		}
  		case VK_SUBOPTIMAL_KHR:
@@ -20857,7 +20898,7 @@ index 4afff84..665a822 100644
  			break;
  		case VK_ERROR_OUT_OF_DATE_KHR:
  			rsx_log.warning("vkAcquireNextImageKHR failed with VK_ERROR_OUT_OF_DATE_KHR. Flip request ignored until surface is recreated.");
-@@ -646,7 +940,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -646,7 +966,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				return false;
  		}
  
@@ -20866,7 +20907,7 @@ index 4afff84..665a822 100644
  		{
  			// Image is valid, new swapchain will be generated later
  			break;
-@@ -655,6 +949,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -655,6 +975,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	// Confirm that the driver did not silently fail
  	ensure(m_current_frame->present_image != umax);
@@ -20875,7 +20916,7 @@ index 4afff84..665a822 100644
  
  	// Calculate output dimensions. Done after swapchain acquisition in case it was recreated.
  	areai aspect_ratio;
-@@ -847,9 +1143,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -847,9 +1169,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	{
  		const bool use_full_rgb_range_output = g_cfg.video.full_rgb_range_output.get();
  
@@ -20894,7 +20935,7 @@ index 4afff84..665a822 100644
  			if (image_to_flip2) calibration_src.push_back(image_to_flip2);
  
  			if (m_output_scaling == output_scaling_mode::fsr && !avconfig.stereo_enabled) // 3D will be implemented later
-@@ -890,11 +1193,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -890,11 +1219,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		else
  		{
  			// Do raw transfer here as there is no image object associated with textures owned by the driver (TODO)
@@ -20911,7 +20952,7 @@ index 4afff84..665a822 100644
  			rgn.dstOffsets[0] = { aspect_ratio.x1, aspect_ratio.y1, 0 };
  			rgn.dstOffsets[1] = { aspect_ratio.x2, aspect_ratio.y2, 1 };
  
-@@ -904,10 +1211,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -904,10 +1237,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				target_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
  			}
  
@@ -20925,7 +20966,7 @@ index 4afff84..665a822 100644
  	if (g_cfg.video.debug_overlay || has_overlay)
  	{
  		if (target_layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-@@ -997,6 +1306,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -997,6 +1332,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		direct_fbo->release();
  	}
  
@@ -20934,6 +20975,244 @@ index 4afff84..665a822 100644
  	if (target_layout != present_layout)
  	{
  		vk::change_image_layout(*m_current_command_buffer, target_image, target_layout, present_layout, subresource_range);
+@@ -1010,8 +1347,209 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+ 	return true;
+ }
+ 
++namespace vk
++{
++	bool r2aa_dynres_busy();                                              // VKR2Upscaler.cpp
++	void r2aa_dynres_changed(const rsx::surface_scaling_config_t& cfg);   // VKR2Upscaler.cpp
++	bool r2gx_scale_override_active();                                    // VKR2Gfx.cpp
++	u32 r2gx_fx_dyn_pct();                                                // VKR2Gfx.cpp
++	void r2gx_fx_dyn_set(u32 pct);
++}
++
++// RSX_DYN_RES=1 (ported from R3; default off; =2: also steps down when GPU time alone is over the frame budget): the render scale (RSX_RES_SCALE, g_cfg resolution_scale_percent) follows the GPU
++// load. Signal: GPU busy time per presented frame = the union of the primary command buffers' GPU timestamp spans
++// (port_gputime.h, always on with RSX_DYN_RES; read without waiting once their fences retire), over windows of ~1.5 s.
++// GPU bound = the GPU is busy >= 85% of the frame time, above 90% of the frame budget (1000 / the frame-rate setting) and
++// the frame rate is under 95% of the setting; a CPU-bound rsx::thread leaves the GPU idle between buffers and never
++// counts. Two GPU-bound windows in a row step the scale down one level (50% steps from the configured scale down to
++// RSX_DYN_RES_MIN); clear headroom (busy < 70% of the budget, and < 90% of it scaled by the pixel ratio of the next level
++// up) for 3 windows steps it back up, never above the configured scale. A step up undone within 15 s doubles the windows
++// the next step up needs (up to 32; back to 3 after 60 s without a change). The new value goes into g_cfg here and
++// post_present applies it the way RPCS3 applies a scale change from its menu (surface_cache.sync_scaling_config), only
++// at a flip with no reduced upscaler section and no shadow-map scale override active; every render target is re-created
++// at the new scale (a hitch, plus a DLSS / FSR context re-creation unless the smaller scene fits the old one).
++// RSX_DYN_RES_MIN (default 200): the lowest scale in RSX_RES_SCALE units x 100 (2 or 2.0 = 200).
++// RSX_DYN_RES_FLOOR=<fraction> (launcher's
++// *Dynamic resolution* option) replaces it with a fraction of the configured scale. RSX_DYN_RES_FX (default 1, 0 = off):
++// before the scene scale steps down, the half / quarter-size effect targets drop to 75% then 50% of their scale (two
++// levels at the configured scale; VKR2Gfx.cpp r2gx_bind), and they come back last. Every change is logged to stderr:
++//   [dynres] scale 400 -> 350 (gpu X ms/f, budget Y ms, Z fps)  /  [dynres] effect stage 0 -> 1 (...)
++bool VKGSRender::r2_dynres_tick()
++{
++	if (!vk::r2_gpu_timer::dynres()) return false;
++	using clock = std::chrono::steady_clock;
++	struct dyn_state
++	{
++		bool init = false, off = false, skip = false;
++		std::vector<u32> levels; // [0] = configured scale, descending
++		std::vector<u32> fx;     // per level: effect targets at this % of their configured scale (RSX_DYN_RES_FX)
++		u32 idx = 0;             // current level
++		u32 pending = 0;         // level index + 1 waiting for a safe flip
++		clock::time_point t0{}, last_change{}, last_up{};
++		u32 frames = 0, down_votes = 0, up_votes = 0, up_need = 3;
++	};
++	static dyn_state s;
++	const auto now = clock::now();
++	if (s.off) return false;
++	if (!s.init)
++	{
++		s.init = true;
++		const u32 max = g_cfg.video.resolution_scale_percent.get();
++		u32 min = 200;
++		if (const char* e = std::getenv("RSX_DYN_RES_MIN"); e && *e)
++		{
++			const double v = std::atof(e);
++			min = static_cast<u32>(v < 10.0 ? v * 100.0 + 0.5 : v + 0.5);
++		}
++		min = std::max(min, 100u);
++		u32 user_min = min;
++		// RSX_DYN_RES_FLOOR=<0.25..0.95> (launcher): the floor as a fraction of the configured scale instead, so the
++		// option works at any render resolution (rounded down to a 25% step, not below 100%; no scene-fit rounding,
++		// the configured scale already has it)
++		double floor_frac = 0.0;
++		if (const char* e = std::getenv("RSX_DYN_RES_FLOOR"); e && *e) floor_frac = std::atof(e);
++		if (floor_frac >= 0.25 && floor_frac <= 0.95)
++		{
++			min = std::max(100u, static_cast<u32>(max * floor_frac) / 25u * 25u);
++			user_min = min;
++		}
++		for (u32 v = max; v > min; v -= std::min(50u, v - min)) s.levels.push_back(v);
++		s.levels.push_back(std::min(min, max));
++		// RSX_DYN_RES_FX (default 1, 0 = off): the effect targets (half / quarter-size post-processing buffers) go first,
++		// to 75% then 50% of their scale at the configured scene scale; the scene scale steps down only after that, and
++		// comes back up first
++		static const bool fx_first = [] { const char* e = std::getenv("RSX_DYN_RES_FX"); return !e || *e != '0'; }();
++		s.fx.assign(s.levels.size(), fx_first ? 50u : 100u);
++		if (fx_first)
++		{
++			s.levels.insert(s.levels.begin(), { max, max });
++			s.fx.insert(s.fx.begin(), { 100u, 75u });
++		}
++		if (s.levels.size() < 2 || !m_r2_gpu_timer.active())
++		{
++			s.off = true;
++			std::fprintf(stderr, "[dynres] off: %s (scale %u%%, floor %u%% from RSX_DYN_RES_MIN / RSX_DYN_RES_FLOOR, %u)\n",
++				m_r2_gpu_timer.active() ? "the floor is not below the configured scale" : "no GPU timestamps on this device", max, min, user_min);
++			return false;
++		}
++		std::string lv;
++		for (usz i = 0; i < s.levels.size(); i++)
++			lv += (lv.empty() ? "" : " ") + std::to_string(s.levels[i]) + (s.fx[i] < 100 ? "/fx" + std::to_string(s.fx[i]) : "");
++		std::fprintf(stderr, "[dynres] on: render scale follows the GPU load, levels %s%% (floor %u; /fxN: effects at N%%)\n", lv.c_str(), user_min);
++		s.t0 = s.last_change = s.last_up = now;
++		m_r2_gpu_timer.take_busy_ns();
++		return false;
++	}
++
++	// moves to level `to`: effect stage now (its targets are re-created at their next bind; the picture is held over the
++	// switch like a scale change); true = the global scale changes too (applied by post_present)
++	const auto set_level = [&](u32 to) -> bool
++	{
++		const u32 from = s.idx;
++		s.idx = to;
++		if (s.fx[to] != s.fx[from])
++		{
++			vk::r2gx_fx_dyn_set(s.fx[to]);
++			if (s.levels[to] == s.levels[from])
++			{
++				s_r2_dynres_hold.store(r2_dynres_hold_frames(), std::memory_order_relaxed);
++				std::fprintf(stderr, "[dynres] effects %u%% -> %u%% of their scale, applied at t=%.3f\n", s.fx[from], s.fx[to],
++					std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
++			}
++		}
++		if (s.levels[to] == s.levels[from]) return false;
++		g_cfg.video.resolution_scale_percent.set(s.levels[to]);
++		return true;
++	};
++
++	if (s.pending)
++	{
++		if (vk::r2aa_dynres_busy() || vk::r2gx_scale_override_active()) return false;
++		const u32 from = s.levels[s.idx];
++		const u32 to = s.pending - 1;
++		s.pending = 0;
++		std::fprintf(stderr, "[dynres] scale %u -> %u applied (deferred to a safe flip)\n", from, s.levels[to]);
++		return set_level(to);
++	}
++
++	s.frames++;
++	const double el = std::chrono::duration<double, std::milli>(now - s.t0).count();
++	if (el < 1500.0) return false;
++	const double busy_ms = m_r2_gpu_timer.take_busy_ns() * 1e-6;
++	const u32 frames = s.frames;
++	s.frames = 0;
++	s.t0 = now;
++	if (s.skip || frames < 10)
++	{
++		// the window with the last switch in it, or a loading stretch with few flips: no vote
++		s.skip = false;
++		s.down_votes = s.up_votes = 0;
++		return false;
++	}
++	if (s.up_need > 3 && now - s.last_change > std::chrono::seconds(60)) s.up_need = 3;
++
++	double target = r2_fps_target();
++	if (!(target > 1.0)) target = 60.0;
++	// with VSync on (FIFO or adaptive) the frame rate cannot pass the refresh (or refresh / frames generated per frame):
++	// a 240 setting on a 144 Hz screen ran at 141 fps and dynres kept stepping down for an unreachable target
++	if (g_cfg.video.vsync != vsync_mode::off)
++	{
++		if (const double hz = pds_hz(); hz > 20.0) target = std::min(target, hz / pds_out_mult());
++	}
++	const double budget = 1000.0 / target;
++	const double gpu = busy_ms / frames;
++	const double wall = el / frames;
++	const double fps = 1000.0 / wall;
++
++	// RSX_DYN_RES=2: the GPU over the budget counts as bound even while rsx::thread is the longer side (R3 perfdyn_1.log heavy
++	// Haven: gpu 24 ms/f at 400% in a ~45 ms CPU frame; the guest's occlusion-report waits then stall rsx::thread for the
++	// GPU, ~7 ms/f of blocking drains, and 60 fps needs the GPU under the budget anyway)
++	static const bool over_mode = [] { const char* e = std::getenv("RSX_DYN_RES"); return e && *e == '2'; }();
++	const bool gpu_bound = (gpu >= 0.85 * wall || (over_mode && gpu > 1.05 * budget)) && gpu > 0.9 * budget && fps < 0.95 * target;
++	bool headroom = false;
++	if (s.idx > 0)
++	{
++		// an effect stage: the effect targets are a small share of the frame's pixels; assume ~15% of the GPU time
++		const double r = s.levels[s.idx - 1] == s.levels[s.idx] ? std::sqrt(1.15) :
++			static_cast<double>(s.levels[s.idx - 1]) / static_cast<double>(s.levels[s.idx]);
++		headroom = gpu < 0.7 * budget && gpu * r * r < 0.9 * budget;
++	}
++	s.down_votes = gpu_bound ? s.down_votes + 1 : 0;
++	s.up_votes = headroom ? s.up_votes + 1 : 0;
++
++	u32 next = s.idx;
++	if (s.down_votes >= 2 && s.idx + 1 < s.levels.size())
++	{
++		next = s.idx + 1;
++		if (now - s.last_up < std::chrono::seconds(15)) s.up_need = std::min(s.up_need * 2, 32u); // the last step up did not hold
++	}
++	else if (s.up_votes >= s.up_need && s.idx > 0)
++	{
++		next = s.idx - 1;
++		s.last_up = now;
++	}
++	if (next == s.idx) return false;
++
++	const bool fx_only = s.levels[next] == s.levels[s.idx];
++	if (!fx_only)
++		std::fprintf(stderr, "[dynres] scale %u -> %u (gpu %.1f ms/f, budget %.1f ms, %.1f fps)\n", s.levels[s.idx], s.levels[next], gpu, budget, fps);
++	else
++		std::fprintf(stderr, "[dynres] effect stage %u -> %u (gpu %.1f ms/f, budget %.1f ms, %.1f fps)\n", s.idx, next, gpu, budget, fps);
++	s.down_votes = s.up_votes = 0;
++	s.last_change = now;
++	s.skip = true;
++	if (!fx_only && (vk::r2aa_dynres_busy() || vk::r2gx_scale_override_active()))
++	{
++		s.pending = next + 1; // applied at the next safe flip
++		return false;
++	}
++	return set_level(next);
++}
++
+ void VKGSRender::post_present()
+ {
++	r2_dynres_tick(); // RSX_DYN_RES: may change g_cfg's scale, applied below
++
+ 	// Data sync
+ 	const rsx::surface_scaling_config_t active_res_scaling_config =
+ 	{
+@@ -1032,6 +1570,27 @@ void VKGSRender::post_present()
+ 		res()->surface_cache.sync_scaling_config(*m_current_command_buffer, active_res_scaling_config);
+ 		RSX(m_ctx)->resolution_scaling_config = active_res_scaling_config;
+ 
++		if (vk::r2_gpu_timer::dynres())
++		{
++			// RSX_DYN_RES: the upscaler's cached full scale / input lock follow, everything scale-dependent is re-bound
++			vk::r2aa_dynres_changed(active_res_scaling_config);
++			s_r2_dynres_hold.store(r2_dynres_hold_frames(), std::memory_order_relaxed);
++			std::fprintf(stderr, "[dynres] applied %u%% at t=%.3f, holding the picture for %d flip(s) (RSX_DYN_RES_HOLD)\n",
++				static_cast<u32>(active_res_scaling_config.scale_percent),
++				std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(), r2_dynres_hold_frames());
++			if (m_draw_fbo)
++			{
++				if (vk::is_renderpass_open(*m_current_command_buffer)) vk::end_renderpass(*m_current_command_buffer);
++				m_draw_fbo->release();
++				m_draw_fbo = nullptr;
++			}
++			m_ctx->graphics_state.set(rsx::rtt_config_dirty);
++			m_ctx->draw_state.dirty.set(rsx::draw_state_t::group::viewport);
++			m_ctx->draw_state.dirty.set(rsx::draw_state_t::group::scissor);
++			m_ctx->draw_state.dirty.set(rsx::draw_state_t::group::vertex_env);
++			m_ctx->draw_state.dirty.set(rsx::draw_state_t::group::fragment_env);
++		}
++
+ 		// Finally reclaim any unused resources
+ 		if (const auto severity = vk::vmm_determine_memory_load_severity();
+ 			severity > rsx::problem_severity::low && res()->surface_cache.handle_memory_pressure(*m_current_command_buffer, severity))
 diff --git a/rpcs3/Emu/RSX/VK/VKProcTable.h b/rpcs3/Emu/RSX/VK/VKProcTable.h
 index 91a9951..cb2136c 100644
 --- a/rpcs3/Emu/RSX/VK/VKProcTable.h
@@ -29286,10 +29565,10 @@ index 0000000..067f435
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..08f0a8f
+index 0000000..9866b67
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3456 @@
+@@ -0,0 +1,3500 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -29357,6 +29636,11 @@ index 0000000..08f0a8f
 +
 +extern std::atomic<unsigned long long> r2_cond_render_skipped; // R2PORT: RSXCoreRenderer.cpp (RSX_DEPTH_DIAG)
 +extern std::atomic<unsigned long long> r2_cond_render_hwpred; // R2PORT: RSXCoreRenderer.cpp (RSX_DEPTH_DIAG)
++
++namespace vk
++{
++	u32 r2gx_fx_dyn_pct(); // below
++}
 +
 +namespace
 +{
@@ -29461,7 +29745,8 @@ index 0000000..08f0a8f
 +			// RSX_DECAL_ZBIAS needs the scene / frame tracking of r2gx_bind even with every other feature off
 +			const bool slope_k = shadow_slope_k() != 1.f; // eager: its startup line prints even when other features set r.any
 +			r.any = r.shadow > 1 || r.shadow_cap > 0 || r.shadow_native || r.fx > 0 || r.hud || r.ssao || r.aa_samples ||
-+				r2gx::decal_bias_steps() > 0.f || slope_k || r.ao_mode == r2cacao::AO_CACAO;
++				r2gx::decal_bias_steps() > 0.f || slope_k || r.ao_mode == r2cacao::AO_CACAO ||
++				vk::r2_gpu_timer::dynres(); // RSX_DYN_RES effect stages: the effect targets are found here
 +			gxlog("ambient occlusion: %s%s%s (R2_AO_MODE)", r.ao_mode == r2cacao::AO_OFF ? "game (none)" : r2cacao::mode_name(r.ao_mode),
 +				r.ao_mode == r2cacao::AO_CACAO ? ", quality " : "", r.ao_mode == r2cacao::AO_CACAO ? r2cacao::quality_name(r.ao_quality) : "");
 +			if (r.shadow_native) gxlog("shadow maps (Z16 depth-only targets) at native 100%% scale (RSX_SHADOW_NATIVE=0: scaled)");
@@ -29504,7 +29789,7 @@ index 0000000..08f0a8f
 +		std::unique_ptr<vk::viewable_image> cz, cn, ca, cb;
 +		u32 c_w = 0, c_h = 0;
 +
-+		u32 logged_shadow = 0, logged_fx = 0;
++		u32 logged_shadow = 0, logged_fx = 0, logged_fx_dyn = 100;
 +
 +		// RSX_DECAL_ZBIAS: the depth-writing quad pre-pass draws of the current frame (frame counted at display binds),
 +		// biased or not, in a hash table by geometry key, with their vertex streams and the transform constants their
@@ -30572,7 +30857,8 @@ index 0000000..08f0a8f
 +	st.cur_w = L.width;
 +	st.cur_h = L.height;
 +
-+	if ((c.fx >= 2 || (fx_smap_all_on() && (c.fx >= 1 || c.aa_samples))) && fx_smap_skip_on() && L.zeta_address && layout_depth_only(L) &&
++	// (RSX_DYN_RES: its effect stages scale the effect targets at any RSX_FX_FULLRES and skip those over shadow maps too)
++	if ((c.fx >= 2 || vk::r2_gpu_timer::dynres() || (fx_smap_all_on() && (c.fx >= 1 || c.aa_samples))) && fx_smap_skip_on() && L.zeta_address && layout_depth_only(L) &&
 +		(L.depth_format == rsx::surface_depth_format2::z16_uint || L.depth_format == rsx::surface_depth_format2::z16_float) &&
 +		L.width && L.height && L.width <= 2048 && L.height <= 2048 &&
 +		// RSX_FX_SMAP_SURF: shadow maps are 1-sample; a colour-less multi-sample Z16 pass is not one (recording it
@@ -30656,13 +30942,39 @@ index 0000000..08f0a8f
 +		}
 +		return;
 +	}
-+	else if (c.fx && color)
++	else if ((c.fx || vk::r2gx_fx_dyn_pct() < 100) && color)
 +	{
 +		const int sw = st.scene_w, sh = st.scene_h, w = L.width, h = L.height;
++		int size = 1; // 2 = half the scene, 4 = a quarter
 +		if (sw && w < sw)
 +		{
-+			if (std::abs(2 * w - sw) <= 4 && std::abs(2 * h - sh) <= 4) k = 2;
-+			else if (c.fx >= 2 && std::abs(4 * w - sw) <= 8 && std::abs(4 * h - sh) <= 8) k = 4;
++			if (std::abs(2 * w - sw) <= 4 && std::abs(2 * h - sh) <= 4) size = 2;
++			else if (std::abs(4 * w - sw) <= 8 && std::abs(4 * h - sh) <= 8) size = 4;
++		}
++		if (size == 2 && c.fx) k = 2;
++		else if (size == 4 && c.fx >= 2) k = 4;
++		// RSX_DYN_RES effect stages (VKPresent.cpp r2_dynres_tick, ported from R3): under GPU load the half / quarter-size
++		// effect targets drop to fx_dyn% of their configured scale (not below 100%, the PS3's) before the scene scale does
++		if (const u32 fxd = vk::r2gx_fx_dyn_pct(); fxd < 100 && size > 1)
++		{
++			const u32 want = std::max(100u, static_cast<u32>(cfg.scale_percent) * static_cast<u32>(k) * fxd / 100u);
++			const u32 dim = std::max<u32>(L.width, L.height);
++			const bool smap = fx_smap_skip_on() && (size == 4 || fx_smap_all_on()) &&
++				(fx_smap_surf_on() ? smap_overlaps_bind(L, L.height, st.frame) != 0 :
++					smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, L.height, st.frame));
++			if (!smap && want < static_cast<u32>(cfg.scale_percent) * k && dim * want / 100 <= 8192 && want != cfg.scale_percent)
++			{
++				const u32 conf = static_cast<u32>(cfg.scale_percent) * k; // cfg is the live config: read before the override
++				r2gx_set_scale(static_cast<u16>(want), 1.f);
++				if (st.logged_fx_dyn != fxd)
++				{
++					st.logged_fx_dyn = fxd;
++					gxlog("effects at %u%% of their scale (dynamic resolution): %ux%u target %u%% instead of %u%%", fxd, L.width, L.height,
++						want, conf);
++				}
++				return;
++			}
++			if (want == cfg.scale_percent) k = 1;
 +		}
 +		if (k == 4 && fx_smap_skip_on() && (fx_smap_surf_on() ? smap_overlaps_bind(L, L.height, st.frame) != 0 :
 +			smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, L.height, st.frame)))
@@ -32746,6 +33058,17 @@ index 0000000..08f0a8f
 +}
 +
 +#include "Emu/RSX/NV47/HW/context_accessors.undef.h"
++
++namespace vk
++{
++	// RSX_DYN_RES (VKGSRender::r2_dynres_tick): a shadow-map scale override is active; its saved scale comes back at
++	// the next bind, so the global scale must not change before that
++	bool r2gx_scale_override_active() { return g_gx.applied; }
++	// RSX_DYN_RES: the effect targets' share of their configured scale (100 = as configured), set at a flip
++	static std::atomic<u32> s_fx_dyn_pct{100};
++	u32 r2gx_fx_dyn_pct() { return s_fx_dyn_pct.load(std::memory_order_relaxed); }
++	void r2gx_fx_dyn_set(u32 pct) { s_fx_dyn_pct.store(pct, std::memory_order_relaxed); }
++}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.h b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
 new file mode 100644
 index 0000000..25aa154
@@ -38136,10 +38459,10 @@ index 0000000..8e3eb43
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..403dc16
+index 0000000..76185e1
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,14350 @@
+@@ -0,0 +1,14371 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -52490,6 +52813,28 @@ index 0000000..403dc16
 +		return true;
 +	}
 +}
++
++namespace vk
++{
++	// RSX_DYN_RES (VKGSRender::r2_dynres_tick, ported from R3): the reduced-scale scene section is active right now (the
++	// global scale must not change: the section restores st.full_cfg when it ends)
++	bool r2aa_dynres_busy() { return g_r2.section; }
++
++	// RSX_DYN_RES: the global render scale changed at a flip (VKGSRender::post_present). A scene window that straddles
++	// the flip restores the new full scale when it ends, and the input lock starts over: it only shrinks on its own, so
++	// after a step up it would crop the scene for ~5 s. The history restarts (the upscaler reuses its context for a
++	// smaller scene at the same ratio, RSX_AA_DYNRES, else it is created at the new size).
++	void r2aa_dynres_changed(const rsx::surface_scaling_config_t& cfg)
++	{
++		auto& st = g_r2;
++		if (st.window) st.full_cfg = cfg;
++		st.lock_w = st.lock_h = 0;
++		st.lock_bigger = 0;
++		st.need_reset = true;
++		st.reset_why |= 4;
++	}
++}
+\ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.h b/rpcs3/Emu/RSX/VK/VKR2Upscaler.h
 new file mode 100644
 index 0000000..d494596
@@ -62630,10 +62975,10 @@ index 0000000..ef24ba2
 +}
 diff --git a/rpcs3/Emu/RSX/VK/port_gputime.h b/rpcs3/Emu/RSX/VK/port_gputime.h
 new file mode 100644
-index 0000000..8c84aa5
+index 0000000..f0a667c
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/port_gputime.h
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,309 @@
 +#pragma once
 +
 +// R2PORT (perf 2026-11-15): RSX_GPU_TIME (default off, 1 = on; log-only diagnostics, like R3's RSX_GPU_TS). GPU execution time of every primary command buffer,
@@ -62787,6 +63132,7 @@ index 0000000..8c84aa5
 +		std::deque<entry> m_pending;
 +		u64 m_last_end = 0;     // RSX_GPU_TIME_UNION: latest end stamp seen (masked ticks)
 +		bool m_have_last = false;
++		double m_dyn_busy_ns = 0.0; // RSX_DYN_RES: GPU busy time (union) since the last take_busy_ns()
 +
 +		// a is at or after b on the (possibly narrower than 64-bit) timestamp counter
 +		bool after(u64 a, u64 b) const { return ((a - b) & m_mask) <= (m_mask >> 1); }
@@ -62815,10 +63161,28 @@ index 0000000..8c84aa5
 +			return on;
 +		}
 +
++		// RSX_DYN_RES=1 / 2 (default off; VKGSRender::r2_dynres_tick in VKPresent.cpp, ported from R3): the render scale
++		// follows the GPU load. Turns the buffer timestamps above on (the [hitch] figures only with RSX_GPU_TIME too).
++		static bool dynres()
++		{
++			static const bool on = [] { const char* e = std::getenv("RSX_DYN_RES"); return e && (*e == '1' || *e == '2') && !e[1]; }();
++			return on;
++		}
++
++		bool active() const { return m_pool != VK_NULL_HANDLE; }
++
++		// RSX_DYN_RES: GPU busy ns (union of the command-buffer spans) retired since the last call
++		double take_busy_ns()
++		{
++			const double v = m_dyn_busy_ns;
++			m_dyn_busy_ns = 0.0;
++			return v;
++		}
++
 +		void init(const vk::render_device& dev)
 +		{
 +			vk::g_port_gpu_pass.init(dev); // PORT: RSX_GPU_PASS_TS / RSX_VRAM_BUDGET_LOG
-+			if (!enabled() || m_pool) return;
++			if ((!enabled() && !dynres()) || m_pool) return;
 +			auto& gpu = const_cast<vk::physical_device&>(dev.gpu());
 +			const u32 bits = gpu.get_queue_properties(dev.get_graphics_queue_family()).timestampValidBits;
 +			const float period = gpu.get_limits().timestampPeriod;
@@ -62830,6 +63194,7 @@ index 0000000..8c84aa5
 +			ci.queryCount = pairs * 2;
 +			if (vkCreateQueryPool(dev, &ci, nullptr, &m_pool) != VK_SUCCESS) { m_pool = VK_NULL_HANDLE; return; }
 +			m_dev = dev;
++			if (!enabled()) return; // RSX_DYN_RES alone: the buffer timestamps only, no [hitch] / upscale / water figures
 +			span.init(dev, period, m_mask);
 +			if (water_diag()) water.init(dev, period, m_mask);
 +		}
@@ -62899,11 +63264,12 @@ index 0000000..8c84aa5
 +				const u64 d = (t1 - t0) & m_mask;
 +				const double ns = static_cast<double>(d) * m_ns_per_tick;
 +				if (!(ns > 0.0 && ns < 1e9)) continue;
-+				port_hitch_add_ns(PH_GPURAW, static_cast<u64>(ns));
-+				if (!union_mode())
++				const bool hitch = enabled();
++				if (hitch) port_hitch_add_ns(PH_GPURAW, static_cast<u64>(ns));
++				if (hitch && !union_mode())
 +				{
 +					port_hitch_add_ns(PH_GPU, static_cast<u64>(ns));
-+					continue;
++					if (!dynres()) continue;
 +				}
 +				// Busy time = union of the intervals. A buffer's TOP_OF_PIPE stamp is taken when the command processor
 +				// reaches it, which can be while the previous buffer is still draining, so per-buffer spans overlap
@@ -62913,7 +63279,8 @@ index 0000000..8c84aa5
 +				if (after(t1, start))
 +				{
 +					const double uns = static_cast<double>((t1 - start) & m_mask) * m_ns_per_tick;
-+					if (uns > 0.0) port_hitch_add_ns(PH_GPU, static_cast<u64>(uns));
++					if (uns > 0.0 && hitch && union_mode()) port_hitch_add_ns(PH_GPU, static_cast<u64>(uns));
++					if (uns > 0.0) m_dyn_busy_ns += uns;
 +				}
 +				if (!m_have_last || after(t1, m_last_end)) m_last_end = t1;
 +				m_have_last = true;

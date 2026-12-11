@@ -5,6 +5,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 
 ## Next release
 
+- **Dynamic resolution in the launcher (experimental, off by default; from Resistance 3)**: Graphics › Resolution › *Dynamic resolution* lowers the render resolution in heavy scenes to hold your *Frame rate* setting and raises it again when the GPU has room; *Dynamic resolution: lowest* sets how far (50 / 67 / 75% of your render resolution). Effects (smoke, glow, post-processing) are lowered first, in two steps, before the scene resolution drops, and the frames right after a switch are not shown, so no garbled frame appears.
 - **Taskbar progress**: while the launcher builds shaders or the HD UI pack, its taskbar button shows the progress too, so you can see it from another window.
 - **Bug reports include launcher settings**: the "Make bug report" zip now also has settings.ini, so I can see every launcher option you picked.
 - **Sound fades when you alt-tab**: when the game mutes in the background it now fades out and back in over 150 ms instead of cutting (`PORT_AUDIO_FADE=0` = old).
