@@ -80,7 +80,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Controls › Aiming and sticks | Sprint button | see *Controllers (SDL3)* in [CONTROLS.md](CONTROLS.md) | `PAD_SPRINT_MODE` |
 | Controls › Aiming and sticks | Extra crosshair | Off, Dot, Cross | `R2_CROSSHAIR` (`dot`/`cross`) |
 | Controls | Keys (two per action), Mouse sensitivity, Aiming sensitivity, Zoom slowdown, Invert vertical look, Mouse aiming (Direct / Classic), Free the mouse cursor key (F8) | | `controls.txt` (environment overrides: `R2_ADS_SENS`, `R2_ZOOM_SENS`) |
-| Controls | Mouse with absolute positioning (pen tablet, Moonlight / RDP) | **On**, Off | `PORT_ABS_MOUSE` (`0` = the old behaviour: absolute packets are dropped instead of turned into motion) |
+| Controls | Mouse with absolute positioning (pen tablet, Moonlight / RDP): no launcher row, set it in `settings.bat` | **On**, Off | `PORT_ABS_MOUSE` (`0` = the old behaviour: absolute packets are dropped instead of turned into motion) |
 | Controls › Aiming and sticks | Vertical mouse sensitivity, Aim mode, Aim assist, Stick deadzone, Stick response curve | see *Launcher settings* below | `PAD_MOUSE_SENS_Y`, `PAD_AIM_TOGGLE`, `PORT_AIM_ASSIST`, `PAD_DEADZONE`, `PAD_CURVE` |
 | Controls › Controller, Gyro | Controller support, Gyro aiming, Gyro sensitivity, Gyro vertical, Gyro turning axis, Gyro calibration, Light bar, Nintendo button layout | see *Controllers (SDL3)* in [CONTROLS.md](CONTROLS.md) | `PAD_BACKEND`, `PAD_GYRO`, `PAD_GYRO_SENS`, `PAD_GYRO_INVERT_Y`, `PAD_GYRO_SPACE`, `PAD_GYRO_CALIBRATE`, `PAD_LIGHTBAR`, `PAD_NINTENDO_SWAP` |
 | Controls › Controller | Pause when the controller disconnects | On, Off | `R2_PAD_DISCONNECT_PAUSE` (`0` = off) |
