@@ -2457,6 +2457,7 @@ static void reload_art();
 #include "launcher_extra.inc"               // PC extras options, Saves & tools page, benchmark
 #include "launcher_cats.inc"                // which options each page lists
 #include "launcher_steam.inc"               // Extras: Add to Steam
+#include "launcher_taskbar.inc"                // shader scan / HD UI pack progress on the taskbar button
 #define SHARE_GAME_TAG "R2"
 #include "launcher_share.inc"               // Extras: settings share code
 
@@ -3639,6 +3640,7 @@ static void scan_finish()
 {
     if (g_scan.thread) { WaitForSingleObject(g_scan.thread, INFINITE); CloseHandle(g_scan.thread); g_scan.thread = NULL; }
     KillTimer(g_hw, 2);
+    taskbar::clear(g_hw);
     g_scan.active = false;
     if (g_scan.kind == SCAN_HDUI_REMOVE) {
         const bool ok = g_scan.exit_code == 0 && !hdui_have_pack();
@@ -3946,7 +3948,9 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
         SetWindowPos(hw, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
         invalidate(); return 0; }
     case WM_TIMER:
-        if (wp == 2) { invalidate(); return 0; }   // shader scan progress animation
+        if (wp == 2) {   // shader scan progress animation, and the taskbar button's bar
+            AcquireSRWLockShared(&g_scan_lock); const unsigned d = g_scan.done, t = g_scan.total; ReleaseSRWLockShared(&g_scan_lock);
+            taskbar::show(hw, d, t); invalidate(); return 0; }
         KillTimer(hw, 1); g_toast.clear(); invalidate(); return 0;
     case WM_MOUSEMOVE: {
         const float x = (float)GET_X_LPARAM(lp), y = (float)GET_Y_LPARAM(lp);
