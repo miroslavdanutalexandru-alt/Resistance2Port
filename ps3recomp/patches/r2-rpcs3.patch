@@ -20316,7 +20316,7 @@ index c9bed75..2a9aa6b 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..bfdfb8e 100644
+index 4afff84..6d8d391 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,13 @@
@@ -20975,7 +20975,7 @@ index 4afff84..bfdfb8e 100644
  	if (target_layout != present_layout)
  	{
  		vk::change_image_layout(*m_current_command_buffer, target_image, target_layout, present_layout, subresource_range);
-@@ -1010,8 +1347,209 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -1010,8 +1347,223 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	return true;
  }
  
@@ -20991,9 +20991,10 @@ index 4afff84..bfdfb8e 100644
 +// RSX_DYN_RES=1 (ported from R3; default off; =2: also steps down when GPU time alone is over the frame budget): the render scale (RSX_RES_SCALE, g_cfg resolution_scale_percent) follows the GPU
 +// load. Signal: GPU busy time per presented frame = the union of the primary command buffers' GPU timestamp spans
 +// (port_gputime.h, always on with RSX_DYN_RES; read without waiting once their fences retire), over windows of ~1.5 s.
-+// GPU bound = the GPU is busy >= 85% of the frame time, above 90% of the frame budget (1000 / the frame-rate setting) and
++// GPU bound = the GPU is busy >= 85% of the frame time, above 90% of the frame budget (1000 / the frame-rate setting, at
++// most the refresh rate and RSX_DYN_RES_MAX_FPS = 72 by default) and
 +// the frame rate is under 95% of the setting; a CPU-bound rsx::thread leaves the GPU idle between buffers and never
-+// counts. Two GPU-bound windows in a row step the scale down one level (50% steps from the configured scale down to
++// counts. Windows with a flip gap over 250 ms (loads, stalls) do not vote. Two GPU-bound windows in a row step the scale down one level (50% steps from the configured scale down to
 +// RSX_DYN_RES_MIN); clear headroom (busy < 70% of the budget, and < 90% of it scaled by the pixel ratio of the next level
 +// up) for 3 windows steps it back up, never above the configured scale. A step up undone within 15 s doubles the windows
 +// the next step up needs (up to 32; back to 3 after 60 s without a change). The new value goes into g_cfg here and
@@ -21017,7 +21018,7 @@ index 4afff84..bfdfb8e 100644
 +		std::vector<u32> fx;     // per level: effect targets at this % of their configured scale (RSX_DYN_RES_FX)
 +		u32 idx = 0;             // current level
 +		u32 pending = 0;         // level index + 1 waiting for a safe flip
-+		clock::time_point t0{}, last_change{}, last_up{};
++		clock::time_point t0{}, last_change{}, last_up{}, prev{};
 +		u32 frames = 0, down_votes = 0, up_votes = 0, up_need = 3;
 +	};
 +	static dyn_state s;
@@ -21068,7 +21069,7 @@ index 4afff84..bfdfb8e 100644
 +		for (usz i = 0; i < s.levels.size(); i++)
 +			lv += (lv.empty() ? "" : " ") + std::to_string(s.levels[i]) + (s.fx[i] < 100 ? "/fx" + std::to_string(s.fx[i]) : "");
 +		std::fprintf(stderr, "[dynres] on: render scale follows the GPU load, levels %s%% (floor %u; /fxN: effects at N%%)\n", lv.c_str(), user_min);
-+		s.t0 = s.last_change = s.last_up = now;
++		s.t0 = s.last_change = s.last_up = s.prev = now;
 +		m_r2_gpu_timer.take_busy_ns();
 +		return false;
 +	}
@@ -21093,6 +21094,11 @@ index 4afff84..bfdfb8e 100644
 +		g_cfg.video.resolution_scale_percent.set(s.levels[to]);
 +		return true;
 +	};
++
++	// a flip gap over 250 ms (a level load, a streaming or shader-compile stall): the window does not vote, so a load's
++	// GPU spike right before a cutscene or a quiet stretch never steps the scale down (as in Resistance: Fall of Man)
++	if (now - s.prev > std::chrono::milliseconds(250)) s.skip = true;
++	s.prev = now;
 +
 +	if (s.pending)
 +	{
@@ -21122,12 +21128,20 @@ index 4afff84..bfdfb8e 100644
 +
 +	double target = r2_fps_target();
 +	if (!(target > 1.0)) target = 60.0;
-+	// with VSync on (FIFO or adaptive) the frame rate cannot pass the refresh (or refresh / frames generated per frame):
-+	// a 240 setting on a 144 Hz screen ran at 141 fps and dynres kept stepping down for an unreachable target
-+	if (g_cfg.video.vsync != vsync_mode::off)
-+	{
-+		if (const double hz = pds_hz(); hz > 20.0) target = std::min(target, hz / pds_out_mult());
-+	}
++	// at most the refresh (or refresh / frames generated per frame): with VSync on the frame rate cannot pass it (a 240
++	// setting on a 144 Hz screen ran at 141 fps and dynres kept stepping down for an unreachable target), and with it off
++	// frames over the refresh are never shown whole, not worth a softer picture
++	if (const double hz = pds_hz(); hz > 20.0) target = std::min(target, hz / pds_out_mult());
++	// RSX_DYN_RES_MAX_FPS (default 72, 0 = no cap): an uncapped 144 / 240 setting would aim for a 7 / 4 ms budget and step
++	// the picture down to the floor at 80-130 fps (R3 log: 400% -> 200% at a 7.0 ms budget); above ~72 fps a sharper
++	// picture is worth more than the extra frames
++	static const double max_fps = [] {
++		const char* e = std::getenv("RSX_DYN_RES_MAX_FPS");
++		if (!e || !*e) return 72.0;
++		const double v = std::atof(e);
++		return v <= 0.0 ? 0.0 : std::max(v, 20.0);
++	}();
++	if (max_fps > 0.0) target = std::min(target, max_fps);
 +	const double budget = 1000.0 / target;
 +	const double gpu = busy_ms / frames;
 +	const double wall = el / frames;
@@ -21185,7 +21199,7 @@ index 4afff84..bfdfb8e 100644
  	// Data sync
  	const rsx::surface_scaling_config_t active_res_scaling_config =
  	{
-@@ -1032,6 +1570,27 @@ void VKGSRender::post_present()
+@@ -1032,6 +1584,27 @@ void VKGSRender::post_present()
  		res()->surface_cache.sync_scaling_config(*m_current_command_buffer, active_res_scaling_config);
  		RSX(m_ctx)->resolution_scaling_config = active_res_scaling_config;
  
