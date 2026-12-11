@@ -377,6 +377,10 @@ static std::string level_pretty(bool discord = false)
     const bool campaign = lv.find("_coop") == std::string::npos && lv.find("multiplayer") == std::string::npos;
     if (discord && lv == "iceland") lv = "Holar, Iceland";
     else if (discord && lv == "chicxulub") lv = "Chicxulub, Mexico";
+    else if (discord && lv == "twin falls") lv = "Twin Falls, Idaho";
+    else if (discord && (lv == "chicago" || lv == "downtown_chicago")) lv = "Chicago, Illinois";
+    else if (discord && lv == "bay area") lv = "San Francisco, California";
+    else if (discord && lv == "bayou") lv = "Bayou, Louisiana";
     else {
         for (auto& c : lv) if (c == '_') c = ' ';
         bool up = true;

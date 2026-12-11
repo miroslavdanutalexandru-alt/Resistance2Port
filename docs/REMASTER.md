@@ -15,7 +15,7 @@ The port plays like the PS3 game by default. The **PC remaster** options add thi
 | Sixaxis motion | `PAD_SIXAXIS` | Uses the controller's motion sensors for the game's tilt / shake prompts. |
 | DualSense adaptive triggers | `PAD_ADAPTIVE_TRIGGERS` | Trigger resistance when firing and aiming (PS5 controller). |
 | **Number keys pick weapons** (new) | `PORT_WEAPON_KEYS` | Key 1 picks the first weapon slot, key 2 the second (Resistance 2 carries two weapons), through the game's own weapon swap. While it's on, whatever `controls.txt` puts on 1 and 2 is unused (by default 1 = grenade type), so give that a new key. See [CONTROLS.md](CONTROLS.md). |
-| Discord status (now with difficulty) | `R2_DISCORD` | Shows the level and the campaign difficulty, e.g. "Chicxulub, Mexico - Hard". |
+| Discord status (now with difficulty) | `R2_DISCORD` | Shows the level and the campaign difficulty, e.g. "Chicxulub, Mexico - Hard". Place names for Holar, Twin Falls, the Bayou, Chicago, San Francisco and Chicxulub; other levels show their folder name. |
 
 ## Looked at, not possible yet
 
