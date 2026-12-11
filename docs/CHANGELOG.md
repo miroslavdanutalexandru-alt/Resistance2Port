@@ -3,6 +3,10 @@
 Short, plain-language list of what changed in each release. The long, technical notes are in
 [RELEASE_HISTORY.md](RELEASE_HISTORY.md); every switch is explained in [SETTINGS.md](SETTINGS.md).
 
+## Next release
+
+- **Add to Steam** (launcher, Extras page): adds the game to your Steam library as a non-Steam game, with the game's own PS3 artwork as the library picture and background, so it starts from Steam, Big Picture or Steam Input. Close Steam first; Steam's list is backed up (`shortcuts.vdf.bak_port`) and is left alone if it can't be read. Windows only (on Linux / Steam Deck add it by hand, see INSTALL).
+
 ## 0.4.1-beta
 
 A small hotfix and extras update.
