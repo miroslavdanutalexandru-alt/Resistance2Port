@@ -29,7 +29,7 @@ static const CatGroup g_cat[] = {
     { P_CONTROLS, "CONTROLLER BUTTONS",            "padmap_*" },
     { P_AUDIO,    "SOUND",                         "volume audio_mono speakers audio_channels audio_buffer" },
     { P_AUDIO,    "IN THE BACKGROUND",             "background padbg" },
-    { P_AUDIO,    "PC REMASTER (OFF = PS3 LOOK)",  "spatial fullrange" },
+    { P_AUDIO,    "PC REMASTER (OFF = PS3 LOOK)",  "spatial fullrange hfcut" },
     { P_UI,       "NOTIFICATIONS",                 "trophytoast trophystyle" },
     { P_UI,       "MOVIES",                        "cutscene_skip cutscene_skip_all skiphint" },
     { P_UI,       "OVERLAYS",                      "overlay ovgraph uiscale benchkey" },
