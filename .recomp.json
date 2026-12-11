@@ -1,0 +1,31 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Resistance 2",
+  "wikidata": "Q2080720",
+  "system": "PS3",
+  "type": "recomp",
+  "original": {
+    "region": "Europe",
+    "revision": "1.00",
+    "serial": "BCES00226"
+  },
+  "project": "Resistance 2 Port",
+  "status": "released",
+  "targets": [
+    "Windows"
+  ],
+  "toolchain": "Ps3recomp",
+  "approach": "Static recompilation of the PPU and SPU code, Vulkan renderer based on RPCS3",
+  "maintainers": [
+    {
+      "name": "miroslavdanutalexandru-alt",
+      "link": "https://github.com/miroslavdanutalexandru-alt"
+    }
+  ],
+  "launchers": [
+    {
+      "path": "recomplauncher.json"
+    }
+  ],
+  "notes": "Beta releases, playable start to finish. You need your own copy of the game (the disc version above, unpatched)."
+}
