@@ -96,6 +96,8 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Audio › Sound | Audio buffer | **Auto** (100 ms; 150 ms under 12 CPU threads), 80, 100, 150, 200 ms | `PORT_AUDIO_BUFFER_MS` |
 | Audio › PC remaster | Headphone 3D audio (remaster) | **Off**, On | `PORT_SPATIAL_AUDIO` (`1`): the 7.1 mix through Windows Spatial Sound (choose Windows Sonic / Dolby Atmos / DTS Headphone:X in Windows); falls back to the normal output |
 | Audio › PC remaster | Full dynamic range (remaster) | **Off**, On | `PORT_AUDIO_FULL_RANGE` (`1`): fixed -6 dB headroom before the port's peak limiter (the game has no compressor), so loud scenes stop pumping; quieter overall |
+| Audio › PC remaster | Soften high sounds (accessibility) | **Off**, Gentle (8 kHz), Strong (5 kHz) | `PORT_AUDIO_HFCUT` (`8000` / `5000`, Hz): accessibility low-pass on the final mix (12 dB per octave above the cutoff) for tinnitus or sensitive hearing; softens hiss, whistles and gunfire crack. At the next start |
+| (no launcher row) | Audio fade on focus loss | **On**, Off | `PORT_AUDIO_FADE` (default on; `0` = old instant cut): when the game mutes in the background (window not focused, pause, quit prompt), the sound fades out over 150 ms and back in when you return, instead of cutting |
 | Interface & Notifications › Overlays | Performance overlay | Off (F3 shows it), On at start, Disabled | `R2_OVERLAY` |
 | Interface & Notifications › Overlays | Frame-time graph, UI scale | **On**, Off / **Auto**, 75 % … 200 % | `PORT_OVERLAY_GRAPH` (`0`), `PORT_UI_SCALE` |
 | Interface & Notifications › Notifications | Trophy notifications | On, Off | `R2_TROPHY_TOAST` |

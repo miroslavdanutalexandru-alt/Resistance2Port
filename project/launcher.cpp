@@ -1460,6 +1460,9 @@ static void register_pc_options()
                "Keeps loud and quiet sounds at their original distance, so explosions don't pump. Overall "
                "volume is lower.",
                "PORT_AUDIO_FULL_RANGE", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "hfcut", "Soften high sounds",
+               "Accessibility, off by default. Softens high sounds (hiss, whistles, glass, gunfire crack) for tinnitus or "
+               "sensitive hearing: everything above the chosen pitch fades out gradually. Applies at the next start.", "PORT_AUDIO_HFCUT", { {"Off", ""}, {"Gentle (8 kHz)", "8000"}, {"Strong (5 kHz)", "5000"} }, 0);
     // cellAudio.c audio_mix_one_block (ps3emu/port_pc_extras.h pcx_audio_apply); also F9 > More PC Options
     add_option(SEC_PC, "volume", "Master volume",
                "Volume of all game sound. Also in game with F9.",
