@@ -6,6 +6,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 ## Next release
 
 - **Taskbar progress**: while the launcher builds shaders or the HD UI pack, its taskbar button shows the progress too, so you can see it from another window.
+- **Bug reports include launcher settings**: the "Make bug report" zip now also has settings.ini, so I can see every launcher option you picked.
 - **Settings share code** (launcher, Extras page): *Copy settings code* puts every option you changed on the clipboard as one line of text, to post for others or use on another PC; *Paste settings code* applies one (only the options in the code change, `settings.ini` is backed up first). Your monitor, language, save and game folders are never included.
 - **Add to Steam** (launcher, Extras page): adds the game to your Steam library as a non-Steam game, with the game's own PS3 artwork as the library picture and background, so it starts from Steam, Big Picture or Steam Input. Close Steam first; Steam's list is backed up (`shortcuts.vdf.bak_port`) and is left alone if it can't be read. Windows only (on Linux / Steam Deck add it by hand, see INSTALL).
 
