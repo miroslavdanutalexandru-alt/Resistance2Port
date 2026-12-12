@@ -25515,10 +25515,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..91fce42
+index 0000000..5ecc4d9
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,3592 @@
+@@ -0,0 +1,3880 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -25559,6 +25559,8 @@ index 0000000..91fce42
 +#include <atomic>
 +#include <memory>
 +#include <mutex>
++#include <condition_variable>
++#include <thread>
 +#include <string>
 +#include <vector>
 +
@@ -25676,6 +25678,7 @@ index 0000000..91fce42
 +		// through grass went 65.8% -> 72.9% of pixels within 1 px (both modes); 1 changes fewer pixels and regresses less.
 +		// FSR 3 keeps the vectors as rendered (its frame interpolation dilates them itself). Default 1 (0.3.1.1; 0 = off).
 +		int mv_dilate = 1;
++		int present_queue = 1; // R2_DLSS_FG_PRESENT_QUEUE (default 1; 0 = old: present on the graphics queue; 2 = also from a thread, experimental), see sl_state::present_q
 +	};
 +
 +	const fg_config& fgcfg()
@@ -25727,6 +25730,7 @@ index 0000000..91fce42
 +			if (const char* e = std::getenv("FG_LOWBASE_NOTICE"); e && *e) r.lowbase_notice = std::atoi(e) != 0;
 +			else r.lowbase_notice = penv_int("FG_LOWBASE_NOTICE", 1) != 0;
 +			if (const char* e = std::getenv("RSX_DLSS_MV_DILATE")) r.mv_dilate = std::clamp(std::atoi(e), 0, 2);
++			r.present_queue = std::clamp(penv_int("DLSS_FG_PRESENT_QUEUE", 1), 0, 2);
 +			if (r.want && (!r.reflex_ids || !r.reflex_sleep))
 +				std::fprintf(stderr, "[fg-vk] DLSS_FG_REFLEX_IDS=%d DLSS_FG_REFLEX_SLEEP=%d\n", r.reflex_ids, r.reflex_sleep ? 1 : 0);
 +			return r;
@@ -25920,6 +25924,13 @@ index 0000000..91fce42
 +		u32 max_mult = 2;          // highest multiplier the GPU/driver allows
 +		bool vsync_ok = false;     // DLSS-G supports FIFO on this system
 +		HWND hwnd = nullptr;
++		// R2_DLSS_FG_PRESENT_QUEUE: presents go to a second graphics queue. DLSS-G blocks the presenting queue until its
++		// paced frame-generation work is done (about half a rendered frame); on RPCS3's only graphics queue that held the
++		// next frame's draws and occlusion reports too (base fps ~2x lower than without generation).
++		VkQueue present_q = VK_NULL_HANDLE;
++		PFN_vkWaitSemaphores p_wait_sems = nullptr;
++		VkSemaphore in_fence = VK_NULL_HANDLE; // DLSSGState::inputsProcessingCompletionFence (timeline)
++		u64 in_value = 0;                      // ... value of the last present's inputs
 +	};
 +	sl_state g_sl;
 +
@@ -26473,8 +26484,37 @@ index 0000000..91fce42
 +
 +		const auto create = reinterpret_cast<PFN_vkCreateDevice>(g_sl.gipa(g_sl.instance, "vkCreateDevice"));
 +		if (!create) return sl_abandon_device(pdev, info, device, true, "Streamline has no vkCreateDevice proxy");
++
++		// R2_DLSS_FG_PRESENT_QUEUE: one more queue in RPCS3's graphics family (queue 0 stays RPCS3's)
++		VkDeviceCreateInfo qci = *info;
++		std::vector<VkDeviceQueueCreateInfo> qs;
++		std::vector<float> qprio;
++		int pq_index = -1;
++		u32 gfam = 0;
++		if (fgcfg().present_queue && info->queueCreateInfoCount && info->pQueueCreateInfos)
++		{
++			gfam = info->pQueueCreateInfos[0].queueFamilyIndex;
++			u32 nfam = 0;
++			vkGetPhysicalDeviceQueueFamilyProperties(pdev, &nfam, nullptr);
++			std::vector<VkQueueFamilyProperties> fams(nfam);
++			if (nfam) vkGetPhysicalDeviceQueueFamilyProperties(pdev, &nfam, fams.data());
++			qs.assign(info->pQueueCreateInfos, info->pQueueCreateInfos + info->queueCreateInfoCount);
++			auto& g = qs[0];
++			if (gfam < nfam && g.queueCount < fams[gfam].queueCount && (fams[gfam].queueFlags & VK_QUEUE_GRAPHICS_BIT) &&
++				vkGetPhysicalDeviceWin32PresentationSupportKHR(pdev, gfam))
++			{
++				qprio.assign(g.pQueuePriorities, g.pQueuePriorities + g.queueCount);
++				qprio.push_back(qprio.empty() ? 1.f : qprio[0]);
++				pq_index = static_cast<int>(g.queueCount);
++				g.queueCount++;
++				g.pQueuePriorities = qprio.data();
++				qci.pQueueCreateInfos = qs.data();
++			}
++			else fglog("frame generation: no spare graphics queue for presenting; presents stay on the graphics queue (slower base frame rate)");
++		}
++
 +		DWORD fault = 0;
-+		const VkResult res = sl_create_device_guarded(create, pdev, info, device, &fault);
++		const VkResult res = sl_create_device_guarded(create, pdev, &qci, device, &fault);
 +		if (fault)
 +		{
 +			char why[160];
@@ -26512,6 +26552,19 @@ index 0000000..91fce42
 +		g_sl.device = *device;
 +		g_sl.pdev = pdev;
 +		g_sl.p_wait_idle = reinterpret_cast<PFN_vkDeviceWaitIdle>(g_sl.gdpa(*device, "vkDeviceWaitIdle"));
++		if (pq_index >= 0)
++		{
++			auto get_q = reinterpret_cast<PFN_vkGetDeviceQueue>(g_sl.gdpa(*device, "vkGetDeviceQueue"));
++			if (!get_q) get_q = vkGetDeviceQueue;
++			get_q(*device, gfam, static_cast<u32>(pq_index), &g_sl.present_q);
++			g_sl.p_wait_sems = reinterpret_cast<PFN_vkWaitSemaphores>(g_sl.gdpa(*device, "vkWaitSemaphores"));
++			if (!g_sl.p_wait_sems) g_sl.p_wait_sems = reinterpret_cast<PFN_vkWaitSemaphores>(vkGetDeviceProcAddr(*device, "vkWaitSemaphores"));
++			if (!g_sl.present_q || !g_sl.p_wait_sems)
++			{
++				g_sl.present_q = VK_NULL_HANDLE;
++				fglog("frame generation: the extra present queue is unavailable; presents stay on the graphics queue");
++			}
++		}
 +		g_sl.fg_supported = true;
 +		g_sl.reflex = true;
 +		if (p.have_state)
@@ -27192,6 +27245,17 @@ index 0000000..91fce42
 +		u32 reflex_limit = ~0u;
 +		u32 hud_frames = 0, frames_on = 0;
 +
++		// R2_DLSS_FG_PRESENT_QUEUE: DLSS-G keeps reading its inputs until its paced present, so they rotate through 3
++		// sets; a set is rewritten only once DLSS-G is done with it (the present seq it was last tagged in, 0 = free)
++		struct in_ring
++		{
++			image_ptr spare_a[2], spare_b[2];
++			u64 spare_s[2] = {}, cur_s = 0;
++		};
++		in_ring ring_scene, ring_out; // depth + mv / hudless + ui
++		bool scene_rotated = false;   // depth + mv moved on since the last present
++		u64 pseq = 0;                 // presents with frame generation on
++
 +		// R2_DLSS_FG_HUD_HOLD: HUD area of the last split frame (swapchain-sized r32ui), when that split was
 +		image_ptr hold;
 +		unsigned long long hold_ms = 0, hold_base = 0;
@@ -27239,6 +27303,187 @@ index 0000000..91fce42
 +	bool fg_usable() { return (sl_device() && g_sl.fg_supported) || fx_usable(); }
 +	// the HUD/present passes run for frame generation, or for the debug view on its own
 +	bool hud_path() { return fg_usable() || fgcfg().hud_debug; }
++
++	// R2_DLSS_FG_PRESENT_QUEUE: DLSS-G reads its tagged inputs (depth, motion vectors, HUD-less colour, UI) on its own
++	// queue up to its paced present; the graphics queue is no longer held for it, so a set of inputs is only rewritten
++	// once DLSS-G has consumed it (Streamline: DLSSGState::inputsProcessingCompletionFence)
++	void fg_wait_value(u64 v)
++	{
++		auto& s = g_sl;
++		if (!s.in_fence || !v || !s.p_wait_sems) return;
++		VkSemaphoreWaitInfo wi{ VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
++		wi.semaphoreCount = 1;
++		wi.pSemaphores = &s.in_fence;
++		wi.pValues = &v;
++		const auto t0 = std::chrono::steady_clock::now();
++		const VkResult r = s.p_wait_sems(s.device, &wi, 200'000'000ull);
++		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++		static u32 slow = 0;
++		if ((r != VK_SUCCESS || ms > 4.0) && slow++ < 8)
++			fglog("frame generation: waited %.1f ms for DLSS-G to finish with an older set of inputs (%s)", ms, r == VK_SUCCESS ? "ok" : "timed out");
++	}
++	// every set: before freeing the images
++	void fg_wait_inputs();
++
++	// R2_DLSS_FG_PRESENT_QUEUE=2 (experimental; slower in tests: DLSS-G then paces to the whole frame interval): DLSS-G's paced present blocks the calling thread (it shows the
++	// generated frame, waits, then the real one). It runs on this thread so the RSX thread can go on with the next
++	// frame; at most one present is in flight, and acquire / swapchain changes wait for it (the swapchain is
++	// externally synchronised).
++	struct fg_presenter
++	{
++		std::thread th;
++		std::mutex m;
++		std::condition_variable cv;
++		bool busy = false, quit = false;
++		// the job
++		VkQueue q = VK_NULL_HANDLE;
++		VkPresentInfoKHR info{};
++		std::vector<VkSwapchainKHR> scs;
++		std::vector<u32> idx;
++		std::vector<VkSemaphore> sems;
++		u64 seq = 0;
++		bool on = false;
++		// results of the last present
++		VkResult res = VK_SUCCESS;
++		sl::DLSSGState st{};
++		bool st_ok = false;
++		double call_ms = 0.0;
++		u64 done_seq = 0;
++		u64 vals[16] = {}; // inputs-fence value per present seq (0 = nothing to wait for)
++	};
++	fg_presenter g_fgp;
++
++	// p_present + DLSS-G state; on the presenter thread, or inline (g_fgp.m not held)
++	void fg_present_run(VkQueue q, const VkPresentInfoKHR* info, u64 seq, bool on)
++	{
++		auto& p = g_fgp;
++		const double t0 = r2fgdiag::now_ms();
++		const VkResult res = g_sl.p_present(q, info);
++		const double call = r2fgdiag::now_ms() - t0;
++		sl::DLSSGState st{};
++		const bool st_ok = on && g_sl.fn_g_state(sl::ViewportHandle(0u), st, nullptr) == sl::Result::eOk;
++		u64 v = 0;
++		if (on && g_sl.present_q && st_ok)
++		{
++			if (st.inputsProcessingCompletionFence)
++			{
++				g_sl.in_fence = static_cast<VkSemaphore>(st.inputsProcessingCompletionFence);
++				v = st.lastPresentInputsProcessingCompletionFenceValue;
++				static bool said = false;
++				if (!said) { said = true; fglog("frame generation: presenting on its own queue (R2_DLSS_FG_PRESENT_QUEUE=0: old way)"); }
++			}
++			else
++			{
++				// no inputs fence to wait on: the graphics queue must stay the presenting queue (DLSS-G holds it)
++				g_sl.present_q = VK_NULL_HANDLE;
++				g_sl.in_fence = VK_NULL_HANDLE;
++				fglog("frame generation: DLSS-G gave no inputs fence; presents back on the graphics queue");
++			}
++		}
++		std::lock_guard lk(p.m);
++		p.res = res; p.st = st; p.st_ok = st_ok; p.call_ms = call;
++		if (seq)
++		{
++			p.vals[seq % 16] = v;
++			p.done_seq = seq;
++			if (v) g_sl.in_value = v;
++		}
++	}
++
++	void fg_presenter_loop()
++	{
++		auto& p = g_fgp;
++		std::unique_lock lk(p.m);
++		for (;;)
++		{
++			p.cv.wait(lk, [&] { return p.quit || p.busy; });
++			if (!p.busy) return;
++			const VkQueue q = p.q;
++			const VkPresentInfoKHR info = p.info;
++			const u64 seq = p.seq;
++			const bool on = p.on;
++			lk.unlock();
++			fg_present_run(q, &info, seq, on);
++			lk.lock();
++			p.busy = false;
++			p.cv.notify_all();
++		}
++	}
++
++	// waits until no present is in flight
++	void fg_present_idle()
++	{
++		auto& p = g_fgp;
++		std::unique_lock lk(p.m);
++		p.cv.wait(lk, [&] { return !p.busy; });
++	}
++
++	void fg_presenter_stop()
++	{
++		auto& p = g_fgp;
++		if (!p.th.joinable()) return;
++		{
++			std::lock_guard lk(p.m);
++			p.quit = true;
++		}
++		p.cv.notify_all();
++		p.th.join();
++		std::lock_guard lk(p.m);
++		p.quit = p.busy = false;
++	}
++
++	// hands the present to the presenter thread; false: run it inline
++	bool fg_present_async(VkQueue q, const VkPresentInfoKHR* info, u64 seq, bool on)
++	{
++		auto& p = g_fgp;
++		if (!g_sl.present_q || !g_sl.in_fence || info->pNext || info->pResults) return false;
++		if (!p.th.joinable()) p.th = std::thread(fg_presenter_loop);
++		std::lock_guard lk(p.m);
++		p.scs.assign(info->pSwapchains, info->pSwapchains + info->swapchainCount);
++		p.idx.assign(info->pImageIndices, info->pImageIndices + info->swapchainCount);
++		p.sems.assign(info->pWaitSemaphores, info->pWaitSemaphores + info->waitSemaphoreCount);
++		p.info = *info;
++		p.info.pSwapchains = p.scs.data();
++		p.info.pImageIndices = p.idx.data();
++		p.info.pWaitSemaphores = p.sems.empty() ? nullptr : p.sems.data();
++		p.q = q; p.seq = seq; p.on = on;
++		p.busy = true;
++		p.cv.notify_all();
++		return true;
++	}
++
++	// a set of inputs last tagged in present 'seq' (0 = never): wait until DLSS-G has consumed it
++	void fg_wait_seq(u64 seq)
++	{
++		if (!seq) return;
++		auto& p = g_fgp;
++		u64 v = 0;
++		{
++			std::unique_lock lk(p.m);
++			p.cv.wait(lk, [&] { return p.done_seq >= seq || !p.busy; });
++			if (p.done_seq >= seq && p.done_seq - seq < 16) v = p.vals[seq % 16];
++		}
++		fg_wait_value(v);
++	}
++
++	void fg_wait_inputs()
++	{
++		fg_present_idle();
++		fg_wait_value(g_sl.in_value);
++		g_sl.in_value = 0;
++	}
++	// moves a/b (the images DLSS-G was given) to the back of the ring and takes the oldest set, once DLSS-G is done with it
++	void fg_rotate(fg_frame::in_ring& rg, image_ptr& a, image_ptr& b)
++	{
++		if (!g_sl.present_q || !g_sl.in_fence) return; // presenting on the graphics queue: it is held until DLSS-G is done
++		image_ptr na = std::move(rg.spare_a[0]), nb = std::move(rg.spare_b[0]);
++		const u64 ns = rg.spare_s[0];
++		rg.spare_a[0] = std::move(rg.spare_a[1]); rg.spare_b[0] = std::move(rg.spare_b[1]); rg.spare_s[0] = rg.spare_s[1];
++		rg.spare_a[1] = std::move(a); rg.spare_b[1] = std::move(b); rg.spare_s[1] = rg.cur_s;
++		a = std::move(na); b = std::move(nb);
++		rg.cur_s = 0;
++		fg_wait_seq(ns);
++	}
 +	// the HUD classifier also runs for the photo-mode HUD hide, with frame generation off too
 +	bool hud_snap() { return hud_path() || g_port_photo_hud != 0; }
 +
@@ -27266,7 +27511,9 @@ index 0000000..91fce42
 +	void fg_release_images()
 +	{
 +		auto& f = g_fg;
++		fg_wait_inputs();
 +		f.depth.reset(); f.mv.reset(); f.hud.reset();
++		f.ring_scene = {}; f.ring_out = {}; f.scene_rotated = false;
 +		f.b0.reset(); f.b1.reset(); f.hudless.reset(); f.ui.reset(); f.count.reset(); f.hold.reset();
 +		f.st_buf.reset();
 +		std::memset(f.st_slot_seq, 0, sizeof(f.st_slot_seq));
@@ -27452,6 +27699,11 @@ index 0000000..91fce42
 +			return;
 +		}
 +		if (vk::is_renderpass_open(cmd)) vk::end_renderpass(cmd);
++		if (!f.scene_rotated)
++		{
++			f.scene_rotated = true;
++			fg_rotate(f.ring_scene, f.depth, f.mv);
++		}
 +		const char var = r2mvd_variant(); // RSX_MV_DUMP (0 = off)
 +		const VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | (var ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0u);
 +		fg_ensure(f.depth, VK_FORMAT_R32_SFLOAT, rw, rh, usage);
@@ -27784,6 +28036,7 @@ index 0000000..91fce42
 +		if (!ok) return;
 +
 +		if (vk::is_renderpass_open(cmd)) vk::end_renderpass(cmd);
++		fg_rotate(f.ring_out, f.hudless, f.ui);
 +		fg_ensure(f.b1, f.sc_format, W, H, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
 +		copy_from_target(cmd, target, layout, f.b1.get());
 +
@@ -27881,7 +28134,7 @@ index 0000000..91fce42
 +		else compose(vk::get_compute_task<vk::r2fg_compose_pass<false>>());
 +		src->pop_layout(cmd);
 +		f.ui->change_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-+		if (hold_use && !f.held && f.mv && f.rw && f.rh) // a held frame's vectors had their pass already
++		if (hold_use && !f.held && f.mv && f.rw && f.rh && (f.scene_rotated || !g_sl.in_fence)) // a held frame's vectors had their pass already
 +		{
 +			vk::insert_global_memory_barrier(cmd);
 +			f.mv->change_layout(cmd, VK_IMAGE_LAYOUT_GENERAL);
@@ -28173,6 +28426,13 @@ index 0000000..91fce42
 +	}
 +
 +	void fg_set_options(bool on, u32 n);
++
++	VkResult VKAPI_CALL fg_acquire(VkDevice dev, VkSwapchainKHR sc, u64 timeout, VkSemaphore sem, VkFence fence, u32* index)
++	{
++		fg_present_idle(); // the presenter thread may be presenting to this swapchain
++		return g_sl.p_acquire(dev, sc, timeout, sem, fence, index);
++	}
++
 +	// R2_DLSS_FG_RECREATE_OFF: DLSS-G off while the swapchain changes (fg_set_options sends eOff only when it was on)
 +	void fg_off_for_swapchain()
 +	{
@@ -28185,6 +28445,7 @@ index 0000000..91fce42
 +	VkResult VKAPI_CALL fg_create_swapchain(VkDevice dev, const VkSwapchainCreateInfoKHR* info, const VkAllocationCallbacks* alloc, VkSwapchainKHR* sc)
 +	{
 +		auto& f = g_fg;
++		fg_present_idle();
 +		fg_off_for_swapchain();
 +		VkSwapchainCreateInfoKHR ci = *info;
 +		VkSurfaceCapabilitiesKHR caps{};
@@ -28242,6 +28503,7 @@ index 0000000..91fce42
 +
 +	void VKAPI_CALL fg_destroy_swapchain(VkDevice dev, VkSwapchainKHR sc, const VkAllocationCallbacks* alloc)
 +	{
++		fg_present_idle();
 +		fg_off_for_swapchain();
 +		g_fg.sc_new = true;
 +		g_sl.p_destroy_sc(dev, sc, alloc);
@@ -28309,6 +28571,15 @@ index 0000000..91fce42
 +	VkResult VKAPI_CALL fg_queue_present(VkQueue queue, const VkPresentInfoKHR* info)
 +	{
 +		auto& f = g_fg;
++		fg_present_idle(); // one present in flight at most
++		VkResult prev_res;
++		sl::DLSSGState prev_st;
++		bool prev_st_ok;
++		double prev_call;
++		{
++			std::lock_guard lk(g_fgp.m);
++			prev_res = g_fgp.res; prev_st = g_fgp.st; prev_st_ok = g_fgp.st_ok; prev_call = g_fgp.call_ms;
++		}
 +		sl::FrameToken* tok = nullptr;
 +		{
 +			std::lock_guard lk(f.mu);
@@ -28371,12 +28642,28 @@ index 0000000..91fce42
 +
 +		const auto mvd_t0 = mvd ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 +		const bool diag = r2fgdiag::on();
-+		const double diag_t0 = diag ? r2fgdiag::now_ms() : 0.0;
-+		VkResult res = g_sl.p_present(queue, info);
-+		const double diag_call = diag ? r2fgdiag::now_ms() - diag_t0 : 0.0;
-+
++		u64 seq = 0;
++		if (on)
++		{
++			seq = ++f.pseq;
++			f.ring_scene.cur_s = f.ring_out.cur_s = seq;
++		}
++		// async: this frame's results arrive with the next present; until then the last present's are used
++		VkResult res;
 +		sl::DLSSGState st{};
-+		const bool st_ok = on && g_sl.fn_g_state(sl::ViewportHandle(0u), st, nullptr) == sl::Result::eOk;
++		bool st_ok;
++		double diag_call;
++		const VkQueue pq = g_sl.present_q ? g_sl.present_q : queue;
++		if (fgcfg().present_queue != 2 || !fg_present_async(pq, info, seq, on))
++		{
++			fg_present_run(pq, info, seq, on);
++			res = g_fgp.res; st = g_fgp.st; st_ok = g_fgp.st_ok; diag_call = g_fgp.call_ms;
++		}
++		else
++		{
++			res = prev_res; st = prev_st; st_ok = on && prev_st_ok; diag_call = prev_call;
++		}
++		f.scene_rotated = false;
 +		if (fg_usable())
 +		{	// R2_FG_DIAG (and the always-on 10 s reset counters below)
 +			r2fgdiag::present_in d{};
@@ -28977,7 +29264,7 @@ index 0000000..91fce42
 +		create = &fg_create_swapchain;
 +		destroy = &fg_destroy_swapchain;
 +		images = g_sl.p_sc_images;
-+		acquire = g_sl.p_acquire;
++		acquire = &fg_acquire;
 +		present = &fg_queue_present;
 +	}
 +
@@ -29000,6 +29287,7 @@ index 0000000..91fce42
 +		}
 +#endif
 +		if (device == VK_NULL_HANDLE || device != g_sl.device) return;
++		fg_presenter_stop();
 +		if (g_sl.p_wait_idle) g_sl.p_wait_idle(device);
 +		fg_release_images();
 +		g_r2fg_active = 0;

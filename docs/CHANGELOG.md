@@ -5,6 +5,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 
 ## Next release
 
+- **DLSS Frame Generation runs faster and doubles less**: DLSS-G used to hold the game's only graphics queue while it paced its frames, so the next frame waited. In heavy scenes the real frame rate fell to ~22 fps (now ~28 on an RTX 5070 in Iceland), and frame generation reset about 2.4x as often while turning, which showed as doubled / ghosted frames. It now presents on its own queue (`R2_DLSS_FG_PRESENT_QUEUE=0` = old).
 - **Dynamic resolution in the launcher (experimental, off by default; from Resistance 3)**: Graphics › Resolution › *Dynamic resolution* lowers the render resolution in heavy scenes to hold your *Frame rate* setting and raises it again when the GPU has room; *Dynamic resolution: lowest* sets how far (50 / 67 / 75% of your render resolution). Effects (smoke, glow, post-processing) are lowered first, in two steps, before the scene resolution drops, and the frames right after a switch are not shown, so no garbled frame appears. It aims for at most your screen's refresh rate and at most 72 fps, so a high or uncapped *Frame rate* no longer drags the picture down to the floor at 80+ fps, and a loading stall never counts as a heavy scene.
 - **Taskbar progress**: while the launcher builds shaders or the HD UI pack, its taskbar button shows the progress too, so you can see it from another window.
 - **Bug reports include launcher settings**: the "Make bug report" zip now also has settings.ini, so I can see every launcher option you picked.
