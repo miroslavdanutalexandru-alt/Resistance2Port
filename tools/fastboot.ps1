@@ -104,7 +104,7 @@ if (-not $KeepSaves -and (Test-Path $bk)) {
 if ($Seconds -le 0) { exit 0 }
 while (((Get-Date) - $t0).TotalSeconds -lt $Seconds) {
     Start-Sleep -Milliseconds 500
-    $hit = Select-String -Path $Log -Pattern '^\[fastboot\] gameplay' -ErrorAction SilentlyContinue | Select-Object -First 1
+    $hit = Select-String -Path $Log -Pattern '\[fastboot\] gameplay' -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($hit) { Write-Host ('{0}  (helper: {1:N1} s after launch)' -f $hit.Line, ((Get-Date) - $t0).TotalSeconds); exit 0 }
     if (-not (Get-Process -Id $game.ProcessId -ErrorAction SilentlyContinue)) { Write-Warning "the game exited (see $Log)"; exit 2 }
 }

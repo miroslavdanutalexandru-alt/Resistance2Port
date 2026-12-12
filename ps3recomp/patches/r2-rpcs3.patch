@@ -29883,10 +29883,10 @@ index 0000000..067f435
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..9866b67
+index 0000000..f8a8304
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3500 @@
+@@ -0,0 +1,3504 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -31980,7 +31980,11 @@ index 0000000..9866b67
 +{
 +	static const float steps = []
 +	{
-+		float r = 96.f;
++		// R2: default 0 (off). R2 draws a normal pre-pass and later a colour pass that re-tests depth LEQUAL; when the colour
++		// pass of a biased alpha-tested quad has no alpha test (Chicago floor grates while lights flash) it draws a
++		// re-uploaded copy that can't be matched, fails against the biased depth and the pre-pass normals show (neon green).
++		// 96 = the R3 value (opt-in).
++		float r = 0.f;
 +		if (const char* e = std::getenv("RSX_DECAL_ZBIAS"); e && *e) r = std::clamp(static_cast<float>(std::atof(e)), 0.f, 4096.f);
 +		gxlog("decal depth bias %.0f steps (RSX_DECAL_ZBIAS; alpha-tested depth-writing quads of <= 6 vertices in the scene pass)", r);
 +		return r;
