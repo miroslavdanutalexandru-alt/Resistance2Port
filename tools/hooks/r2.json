@@ -1511,6 +1511,49 @@
      "        ctx->lr = R_lr = 0x0065EF80; func_00652A60(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;"
     ]
    }
+  ],
+  "func_006BF6DC": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006BF6DC(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int r2x_boot_direct(uint32_t* level, uint32_t* cp, uint32_t toc);   /* R2: PORT_BOOT_LEVEL straight from boot, no front end (r2_pcextra.cpp) */",
+     "extern \"C\" int r2x_direct_at(uint32_t id);",
+     "extern \"C\" void r2x_state_req(uint32_t id, uint32_t lr);",
+     "void func_0012EC44(ppu_context* ctx);",
+     "static void func_006BF6DC_body(ppu_context* ctx);",
+     "void func_006BF6DC(ppu_context* ctx) {",
+     "        r2x_state_req((uint32_t)ctx->gpr[4], (uint32_t)ctx->lr);",
+     "        if (r2x_direct_at((uint32_t)ctx->gpr[4])) { uint32_t lv_ = 0, cp_ = 0;",
+     "            if (r2x_boot_direct(&lv_, &cp_, (uint32_t)ctx->gpr[2])) { ctx->gpr[3] = lv_; ctx->gpr[4] = cp_; func_0012EC44(ctx); DRAIN_TRAMPOLINE(ctx); return; } }",
+     "        func_006BF6DC_body(ctx);",
+     "}",
+     "static void func_006BF6DC_body(ppu_context* ctx) {"
+    ]
+   }
+  ],
+  "func_002C8F4C": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_002C8F4C(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int r2x_direct_early(uint32_t* level, uint32_t* cp, uint32_t toc);   /* R2: PORT_BOOT_LEVEL right after the global data loads (r2_pcextra.cpp) */",
+     "void func_0012EC44(ppu_context* ctx);",
+     "static void func_002C8F4C_body(ppu_context* ctx);",
+     "void func_002C8F4C(ppu_context* ctx) {",
+     "        func_002C8F4C_body(ctx);",
+     "        uint32_t lv_ = 0, cp_ = 0;",
+     "        if (r2x_direct_early(&lv_, &cp_, (uint32_t)ctx->gpr[2])) { ctx->gpr[3] = lv_; ctx->gpr[4] = cp_; func_0012EC44(ctx); DRAIN_TRAMPOLINE(ctx); }",
+     "}",
+     "static void func_002C8F4C_body(ppu_context* ctx) {"
+    ]
+   }
   ]
  },
  "preamble": [],

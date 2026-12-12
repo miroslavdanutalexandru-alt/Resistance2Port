@@ -470,7 +470,9 @@ static DWORD WINAPI discord_thread(LPVOID)
 struct BenchStep { double at; uint32_t btn; };
 static std::vector<BenchStep> s_bench_steps;
 static int s_bench = 0, s_bench_step = 0, s_bench_state = 0;   /* 0 script, 1 measuring, 2 done, 3 screenshots after the measurement, 4 waiting for the last PNG */
-static double s_bench_t0 = 0, s_bench_m0 = 0, s_bench_secs = 60;
+static double s_bench_t0 = 0, s_bench_m0 = 0, s_bench_secs = 60, s_bench_settle = 10;
+static int s_fb = 0;                     /* see init_once: developer fast boot */
+static volatile double s_fb_play = 0;    /* when "[fastboot] gameplay" was printed (now_s) */
 static double s_last_frame = 0;
 static uint32_t btn_named(const std::string& n)
 {
@@ -637,6 +639,10 @@ static void bench_tick(HWND game)
         return;
     }
     const double t = now_s() - s_bench_t0;
+    if (s_bench_state == 0 && s_fb) {        /* fast boot reaches the level itself: measure BENCH_SETTLE s after gameplay starts */
+        if (s_fb_play <= 0 || now_s() - s_fb_play < s_bench_settle) return;
+        s_bench_step = (int)s_bench_steps.size();
+    }
     if (s_bench_state == 0) {
         while (s_bench_step < (int)s_bench_steps.size() && t >= s_bench_steps[s_bench_step].at) {
             const BenchStep& st = s_bench_steps[s_bench_step++];
@@ -1474,7 +1480,7 @@ static void crosshair_tick(int show)
 static int s_init = 0, s_disc_paused = 0, s_photo_ov = 0, s_photo_hide = 0;
 /* developer fast boot (port_fastboot.h): s_fb = PORT_FAST_BOOT or PORT_BOOT_LEVEL (prints when gameplay
  * starts), s_fb_cut = PORT_FAST_BOOT_CUTSCENES (every story movie is skipped as if Space were held) */
-static int s_fb = 0, s_fb_cut = 0;
+static int s_fb_cut = 0;
 static double proc_uptime_s(void)
 {
     FILETIME c, e, k, u; GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
@@ -1558,6 +1564,52 @@ static ULONGLONG s_fb_next = 0;
 static void fb_press(uint32_t b, ULONGLONG now)
 {
     g_pad_inj_sticks = 0x80808080u; g_pad_inj_clear = 0; g_pad_inj_btn = b; g_pad_inj_until = now + 150;
+}
+/* direct start (port_fastboot.h): 1 = waiting for start-up's front-end request, 2 = level started. Until then
+ * the profile step is passed as a player would: Cross on the auto-save notice, Start on the title (the profile is
+ * ready only after Start; then func_00200E8C asks for the front end). Never pressed once the main menu shows. */
+static volatile int s_fb_direct = 0;
+static int fb_level_list(int want_id, int* has);
+static int s_fb_early_tried = 0;
+static void fb_direct_tick(ULONGLONG now)
+{
+    if (s_fb_direct == 1) {
+        static int seen = 0; int has;
+        if (!seen && fb_level_list(-1, &has) > 0) { seen = 1; LOG("fast boot: level list ready at %.1f s", proc_uptime_s()); }
+    }
+    if (s_fb_direct != 1 || now < s_fb_next) return;
+    if (s_fb_seen_main) {
+        LOG("fast boot: STOPPED, the main menu showed before the direct start (see the [fastboot] state lines)");
+        s_fb_direct = 3; return;
+    }
+    if (s_fb_seen_notice && !s_fb_seen_past_notice) { fb_press(0x4000, now); s_fb_next = now + 1500; return; }   /* Cross */
+    fb_press(0x8, now); s_fb_next = now + 2000;                                                                      /* Start */
+}
+/* the level list the game's level start (func_002C0434) looks the level id up in: [[[[0xDE5760]-0x7FC8]]+0x28],
+ * 0x30-byte entries, id at +0x2C, count before the list. Filled some seconds after boot; before that an id
+ * finds nothing and the game starts its default level. Returns the entry count (0 = not there yet). */
+static uint32_t fb_be32(uint32_t a);
+static int fb_level_list(int want_id, int* has)
+{
+    *has = 0;
+    if (!vm_base) return 0;
+    const uint32_t p = fb_be32(0x00DE5760u); if (p < 0x10000u) return 0;
+    const uint32_t a = fb_be32(p - 0x7FC8u); if (a < 0x10000u || a >= 0xE0000000u) return 0;
+    const uint32_t b = fb_be32(a);           if (b < 0x10000u || b >= 0xE0000000u) return 0;
+    const uint32_t t = fb_be32(b + 0x28u);   if (t < 0x10004u || t >= 0xE0000000u) return 0;
+    const int n = (int)fb_be32(t - 4u);
+    if (n <= 0 || n > 64) return 0;
+    for (int i = 0; i < n; i++) if ((int)fb_be32(t + (uint32_t)i * 0x30u + 0x2Cu) == want_id) *has = 1;
+    return n;
+}
+/* every state-stack request (func_006BF6DC(sm, id), PORT_FAST_BOOT=1): id and caller */
+extern "C" void r2x_state_req(uint32_t id, uint32_t lr)
+{
+    static const int on = port_fastboot_env_on("PORT_FAST_BOOT");
+    if (!on) return;
+    static int n = 0;
+    int has; const int nl = fb_level_list(-1, &has);
+    if (n++ < 64) { fprintf(stderr, "[fastboot] state stack %u requested by 0x%08X at %.1f s (level list: %d)\n", id & 0xFFFF, lr, proc_uptime_s(), nl); fflush(stderr); }
 }
 static void fb_drive_tick(ULONGLONG now)
 {
@@ -1776,9 +1828,12 @@ extern "C" uint32_t r2x_boot_checkpoint(uint32_t* level, uint32_t cp, uint32_t t
             uint32_t id, recs; const int nc = fb_lv_entry(ents, i, &id, &recs);
             char a0[72], a1[72]; fb_rec_name(recs, a0, sizeof a0); fb_rec_name(recs + (uint32_t)(nc > 0 ? nc - 1 : 0) * 0x94u, a1, sizeof a1);
             fprintf(stderr, "[fastboot]   level %u: %d checkpoints, %s .. %s\n", id, nc, a0[0] ? a0 : "?", a1[0] ? a1 : "?");
+            if (getenv("PORT_FAST_BOOT_DUMP"))
+                for (int k = 0; k < nc; k++) { char a2[72]; fb_rec_name(recs + (uint32_t)k * 0x94u, a2, sizeof a2); fprintf(stderr, "[fastboot-cp] %u %d %s\n", id, k, a2); }
         }
     }
     if ((!want && !anchor) || done || (s_fb_row && s_fb_step >= 0)) { fflush(stderr); return cp; }
+    if (s_fb_direct == 2) { done = 1; fflush(stderr); return cp; }   /* the direct start picked level and checkpoint */
     const int numeric = want && strspn(e, "0123456789") == strlen(e);
     const char* find = (want && !numeric) ? e : anchor;          /* the name that picks the level (and checkpoint) */
     uint32_t to_level = *level; int to = -1, found = 0;
@@ -1799,6 +1854,7 @@ extern "C" uint32_t r2x_boot_checkpoint(uint32_t* level, uint32_t cp, uint32_t t
         if (!found) {
             fprintf(stderr, "[fastboot] %s=%s: no level has that checkpoint (%d levels in the table), start unchanged\n",
                     find == e ? "PORT_BOOT_CHECKPOINT" : "PORT_BOOT_LEVEL anchor", find, nl);
+            if (s_fb_direct == 2) done = 1;                                /* only the first start is redirected */
             fflush(stderr); return cp;
         }
     }
@@ -1812,6 +1868,89 @@ extern "C" uint32_t r2x_boot_checkpoint(uint32_t* level, uint32_t cp, uint32_t t
     fflush(stderr);
     *level = to_level;
     return (uint32_t)to;
+}
+/* PORT_BOOT_LEVEL straight from boot (port_fastboot.h): start-up's first request for the front-end state stack
+ * (func_006BF6DC(sm, 9), hook in tools/hooks/r2.json) becomes the game's own start of a level and checkpoint
+ * (func_0012EC44, as Load Level calls it; that hook then applies PORT_BOOT_CHECKPOINT). The level is found in the
+ * level/checkpoint table by its anchor checkpoint (a checkpoint row number = iceland). 1 = call it with *level/*cp. */
+/* the title's request for the front end (after Press Start): the direct start's fallback (and PORT_FAST_BOOT_AT=9) */
+extern "C" int r2x_direct_at(uint32_t id)
+{
+    return s_fb_direct == 1 && (id & 0xFFFF) == 9;
+}
+extern "C" int r2x_boot_direct(uint32_t* level, uint32_t* cp, uint32_t toc)
+;
+/* right after the boot state's enter (func_002C8F4C) has loaded the global data with the level list: the level starts
+ * there, before the auto-save notice, the epilepsy warning and the title (PORT_FAST_BOOT_AT=9: at the title instead) */
+extern "C" int r2x_direct_early(uint32_t* level, uint32_t* cp, uint32_t toc)
+{
+    static const int at9 = [] { const char* v = getenv("PORT_FAST_BOOT_AT"); return v && atoi(v) == 9; }();
+    if (s_fb_direct != 1 || at9 || s_fb_early_tried) return 0;
+    s_fb_early_tried = 1;
+    const char* an = port_fastboot_anchor();
+    int has; const int nl = fb_level_list(an ? port_fastboot_level_id() : 0, &has);
+    if (!has) { fprintf(stderr, "[fastboot] early start not possible (level list: %d entries): starting at the title instead\n", nl); fflush(stderr); return 0; }
+    return r2x_boot_direct(level, cp, toc);
+}
+/* PORT_BOOT_CHECKPOINT for the direct start: a name (port_fastboot_cps: also picks the level) or an index */
+static void fb_direct_cp(uint32_t* level, uint32_t* cp)
+{
+    const char* e = getenv("PORT_BOOT_CHECKPOINT");
+    if (!e || !*e || !strcmp(e, "0")) return;
+    if (strspn(e, "0123456789") == strlen(e)) {
+        *cp = (uint32_t)atoi(e);
+        fprintf(stderr, "[fastboot] PORT_BOOT_CHECKPOINT=%s: checkpoint %u of level %u\n", e, *cp, *level);
+    } else if (const port_fastboot_cp* c = port_fastboot_find_cp(e)) {
+        *level = (uint32_t)c->level; *cp = (uint32_t)c->index;
+        fprintf(stderr, "[fastboot] PORT_BOOT_CHECKPOINT=%s: level %d checkpoint %d\n", e, c->level, c->index);
+    } else fprintf(stderr, "[fastboot] PORT_BOOT_CHECKPOINT=%s: no such checkpoint (names: docs/SETTINGS.md), level start kept\n", e);
+}
+extern "C" int r2x_boot_direct(uint32_t* level, uint32_t* cp, uint32_t toc)
+{
+    static int done = 0;
+    if (done || !port_fastboot_direct()) return 0;
+    done = 1;
+    const char* an = port_fastboot_anchor();
+    const int row = port_fastboot_row();
+    const char* find = an ? an : "s00_ic_vtol_hv";            /* iceland's first checkpoint */
+    uint32_t ents; const int nl = fb_lv_count(toc, &ents);
+    for (int i = 0; i < nl; i++) {
+        uint32_t id, recs; const int nc = fb_lv_entry(ents, i, &id, &recs);
+        for (int k = 0; k < nc; k++) {
+            char n2[72]; fb_rec_name(recs + (uint32_t)k * 0x94u, n2, sizeof n2);
+            if (_stricmp(n2, find)) continue;
+            *level = id;
+            *cp = an ? 0u : (uint32_t)(row - 1 < nc ? row - 1 : 0);
+            const char* dv = getenv("PORT_BOOT_DIFFICULTY");
+            const int dif = !dv || !*dv ? -1 : !_stricmp(dv, "casual") ? 0 : !_stricmp(dv, "normal") ? 2
+                          : !_stricmp(dv, "hard") ? 3 : !_stricmp(dv, "superhuman") ? 4 : -1;
+            if (dif >= 0 && vm_base) *(volatile uint32_t*)(vm_base + 0x00DEF0F4u) = _byteswap_ulong((uint32_t)dif);
+            fb_direct_cp(level, cp);
+            fprintf(stderr, "[fastboot] direct start at %.1f s: no front end, level %u checkpoint %u (%s)%s%s\n",
+                    proc_uptime_s(), *level, *cp, find, dif >= 0 ? ", difficulty " : "", dif >= 0 ? dv : "");
+            fflush(stderr);
+            s_fb_direct = 2;
+            return 1;
+        }
+    }
+    if (nl < 1) {                                             /* not loaded yet at the title: the known id */
+        const int id = an ? port_fastboot_level_id() : 0;
+        if (id >= 0) {
+            *level = (uint32_t)id; *cp = an ? 0u : (uint32_t)(row - 1);
+            const char* dv = getenv("PORT_BOOT_DIFFICULTY");
+            const int dif = !dv || !*dv ? -1 : !_stricmp(dv, "casual") ? 0 : !_stricmp(dv, "normal") ? 2
+                          : !_stricmp(dv, "hard") ? 3 : !_stricmp(dv, "superhuman") ? 4 : -1;
+            if (dif >= 0 && vm_base) *(volatile uint32_t*)(vm_base + 0x00DEF0F4u) = _byteswap_ulong((uint32_t)dif);
+            fb_direct_cp(level, cp);
+            fprintf(stderr, "[fastboot] direct start at %.1f s: no front end, level %u checkpoint %u%s%s\n", proc_uptime_s(), *level, *cp, dif >= 0 ? ", difficulty " : "", dif >= 0 ? dv : "");
+            fflush(stderr);
+            s_fb_direct = 2;
+            return 1;
+        }
+    }
+    fprintf(stderr, "[fastboot] direct start: %s not found in the level/checkpoint table (%d levels): front end kept\n", find, nl);
+    fflush(stderr);
+    return 0;
 }/* R2_PHOTO_HIDE_HUD: 1 = enabled, 2 = enabled and photo mode on (VKR2FrameGen.cpp r2fg_photo_source) */
 extern "C" { volatile int g_port_photo_hud = 0; }
 static void init_once(void)
@@ -1828,6 +1967,7 @@ static void init_once(void)
     if (s_bench) {
         bench_parse();
         s_bench_secs = std::max(5.0, atof(envs("BENCH_SECONDS", "60").c_str()));
+        s_bench_settle = std::max(0.0, atof(envs("BENCH_SETTLE", "10").c_str()));
         s_bench_t0 = now_s() - proc_uptime_s();  /* the script is timed from process start */
         LOG("benchmark mode: %zu steps, then %.0f s", s_bench_steps.size(), s_bench_secs);
     }
@@ -1836,7 +1976,8 @@ static void init_once(void)
       s_fb = fb && *fb && *fb != '0'; (void)lv;   /* PORT_BOOT_LEVEL etc. only with PORT_FAST_BOOT=1 */
       s_fb_cut = fc && *fc && *fc != '0';
       const char* tr = getenv("PORT_FAST_BOOT_TRACE");
-      if ((s_fb_row = port_fastboot_row()) != 0) s_fb_trace = 1;
+      if (!port_fastboot_direct() && (s_fb_row = port_fastboot_row()) != 0) s_fb_trace = 1;   /* menu driver */
+      if (port_fastboot_direct()) { s_fb_direct = 1; s_fb_trace = 1; }
       if (tr && *tr && *tr != '0') s_fb_trace = 2;
       if (s_fb_cut) { s_cut_skip = 1; s_cut_skip_all = 1; LOG("fast boot: story movies are skipped (PORT_FAST_BOOT_CUTSCENES=1)"); } }
     LOG("extras: F9 / PC menu -> More PC Options; photo mode %s (F7);     cutscene skip %s (unwatched too: %s); crosshair %d; pause on pad loss %s",
@@ -1962,6 +2103,7 @@ extern "C" void r2x_ui_tick(void* hwnd_, int focused, int other_prompt)
     const ULONGLONG now = GetTickCount64();
     bench_tick(hwnd);
     if (!s_bench) fb_drive_tick(now);
+    fb_direct_tick(now);
     bench_key_tick(focused, other_prompt);
 
     /* F9: the extras menu directly; F10 -> More PC Options opens it from the PC menu */
@@ -2069,7 +2211,7 @@ extern "C" void r2x_ui_tick(void* hwnd_, int focused, int other_prompt)
     if (s_fb && on_foot) {
         static int told_fb = 0;
         if (!told_fb) {
-            told_fb = 1;
+            told_fb = 1; s_fb_play = now_s();
             std::string lv; { std::lock_guard<std::mutex> g(s_lvl_mu); lv = s_level; }
             fprintf(stderr, "[fastboot] gameplay: level %s, %.1f s after start\n", lv.empty() ? "?" : lv.c_str(), proc_uptime_s());
             fflush(stderr);

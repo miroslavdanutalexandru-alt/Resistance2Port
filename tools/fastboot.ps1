@@ -1,22 +1,26 @@
 # Developer fast boot (automated tests): starts the game straight into a level, intro movies skipped.
 #   tools\fastboot.ps1 -Level <name|row> [-Exe <path>] [-Seconds N] [-GameDir <dir>] [-Log <file>] [-Cutscenes]
-#                      [-KeepSaves] [-List] [-Checkpoint <name|index>]
-# -Level    a name from the list printed below (iceland, chicxulub), or a checkpoint row of the first level in the
-#           game's Campaign > Load Level screen (1 = first). The port presses through the menus for you; other
-#           levels are reached by redirecting that start to the level of a checkpoint name (port_fastboot.h).
+#                      [-KeepSaves] [-List] [-Checkpoint <name|index>] [-Menus]
+# -Level    a level folder from the list printed below (iceland, twin falls, chicago, chicxulub, ...), or a checkpoint
+#           row of iceland (1 = first). The level starts straight from boot: no notices, title or front end
+#           (port_fastboot.h); gameplay about 24 s after launch. -Env @{PORT_FAST_BOOT_AT='9'}: start at the title.
+# -Menus    reach it through the menus instead (PORT_FAST_BOOT_MENUS=1: the port presses Campaign > Load Level).
 # -Checkpoint  start the picked level at that checkpoint (PORT_BOOT_CHECKPOINT): a define_checkpoint name from the
-#           level's levelconfig.lua, e.g. cp_boss_catwalks1, or its 0-based index.
+#           game's Load Level table (port_fastboot.h port_fastboot_cps, e.g. cp_boss_catwalks1; it also picks the
+#           level) or its 0-based index in the level.
 # -Exe      the Resistance2.exe to run (default: build\Resistance2.exe next to this tools folder).
 # -GameDir  the installed game folder: game\EBOOT.elf, gamefiles, gamedata (saves), settings.bat (default: this
 #           repo if it has game\EBOOT.elf, else the main git worktree). The game runs in this folder.
 # -Seconds  wait up to N s for gameplay (the "[fastboot] gameplay" log line) and print the boot time; 0 = don't wait.
 # -Cutscenes  also skip story movies (PORT_FAST_BOOT_CUTSCENES=1).
+# -Bench N  benchmark: R2_BENCH=1 measures N s once gameplay has run -Settle s (default 10), story movies skipped,
+#           runs in the background, quits; waits for it and prints the logs\bench\bench_history.csv row (no menu script).
 # -Env      @{NAME='value'} set after settings.bat and the fast boot switches ('' = unset), e.g.
 #           @{PORT_BOOT_DIFFICULTY='hard'} (casual / hard / superhuman instead of Normal).
 # Saves: the savedata folder is copied first and put back by a watcher when the game exits (-KeepSaves: not).
 # Prints the game's PID. The game keeps running; close only that PID. Env: PORT_FAST_BOOT=1, PORT_BOOT_LEVEL=<level>.
 param([string]$Level = '', [string]$Exe = '', [int]$Seconds = 0, [string]$GameDir = '', [string]$Log = '',
-      [switch]$Cutscenes, [switch]$KeepSaves, [switch]$List, [string]$Checkpoint = '', [hashtable]$Env = @{})
+      [switch]$Cutscenes, [switch]$KeepSaves, [switch]$List, [int]$Bench = 0, [int]$Settle = 10, [string]$Checkpoint = '', [switch]$Menus, [hashtable]$Env = @{})
 
 $ErrorActionPreference = 'Stop'
 $ExeName = 'Resistance2.exe'
@@ -24,7 +28,9 @@ $ExeName = 'Resistance2.exe'
 $RunEnv = [ordered]@{ SPURS_PM_YIELD = '0'; SPURS_IDLE_POLL = '0'; FREEZE_RELAUNCH = '900' }
 $CfgUser = Join-Path $env:USERPROFILE 'Saved Games\Resistance 2\config'   # run.bat's CFG_USER
 # same table as project\port_fastboot.h: name -> how it is reached
-$Named = [ordered]@{ 'iceland' = '1  (Holar, Iceland: the opening)'; 'chicxulub' = '1, redirected to the level of cp_boss_catwalks1  (Chicxulub: the final level)' }
+$Named = [ordered]@{ 'iceland' = 's00_ic_vtol_hv'; 'iceland2' = 'cp_node_interior_3'; 'twin falls' = 'tower_battle'; 'bayou' = 'OUTPOST_WAVE3'
+    'chicago' = 's17_cp_leviathan_2'; 'badlands' = 's19_cp_titan_battle_2'; 'bay area' = 'cp_helipad'; 'scotia' = 'LOADING_DOCK'
+    'scotia ship' = 'ALAMO'; 'chicxulub' = 'cp_boss_catwalks1' }
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $GameDir) {
     $GameDir = $repo
@@ -48,13 +54,13 @@ $vfs = if ($env:PS3_VFS_ROOT) { $env:PS3_VFS_ROOT } elseif ($cfg['PORT_GAMEFILES
 $levels = @()
 $ld = Join-Path $vfs 'PS3_GAME\USRDIR\packed\levels'
 if (Test-Path $ld) { $levels = @(Get-ChildItem $ld -Directory | ForEach-Object Name) }
-Write-Host 'Levels (-Level <name> or <row>, the row in Campaign > Load Level, 1 = first):'
-foreach ($k in $Named.Keys) { Write-Host "  $k = row $($Named[$k])" }
+Write-Host 'Levels (-Level <name>, or <row> = checkpoint row of iceland, 1 = first):'
+foreach ($k in $Named.Keys) { Write-Host "  $k  (found by its checkpoint $($Named[$k]))" }
 if ($levels) { Write-Host ('Level folders (the log shows the one loaded): ' + ($levels -join ', ')) }
 if ($List -or -not $Level) { if (-not $Level -and -not $List) { Write-Host 'Give -Level <name|row>.' }; exit 0 }
 
 $name = ($Level -split '[/\\]')[-1].ToLower()
-if (-not $Named.Contains($name) -and $name -notmatch '^[1-9]\d*$') { throw "unknown level '$Level': a name above or a Load Level row number" }
+if (-not $Named.Contains($name) -and $name -notmatch '^[1-9]\d*$') { throw "unknown level '$Level': a name above or a checkpoint row number" }
 if (-not (Test-Path $Exe)) { throw "no game executable at $Exe (build first, or give -Exe)" }
 $Exe = (Resolve-Path $Exe).Path
 
@@ -71,13 +77,18 @@ $envs['PORT_FAST_BOOT'] = '1'
 $envs['PORT_BOOT_LEVEL'] = $name
 $envs['PORT_FAST_BOOT_CUTSCENES'] = if ($Cutscenes) { '1' } else { '' }
 $envs['PORT_BOOT_CHECKPOINT'] = $Checkpoint
+$envs['PORT_FAST_BOOT_MENUS'] = if ($Menus) { '1' } else { '' }
+if ($Bench -gt 0) {
+    $envs['R2_BENCH'] = '1'; $envs['R2_BENCH_SECONDS'] = "$Bench"; $envs['R2_BENCH_SETTLE'] = "$Settle"
+    $envs['R2_BACKGROUND'] = 'run'; $envs['R2_PAD_DISCONNECT_PAUSE'] = '0'; $envs['PORT_FAST_BOOT_CUTSCENES'] = '1'
+}
 foreach ($k in $Env.Keys) { $envs[$k] = [string]$Env[$k] }   # -Env: last word (diagnostics; '' unsets)
 foreach ($k in $envs.Keys) { [Environment]::SetEnvironmentVariable($k, $(if ($envs[$k] -eq '') { $null } else { $envs[$k] }), 'Process') }
 
 New-Item -ItemType Directory -Force (Join-Path $GameDir 'logs') | Out-Null
 if (-not $Log) { $Log = Join-Path $GameDir 'logs\fastboot.log' }
 $elf = Join-Path $GameDir 'game\EBOOT.elf'
-# the menu driver picks Load Level, which writes the save: keep a copy and put it back when the game exits
+# starting a level (and the menu driver's Load Level) writes the save: keep a copy and put it back when the game exits
 $save = Join-Path $GameDir 'gamedata\dev_hdd0\home\00000001\savedata'
 $bk = Join-Path $GameDir 'logs\fastboot_savedata'
 if (-not $KeepSaves -and (Test-Path $save)) {
@@ -100,6 +111,14 @@ if (-not $KeepSaves -and (Test-Path $bk)) {
          "robocopy '$bk' '$save' /MIR /NJH /NJS /NFL /NDL /NP | Out-Null; if (`$LASTEXITCODE -lt 8) { Remove-Item -Recurse -Force '$bk' }"
     Start-Process powershell -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-Command', $w -WindowStyle Hidden | Out-Null
     Write-Host "saves: copied to $bk, put back when PID $($game.ProcessId) exits"
+}
+if ($Bench -gt 0) {
+    $csv = Join-Path $GameDir 'logs\bench\bench_history.csv'
+    $rows = if (Test-Path $csv) { @(Get-Content $csv).Count } else { 0 }
+    Wait-Process -Id $game.ProcessId -Timeout ([Math]::Max(600, $Bench + 480)) -ErrorAction SilentlyContinue
+    if (Get-Process -Id $game.ProcessId -ErrorAction SilentlyContinue) { Write-Warning "still running after the time limit (see $Log)"; exit 1 }
+    if ((Test-Path $csv) -and @(Get-Content $csv).Count -gt $rows) { Write-Host ((Get-Content $csv | Select-Object -Last 1) + ('   ({0:N0} s)' -f ((Get-Date) - $t0).TotalSeconds)); exit 0 }
+    Write-Warning "no benchmark result (see $Log)"; exit 2
 }
 if ($Seconds -le 0) { exit 0 }
 while (((Get-Date) - $t0).TotalSeconds -lt $Seconds) {
