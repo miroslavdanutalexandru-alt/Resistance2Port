@@ -25515,10 +25515,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..56cdd50
+index 0000000..91fce42
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,3576 @@
+@@ -0,0 +1,3592 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -26029,7 +26029,21 @@ index 0000000..56cdd50
 +		std::string why;
 +		if (!gpu_gate(why)) return off(why);
 +
-+		const std::wstring dir = exe_dir();
++		// R?_DLSS_FG_SL_DEV=<folder>: load NVIDIA's development Streamline / DLSS-G build from that folder (verbose log in
++		// <folder>\log, on-screen validation views: Ctrl+Shift+V, F5 = next mode). Developer diagnostic only.
++		std::wstring dir = exe_dir();
++		static std::wstring dev_log;
++		if (const char* dev = penv("DLSS_FG_SL_DEV"))
++		{
++			wchar_t w[MAX_PATH * 2] = {};
++			if (MultiByteToWideChar(CP_UTF8, 0, dev, -1, w, static_cast<int>(std::size(w))) > 0)
++			{
++				dir = w;
++				dev_log = dir + L"\\log";
++				CreateDirectoryW(dev_log.c_str(), nullptr);
++				fglog("frame generation: DLSS_FG_SL_DEV: development Streamline / DLSS-G from %s (log in its log folder)", dev);
++			}
++		}
 +		std::string missing;
 +		for (const wchar_t* f : { L"sl.interposer.dll", L"sl.common.dll", L"sl.dlss_g.dll", L"sl.reflex.dll", L"sl.pcl.dll", L"nvngx_dlssg.dll" })
 +		{
@@ -26059,12 +26073,14 @@ index 0000000..56cdd50
 +
 +		sl::Preferences pref{};
 +		pref.showConsole = false;
-+		pref.logLevel = fgcfg().debug ? sl::LogLevel::eVerbose : sl::LogLevel::eDefault;
++		pref.logLevel = (fgcfg().debug || !dev_log.empty()) ? sl::LogLevel::eVerbose : sl::LogLevel::eDefault;
++		if (!dev_log.empty()) pref.pathToLogsAndData = dev_log.c_str();
 +		pref.logMessageCallback = &sl_log_cb;
 +		pref.pathsToPlugins = paths;
 +		pref.numPathsToPlugins = 1;
 +		pref.flags = sl::PreferenceFlags::eDisableCLStateTracking | sl::PreferenceFlags::eDisableDebugText |
 +			sl::PreferenceFlags::eUseManualHooking | sl::PreferenceFlags::eUseFrameBasedResourceTagging;
++		if (!dev_log.empty()) pref.flags = static_cast<sl::PreferenceFlags>(static_cast<uint64_t>(pref.flags) & ~static_cast<uint64_t>(sl::PreferenceFlags::eDisableDebugText));
 +		// R?_DLSS_FG_OTA=1: let Streamline fetch and load NVIDIA's over-the-air plugin updates (default 0: the
 +		// matched set next to the exe). A driver-side "DLSS override" still swaps plugins in either way.
 +		if (penv_int("DLSS_FG_OTA", 0))
