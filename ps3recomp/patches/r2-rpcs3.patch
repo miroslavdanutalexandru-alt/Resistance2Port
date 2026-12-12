@@ -2245,7 +2245,7 @@ index 0e71b96..926f789 100644
  
  		// Updates the current_allocated_size metrics
 diff --git a/rpcs3/Emu/RSX/Common/surface_store.h b/rpcs3/Emu/RSX/Common/surface_store.h
-index c2685c9..602fcd5 100644
+index c2685c9..85f5274 100644
 --- a/rpcs3/Emu/RSX/Common/surface_store.h
 +++ b/rpcs3/Emu/RSX/Common/surface_store.h
 @@ -1,12 +1,16 @@
@@ -2428,7 +2428,36 @@ index c2685c9..602fcd5 100644
  		surface_type get_surface_at(u32 address)
  		{
  			auto It = m_render_targets_storage.find(address);
-@@ -1331,14 +1459,24 @@ namespace rsx
+@@ -1322,6 +1450,28 @@ namespace rsx
+ 
+ 			const auto test_range = utils::address_range32::start_length(texaddr, (required_pitch * required_height) - (required_pitch - required_width_in_bytes));
+ 
++			// R2PORT R2_RT_STALE_DROP (#41 purple band): a surface whose memory tag missed because a newer
++			// overlapping surface superseded it (shuffle_tag) would be reloaded from stale guest memory by
++			// memory_barrier and re-tagged as the newest write, so it got pasted over the newer surface.
++			// Collect the valid surfaces first and drop tag-missed ones a newer valid surface overlaps.
++			static const bool r2_stale_drop = [] { const char* e = std::getenv("R2_RT_STALE_DROP"); return !(e && *e == '0'); }();
++			rsx::simple_array<utils::pair<utils::address_range32, u64>> r2_valid;
++			if (r2_stale_drop && access.is_read())
++			{
++				auto collect = [&](surface_ranged_map& data)
++				{
++					for (auto it = data.begin_range(test_range); it != data.end(); ++it)
++					{
++						const auto s = it->second.get();
++						const auto r = s->get_memory_range();
++						if (r.overlaps(test_range) && s->last_use_tag && s->state_flags == rsx::surface_state_flags::ready && s->old_contents.empty() && s->test())
++							r2_valid.push_back({ r, s->last_use_tag });
++					}
++				};
++				if (m_render_targets_memory_range.valid() && test_range.overlaps(m_render_targets_memory_range)) collect(m_render_targets_storage);
++				if (m_depth_stencil_memory_range.valid() && test_range.overlaps(m_depth_stencil_memory_range)) collect(m_depth_stencil_storage);
++			}
++
+ 			auto process_list_function = [&](surface_ranged_map& data, bool is_depth)
+ 			{
+ 				for (auto it = data.begin_range(test_range); it != data.end(); ++it)
+@@ -1331,14 +1481,24 @@ namespace rsx
  						continue;
  
  					auto surface = it->second.get();
@@ -2453,7 +2482,7 @@ index c2685c9..602fcd5 100644
  
  					// 2D tests are done in format-agnostic rectangles (1bpp)
  					const u32 surface_width_in_bytes = surface->template get_surface_width<rsx::surface_metrics::bytes>();
-@@ -1357,6 +1495,7 @@ namespace rsx
+@@ -1357,6 +1517,7 @@ namespace rsx
  						if (dst_x >= required_width_in_bytes || dst_y >= required_height) [[unlikely]]
  						{
  							// Out of bounds
@@ -2461,7 +2490,7 @@ index c2685c9..602fcd5 100644
  							continue;
  						}
  
-@@ -1377,6 +1516,7 @@ namespace rsx
+@@ -1377,6 +1538,7 @@ namespace rsx
  						{
  							// Region lies outside the actual texture area, but inside the 'tile'
  							// In this case, a small region lies to the top-left corner, partially occupying the  target
@@ -2469,7 +2498,7 @@ index c2685c9..602fcd5 100644
  							continue;
  						}
  
-@@ -1389,6 +1529,7 @@ namespace rsx
+@@ -1389,19 +1551,50 @@ namespace rsx
  					if (width_in_bytes < required_bpp) [[unlikely]]
  					{
  						// There is nothing transferable here; less than 1 pixel available.
@@ -2477,7 +2506,33 @@ index c2685c9..602fcd5 100644
  						continue;
  					}
  
-@@ -1401,7 +1542,16 @@ namespace rsx
+ 					// Drop any excess subpixels on the requester side if any. Ensures division generates a perfect fitting rect without rounding bugs.
+ 					width_in_bytes -= (width_in_bytes % required_bpp);
+ 
++					if (!r2_valid.empty() && surface->last_use_tag && surface->state_flags == rsx::surface_state_flags::ready && !surface->test())
++					{
++						const auto stale_tag = surface->last_use_tag;
++						const bool superseded = std::any_of(r2_valid.begin(), r2_valid.end(), [&](const auto& v)
++						{
++							return v.second > stale_tag && v.first.overlaps(range);
++						});
++
++						if (superseded)
++						{
++							static const bool r2_log = std::getenv("R2_RT_STALE_LOG") != nullptr;
++							if (r2_log) [[unlikely]]
++								std::fprintf(stderr, "[r2stale] drop 0x%08x %ux%u tag %llu on lookup 0x%08x %ux%u\n", range.start,
++									surface->template get_surface_width<>(), surface->template get_surface_height<>(),
++									static_cast<unsigned long long>(stale_tag), texaddr, required_width, required_height);
++							dirty.emplace_back(range.start, is_depth);
++							r2_note(0x10);
++							continue;
++						}
++					}
++
+ 					// We need to track if this surface is reloaded from CPU during this next step.
+ 					const bool needs_reload = surface->needs_cpu_upload();
+ 
  					// Delay this as much as possible to avoid side-effects of spamming barrier
  					if (surface->memory_barrier(cmd, access); !surface->test())
  					{
@@ -2494,7 +2549,7 @@ index c2685c9..602fcd5 100644
  						continue;
  					}
  
-@@ -1424,6 +1574,7 @@ namespace rsx
+@@ -1424,6 +1617,7 @@ namespace rsx
  					info.dst_area.width = width_in_bytes / required_bpp;
  					info.dst_area.height = height;
  
@@ -2502,7 +2557,7 @@ index c2685c9..602fcd5 100644
  					result.push_back(std::move(info));
  				}
  			};
-@@ -1503,13 +1654,41 @@ namespace rsx
+@@ -1503,13 +1697,41 @@ namespace rsx
  			}
  		}
  
@@ -2545,7 +2600,7 @@ index c2685c9..602fcd5 100644
  			// TODO: Take WCB/WDB into account. Should speed this up a bit by skipping sync_tag calls
  			write_tag = rsx::get_shared_tag();
  
-@@ -1779,6 +1958,7 @@ namespace rsx
+@@ -1779,6 +2001,7 @@ namespace rsx
  					auto new_surface = Traits::get(sink);
  					ensure(copy.target == new_surface);
  					data.emplace(surface->get_memory_range(), std::move(sink));
