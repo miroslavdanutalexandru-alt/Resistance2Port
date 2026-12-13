@@ -8,7 +8,7 @@ A static recompilation of the PS3 game *Resistance 2* into a native Windows prog
 
 > **No game files are included.** You need your own copy of the game. Setup builds the game on your PC from your copy; the generated code and the built game never leave your PC, and no prebuilt game is released. (Full notice: [docs/FAQ.md](docs/FAQ.md#about-game-files).)
 
-**New in 0.4.1-beta:** the Compendium (weapons, enemies and intel from your own game files, on the launcher's Extras page), a Setup time estimate for your PC and fewer antivirus false alarms. See the [changelog](docs/CHANGELOG.md).
+**New in 0.4.2-beta:** the Chicago Leviathan flicker and green floor grates are fixed, no more purple band when firing, faster DLSS Frame Generation, fewer shader stutters, and new launcher extras (Add to Steam, settings code). See the [changelog](docs/CHANGELOG.md).
 
 ## What you need
 
