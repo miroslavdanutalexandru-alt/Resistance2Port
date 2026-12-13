@@ -3,6 +3,11 @@
 Short, plain-language list of what changed in each release. The long, technical notes are in
 [RELEASE_HISTORY.md](RELEASE_HISTORY.md); every switch is explained in [SETTINGS.md](SETTINGS.md).
 
+## Next release
+
+- **No more multi-second freezes in Badlands**: a number the game had just written into a used-up graphics command block (the value 1) was taken for an instruction to jump to the start of graphics memory, so the graphics thread replayed old commands, the game waited for it (`GPU sit and spin timeout`) and the screen froze for 1-5 s. That value is now ignored and the right return is taken. Badlands benchmark: 0 errors in 4 runs (before: 21 per run), 62-72 fps instead of 23-65. `R2_FIFO_RELINK_LOW=0` = old.
+- **Testing: skipping a movie with developer fast boot no longer opens the pause menu** (developer option): the skip press could still be held when the movie ended, so the first gameplay frame saw Start and paused. Start is now held released for 300 ms after a skipped movie (`PORT_SKIP_END_CLEAR=0` = old).
+
 ## 0.4.2-beta
 
 Visual fixes for the Chicago Leviathan fight and firing glow, faster DLSS Frame Generation, fewer shader stutters, and new launcher extras.

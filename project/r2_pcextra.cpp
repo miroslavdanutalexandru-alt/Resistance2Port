@@ -340,15 +340,30 @@ static void file_open_cb(int slot, const char* path)
     if (lv != s_level) { s_level = lv; s_level_gen++; LOG("level: %s", lv.c_str()); port_shader_record_level(lv.c_str()); }
     g_port_front_end = lv == "lobby";
 }
+/* A skip pulse (80 ms of Start) still running when the movie closes reached the first gameplay frames as a
+ * Start press: the pause menu opened right after a skipped movie (Badlands s19_cp_titan_battle_2, func_001A956C
+ * pause check at 0x001AACE4 -> state stack 8). On close: drop the pulse and hold Start released for 300 ms.
+ * PORT_SKIP_END_CLEAR=0: old behaviour. */
+static void skip_end_clear(void)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("PORT_SKIP_END_CLEAR"); on = (e && *e) ? atoi(e) != 0 : 1; }
+    const ULONGLONG now = GetTickCount64();
+    if (!on || !s_skip_fire_ms || now - s_skip_fire_ms > 2000) return;
+    g_pad_inj_btn = 0; g_pad_inj_clear = 0x0008u /* START */;
+    g_pad_inj_sticks = 0x80808080u; g_pad_inj_until = now + 300;
+    s_skip_fire_ms = 0;
+    LOG("movie skip: movie closed, Start held released for 300 ms (no pause press in play)");
+}
 static void file_close_cb(int slot)
 {
     if (movie_track()) {
         std::lock_guard<std::mutex> g(s_mv_mu);
         if (s_mv_slots.erase(slot)) {
             s_movie_slot = s_mv_slots.empty() ? -1 : *s_mv_slots.begin();
-            if (s_movie_slot < 0) { LOG("movie closed (%s)", skip_mech_name(s_skip_mech)); s_skip_mech = 0; }
+            if (s_movie_slot < 0) { LOG("movie closed (%s)", skip_mech_name(s_skip_mech)); s_skip_mech = 0; skip_end_clear(); }
         }
-    } else if (slot == s_movie_slot) { s_movie_slot = -1; LOG("movie closed (%s)", skip_mech_name(s_skip_mech)); s_skip_mech = 0; }
+    } else if (slot == s_movie_slot) { s_movie_slot = -1; LOG("movie closed (%s)", skip_mech_name(s_skip_mech)); s_skip_mech = 0; skip_end_clear(); }
 }
 /* The campaign difficulty: the int at 0x00DEF0F4 (BCES00226 1.00; .data, initial value 2). The menus' StartGame
  * (New Game, func_00271BB4) and LoadCheckpoint (Load Level, func_00272D04) store their difficulty row r as
