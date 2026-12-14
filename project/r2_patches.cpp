@@ -274,6 +274,7 @@ extern "C" uint32_t r2_timing_frames(uint32_t n, uint32_t maxv)
  *            =21:9 | 32:9 | <w>:<h> | <w>x<h> | <float>   fixed */
 #include <cmath>
 #include <mutex>
+#include <chrono>
 extern "C" void* g_kbm_hwnd;   /* the game window (rsx backends) */
 extern "C" __declspec(dllimport) int __stdcall GetClientRect(void* hwnd, long* rect);
 extern "C" __declspec(dllimport) unsigned long long __stdcall GetTickCount64(void);
@@ -465,6 +466,41 @@ extern "C" double r2_lod_fov(uint32_t view, double fov)
 
 static void frustum_aspect_body(ppu_context* ctx, int hfov);
 
+/* R2_FOV_SCRIPTED_ORIG (default on; 0 = old): scripted camera shots get the
+ * game's own FOV (GitHub R2 #34). Some shots tilt and roll the camera over
+ * places the level only builds for that framing -- e.g. Chicago, the Leviathan
+ * grab at the skyscraper edge (s16_cp_leviathan_2) -- and a wider FOV shows the
+ * empty space next to it as grey/white wedges. The player camera never rolls:
+ * its right axis (camera manager +0x20D0, read in func_00712A50 where r28 = the
+ * manager) is level, x.y = 0.000, in normal play; scripted shots roll it
+ * (|x.y| 0.04..0.6). While it is rolled the FOV widening fades out (~0.15 s)
+ * and fades back in (~0.4 s) when the shot ends. */
+static double g_fov_scripted = 0.0;          /* 0 = widened, 1 = original FOV */
+
+static void fov_scripted_update(const ppu_context* ctx)
+{
+    static int on = -1;
+    if (on < 0) {
+        on = env_flag("R2_FOV_SCRIPTED_ORIG") != 0;
+        fprintf(stderr, "[patch] scripted camera shots keep the original FOV (R2_FOV_SCRIPTED_ORIG): %s\n", on ? "on" : "off");
+    }
+    if (!on || (uint32_t)ctx->lr != 0x00712B28u) return;
+    const uint32_t mgr = (uint32_t)ctx->gpr[28];
+    if (!mgr) return;
+    const double xy = fabs((double)u2f(vm_read32(mgr + 0x20D4u)));
+    const double target = xy > 0.02 ? 1.0 : 0.0;
+    static std::chrono::steady_clock::time_point last;
+    static bool have_last;
+    const auto now = std::chrono::steady_clock::now();
+    double dt = have_last ? std::chrono::duration<double>(now - last).count() : 0.0;
+    last = now; have_last = true;
+    if (dt > 0.1) dt = 0.1;
+    const double prev = g_fov_scripted;
+    if (target > g_fov_scripted) g_fov_scripted = (g_fov_scripted + dt / 0.15 > 1.0 ? 1.0 : g_fov_scripted + dt / 0.15);
+    else if (target < g_fov_scripted) g_fov_scripted = (g_fov_scripted - dt / 0.4 < 0.0 ? 0.0 : g_fov_scripted - dt / 0.4);
+    if ((prev == 0.0) != (g_fov_scripted == 0.0))
+        fprintf(stderr, "[patch] FOV: scripted camera shot %s\n", g_fov_scripted > 0.0 ? "(original FOV)" : "ended");
+}
 extern "C" void r2_frustum_aspect(ppu_context* ctx, int hfov)
 {
     const double fov0 = ctx->fpr[3], a0 = ctx->fpr[4];
@@ -490,7 +526,8 @@ static void frustum_aspect_body(ppu_context* ctx, int hfov)
         const double fov = ctx->fpr[3];
         if (g_fov_k != 1.0f && fov > 1.0 && fov < 170.0 && !viewmodel_frustum(ctx)) {
             const double h = fov * (3.14159265358979323846 / 360.0);
-            const double ratio = game_tan(h, g_fov_k) / game_tan(h, 1.0);
+            fov_scripted_update(ctx);
+            const double ratio = 1.0 + (game_tan(h, g_fov_k) / game_tan(h, 1.0) - 1.0) * (1.0 - g_fov_scripted);
             if (ratio > 1.0 && ratio < 20.0)
                 ctx->fpr[3] = (double)(float)(atan(tan(h) * ratio) * (360.0 / 3.14159265358979323846));
         }
