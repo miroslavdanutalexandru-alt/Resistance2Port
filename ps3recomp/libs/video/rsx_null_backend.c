@@ -184,6 +184,16 @@ static int s_present_suppressed = 0;
 static volatile LONG s_splash_step = 0, s_splash_steps = 0, s_splash_done = 0, s_splash_total = 0;
 static volatile LONG s_splash_skip = 0, s_splash_blank_once = 0;
 static volatile LONGLONG s_splash_t0 = 0, s_splash_inval = 0;
+/* Launcher report 205108: the preload was skipped by a click 0.5 s after the screen appeared (a double-clicked Play
+ * button, or the click that focuses the window), and the session then stuttered on ~260 shader builds. Skip input
+ * counts only after PORT_SPLASH_SKIP_GUARD_MS (default 2000; 0 = old) and not from a click that activates the window. */
+static volatile LONGLONG s_splash_click_activated = 0; /* GetTickCount64 of the last click activation */
+static int nb_splash_input_ok(void)
+{
+    static long guard_ms = -1;
+    if (guard_ms < 0) { const char* e = getenv("PORT_SPLASH_SKIP_GUARD_MS"); guard_ms = (e && *e) ? atol(e) : 2000; if (guard_ms < 0) guard_ms = 0; }
+    return GetTickCount64() - (ULONGLONG)s_splash_t0 >= (ULONGLONG)guard_ms;
+}
 static HFONT s_splash_font[3];
 /* rsx_null_backend_splash_gdi(0): the renderer presents the start-up screen into its swap chain
  * (VKGSRender.cpp preload_shaders, PORT_OSD), which exclusive fullscreen shows and GDI does not.
@@ -389,8 +399,14 @@ static LRESULT CALLBACK null_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == VK_RETURN) return 0;                  /* no beep for Alt+Enter */
         break;
 
+    case WM_ACTIVATE:
+        /* the click that only brings the window to the front must not skip the start-up compile */
+        if (LOWORD(wp) == WA_CLICKACTIVE) s_splash_click_activated = (LONGLONG)GetTickCount64();
+        break;
+
     case WM_LBUTTONDOWN:
-        if (s_splash_step > 0 && !InterlockedExchange(&s_splash_skip, 1)) {
+        if (GetTickCount64() - (ULONGLONG)s_splash_click_activated < 500) break;
+        if (s_splash_step > 0 && nb_splash_input_ok() && !InterlockedExchange(&s_splash_skip, 1)) {
             printf("[RSX null] start-up shader compile: skip requested (click)\n");
             InvalidateRect(hwnd, NULL, FALSE);
         }
@@ -398,7 +414,7 @@ static LRESULT CALLBACK null_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_KEYDOWN:
         if (s_splash_step > 0 && (wp == VK_ESCAPE || wp == VK_SPACE || wp == VK_RETURN)) {
-            if (!InterlockedExchange(&s_splash_skip, 1)) {
+            if (nb_splash_input_ok() && !InterlockedExchange(&s_splash_skip, 1)) {
                 printf("[RSX null] start-up shader compile: skip requested (key)\n");
                 InvalidateRect(hwnd, NULL, FALSE);
             }

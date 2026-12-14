@@ -70007,7 +70007,7 @@ index 0000000..2a66b45
 +}
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/rsx_cache.h b/rpcs3/Emu/RSX/rsx_cache.h
-index 18681e2..c988cd8 100644
+index 18681e2..c05ee51 100644
 --- a/rpcs3/Emu/RSX/rsx_cache.h
 +++ b/rpcs3/Emu/RSX/rsx_cache.h
 @@ -13,6 +13,19 @@
@@ -70182,7 +70182,7 @@ index 18681e2..c988cd8 100644
  				{
  					thread_ctrl::wait_for(16'000); // Around 60fps should be good enough
  
-@@ -215,13 +288,60 @@ namespace rsx
+@@ -215,13 +288,69 @@ namespace rsx
  				}
  			}
  
@@ -70223,6 +70223,15 @@ index 18681e2..c988cd8 100644
 +		std::function<void(u32, u32, bool)> r2_bg_progress;
 +
 +		bool r2_background_running() const { return !m_r2_bg_threads.empty(); }
++		// R2PORT (launcher report 205108): the start-up screen says a skip leaves the rest to compile while you play, but with
++		// the full preload (R2_PRELOAD_BOOT=-1) every pipeline not linked yet was built on demand by its first draw (~260
++		// stalls up to 1.3 s on an RX 7900 XTX). A skip in the link step now hands them to the background threads, as the
++		// boot-set modes do. PORT_PRELOAD_SKIP_BG=0 = old (on demand).
++		static bool r2_skip_to_background()
++		{
++			static const bool on = [] { const char* e = std::getenv("PORT_PRELOAD_SKIP_BG"); return !(e && e[0] == '0'); }();
++			return on;
++		}
 +
 +		// R2PORT: stops and joins the background preload; must run before the pipe compilers are destroyed
 +		void r2_stop_background()
@@ -70244,7 +70253,7 @@ index 18681e2..c988cd8 100644
  
  		shaders_cache(backend_storage& storage, std::string pipeline_class, std::string version_prefix_str = "v1")
  			: version_prefix(std::move(version_prefix_str))
-@@ -247,13 +367,22 @@ namespace rsx
+@@ -247,13 +376,22 @@ namespace rsx
  
  			std::string directory_path = root_path + "/pipelines/" + pipeline_class_name + "/" + version_prefix;
  
@@ -70268,7 +70277,7 @@ index 18681e2..c988cd8 100644
  			}
  
  			std::vector<fs::dir_entry> entries;
-@@ -266,12 +395,61 @@ namespace rsx
+@@ -266,12 +404,61 @@ namespace rsx
  				entries.push_back(tmp);
  			}
  
@@ -70331,7 +70340,7 @@ index 18681e2..c988cd8 100644
  
  			// Progress dialog
  			std::unique_ptr<shader_loading_dialog> fallback_dlg;
-@@ -293,20 +471,118 @@ namespace rsx
+@@ -293,20 +480,118 @@ namespace rsx
  				: steady_clock::time_point::max();
  
  			// Preload everything needed to compile the shaders
@@ -70415,7 +70424,7 @@ index 18681e2..c988cd8 100644
 +			// background threads as well
 +			const u32 bg_begin = dlg->skip_requested() ? linked : boot;
 +			r2_boot_linked = linked;
-+			if ((r2_async || r2_recent) && bg_begin < entry_count && !Emu.IsStopped() && !r2preload::faulted())
++			if ((r2_async || r2_recent || (dlg->skip_requested() && r2_skip_to_background())) && bg_begin < entry_count && !Emu.IsStopped() && !r2preload::faulted())
 +			{
 +				m_r2_bg_entries = std::move(unpacked_ptr);
 +				m_r2_bg_names = std::move(names);
@@ -70424,7 +70433,7 @@ index 18681e2..c988cd8 100644
 +				m_r2_bg_next = bg_begin;
 +				m_r2_bg_done = 0;
 +				m_r2_bg_stop = false;
-+				const u32 n = std::max(1u, std::min(entry_count - boot, r2_preload_threads));
++				const u32 n = std::max(1u, std::min(entry_count - bg_begin, r2_preload_threads));
 +				m_r2_bg_live = n;
 +				for (u32 i = 0; i < n; ++i)
 +				{
@@ -70453,7 +70462,7 @@ index 18681e2..c988cd8 100644
  		void store(const pipeline_storage_type &pipeline, const RSXVertexProgram &vp, const RSXFragmentProgram &fp)
  		{
  			if (root_path.empty())
-@@ -357,6 +633,8 @@ namespace rsx
+@@ -357,6 +642,8 @@ namespace rsx
  			const usz state_hash = rpcs3::hash_array(state_params);
  
  			const std::string pipeline_file_name = fmt::format("%llX+%llX+%llX+%llX.bin", data.vertex_program_hash, data.fragment_program_hash, data.pipeline_storage_hash, state_hash);
@@ -70462,7 +70471,7 @@ index 18681e2..c988cd8 100644
  			const std::string pipeline_path = root_path + "/pipelines/" + pipeline_class_name + "/" + version_prefix + "/" + pipeline_file_name;
  			fs::write_file(pipeline_path, fs::rewrite, &data, sizeof(data));
  		}
-@@ -428,6 +706,7 @@ namespace rsx
+@@ -428,6 +715,7 @@ namespace rsx
  			fp.texture_state.multisampled_textures = data.fp_multisampled_textures;
  			fp.texcoord_control_mask = data.fp_texcoord_control;
  			fp.two_sided_lighting = !!(data.fp_lighting_flags & 0x1);
@@ -70470,7 +70479,7 @@ index 18681e2..c988cd8 100644
  			fp.mrt_buffers_count = data.fp_mrt_count;
  
  			return result;
-@@ -471,7 +750,7 @@ namespace rsx
+@@ -471,7 +759,7 @@ namespace rsx
  			data_block.fp_ctrl = fp.ctrl;
  			data_block.fp_texture_dimensions = fp.texture_state.texture_dimensions;
  			data_block.fp_texcoord_control = fp.texcoord_control_mask;
@@ -70479,7 +70488,7 @@ index 18681e2..c988cd8 100644
  			data_block.fp_shadow_textures = fp.texture_state.shadow_textures;
  			data_block.fp_redirected_textures = fp.texture_state.redirected_textures;
  			data_block.fp_multisampled_textures = fp.texture_state.multisampled_textures;
-@@ -518,7 +797,31 @@ namespace rsx
+@@ -518,7 +806,31 @@ namespace rsx
  				return u64(local_addr) | (u64(data_length) << 32);
  			}
  
@@ -70511,7 +70520,7 @@ index 18681e2..c988cd8 100644
  
  			const storage_type* find_vertex_range(u32 local_addr, u32 data_length) override
  			{
-@@ -532,7 +835,7 @@ namespace rsx
+@@ -532,7 +844,7 @@ namespace rsx
  
  				// Check if data in local_address changed vs what was stored in the vertex_cache
  				if (auto sudo_ptr = vm::get_super_ptr<char>(local_addr);
@@ -70520,7 +70529,7 @@ index 18681e2..c988cd8 100644
  				{
  					vertex_ranges.erase(key);
  					return nullptr;
-@@ -550,7 +853,7 @@ namespace rsx
+@@ -550,7 +862,7 @@ namespace rsx
  
  				if (auto sudo_ptr = vm::get_super_ptr<char>(local_addr); data_length >= 8)
  				{
