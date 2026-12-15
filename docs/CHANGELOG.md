@@ -5,6 +5,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 
 ## Next release
 
+- **Fewer motion holes on characters' boots and hands (Frame Generation)**: a re-skinned mesh whose vertex count changed between frames got only camera motion (small blue patches in the motion view, slight FG smearing on feet). When it stays in the same buffer, last frame's vertices are now read at the right offset; `RSX_DLSS_OBJMV_DEFORM_SUBRANGE=0` turns it off.
 - **Less Frame Generation ghosting on animated characters**: characters and cloth the game re-skins every frame could be matched with another mesh's previous frame and got only camera motion, so FG smeared them (e.g. the soldiers in the Iceland VTOL). They now find their own previous frame (by matching vertex positions when several fit), and meshes that were paired with a look-alike now get their own motion; `RSX_DLSS_OBJMV_DEFORM_REPAIR=0` = old.
 - **Dynamic resolution stays down on loading screens and menus**: the light loading and menu frames made it step back up to full resolution, then drop again as soon as play resumed (hitches and slow-motion feel). Only in-game frames count now; `RSX_DYN_RES_SCENE_ONLY=0` = old.
 
