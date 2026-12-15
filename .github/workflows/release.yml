@@ -106,6 +106,14 @@ jobs:
           Write-Output $v
           if ($v -notmatch "clang version $([regex]::Escape($env:LLVM_VERSION))") { Write-Output "Not LLVM $env:LLVM_VERSION"; exit 1 }
 
+      - name: Version header for Launcher.exe
+        # The same build\port_version.h that build.bat writes (launcher.rc reads it with /d PV_HDR).
+        shell: pwsh
+        run: |
+          $v = (Get-Content -LiteralPath VERSION -TotalCount 1).Trim()
+          $p = ($v -split '-')[0] -split '\.'
+          New-Item -ItemType Directory -Force build | Out-Null
+          "#define PV_MAJ $($p[0])`n#define PV_MIN $($p[1])`n#define PV_PAT $($p[2])`n#define PV_STR `"$v`"" | Set-Content -Encoding ascii build\port_version.h
       - name: Launcher.exe
         # The same commands as the launcher step of build.bat (clang-cl from the LLVM 22 above, MSVC libraries from Visual Studio).
         # The game itself is never built here (it needs the player's game files). LLVM 22 is needed here because of
@@ -120,7 +128,7 @@ jobs:
           set "PATH=C:\Program Files\LLVM\bin;%PATH%"
           where clang-cl || exit /b 1
           if not exist build mkdir build
-          rc /nologo /i project /fo build\launcher.res project\launcher.rc || exit /b 1
+          rc /nologo /i project /i build /d PV_HDR /fo build\launcher.res project\launcher.rc || exit /b 1
           clang-cl /nologo /O2 /EHsc /W0 project\launcher.cpp /Fo:build\launcher.obj /Fe:Launcher.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED build\launcher.res user32.lib gdi32.lib shell32.lib gdiplus.lib dwmapi.lib || exit /b 1
           if not exist Launcher.exe exit /b 1
 
