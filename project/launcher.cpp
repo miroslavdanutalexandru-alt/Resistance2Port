@@ -302,11 +302,6 @@ static void register_options()
                "Draws objects whose shaders are still compiling with a slower method so nothing goes "
                "invisible. Rarely needed; Off is recommended.",
                "R2_SHADER_INTERP", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
-    // VKR2Preload.cpp r2seed (port_r2seed.h): tools\pipeline_seed.bin joins the preload (identifiers only, no shader code)
-    add_option(SEC_SHADERS, "shaderseed", "Shared shader list",
-               "Also builds shaders recorded by other players, so new areas do not stutter the first time. "
-               "Recommended: On.",
-               "PORT_SHADER_SEED", { {"On", ""}, {"Off", "0"} }, 0, {}, "rpcs3");
     // VKRecordThread.cpp / VKSplit2.h / VKR2Upscaler.cpp pipe_split_mode: RSX_RECORD_THREAD, RSX_SPLIT2, RSX_PIPE_SPLIT
     // default to RSX_HELPER_THREADS (unset = on); each of them still wins when set in settings.bat by hand
     add_option(SEC_SHADERS, "helperthreads", "Renderer helper threads",
@@ -2478,7 +2473,7 @@ static void reload_art();
 #include "launcher_share.inc"               // Extras: settings share code
 
 // ---- Home page: key art banner, title, version, Play, status, what's new, this PC ----------------------------
-#define PORT_RELEASE_VERSION "0.4.2-beta"
+#define PORT_RELEASE_VERSION "0.4.3-beta"
 // the version shown in the launcher: this build's release, or the VERSION file when an update made it newer
 static const std::string& port_version()
 {
@@ -2490,11 +2485,10 @@ static const std::string& port_version()
     return v;
 }
 static const char* const g_whats_new[] = {
-    "Chicago Leviathan flicker and green grates fixed.",
-    "No more purple band when firing.",
-    "Faster DLSS Frame Generation, fewer shader stutters.",
-    "New: Dynamic resolution, Add to Steam, settings code.",
-    "Fewer antivirus false alarms.",
+    "AMD crash in Twin Falls fixed (#44).",
+    "No more multi-second freezes in Badlands.",
+    "Wider FOV: no grey holes in camera shots (#34).",
+    "Shader compile can no longer be skipped by a stray click.",
 };
 static std::string game_files_missing();
 static const std::string& home_missing()     // game_files_missing(), re-checked at most every 2 s (layout runs often)

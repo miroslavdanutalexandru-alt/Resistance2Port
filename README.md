@@ -8,7 +8,7 @@ A static recompilation of the PS3 game *Resistance 2* into a native Windows prog
 
 > **No game files are included.** You need your own copy of the game. Setup builds the game on your PC from your copy; the generated code and the built game never leave your PC, and no prebuilt game is released. (Full notice: [docs/FAQ.md](docs/FAQ.md#about-game-files).)
 
-**New in 0.4.2-beta:** the Chicago Leviathan flicker and green floor grates are fixed, no more purple band when firing, faster DLSS Frame Generation, fewer shader stutters, and new launcher extras (Add to Steam, settings code). See the [changelog](docs/CHANGELOG.md).
+**New in 0.4.3-beta:** an AMD crash fix, no more multi-second freezes in Badlands, no grey holes in scripted camera shots with a wider FOV, and a steadier shader compile screen. See the [changelog](docs/CHANGELOG.md).
 
 ## What you need
 

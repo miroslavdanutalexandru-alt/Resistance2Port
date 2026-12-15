@@ -5,6 +5,11 @@ Short, plain-language list of what changed in each release. The long, technical 
 
 ## Next release
 
+## 0.4.3-beta
+
+AMD crash fix, no more Badlands freezes, wider-FOV camera fix and a steadier shader compile.
+
+- **The shared shader list is always used**: the option to turn it off is gone from the launcher, and an Off saved by an older version no longer counts. The list only holds shader identifiers; the shaders are built from your own game files.
 - **AMD crash fix (#44)**: on AMD cards the game could crash in the graphics driver (`amdvlk64.dll`) in Twin Falls, right after an autosave or a trophy. The crash was a visibility-check reset sent to the driver without its query pool. Such commands are now dropped (and logged once as `[rec] ... null query pool`) instead of reaching the driver. `RSX_QUERY_NULL_GUARD=0` = old.
 - **No more multi-second freezes in Badlands**: a number the game had just written into a used-up graphics command block (the value 1) was taken for an instruction to jump to the start of graphics memory, so the graphics thread replayed old commands, the game waited for it (`GPU sit and spin timeout`) and the screen froze for 1-5 s. That value is now ignored and the right return is taken. Badlands benchmark: 0 errors in 4 runs (before: 21 per run), 62-72 fps instead of 23-65. `R2_FIFO_RELINK_LOW=0` = old.
 - **Testing: skipping a movie with developer fast boot no longer opens the pause menu** (developer option): the skip press could still be held when the movie ended, so the first gameplay frame saw Start and paused. Start is now held released for 300 ms after a skipped movie (`PORT_SKIP_END_CLEAR=0` = old).

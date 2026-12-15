@@ -75,7 +75,6 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Performance › Processor | Reduce detail when the CPU is slow | **Never**, Original (36.6 ms), Earlier (30 ms, weak CPUs) | `R2_GOVERNOR_MS` (`orig` / `30`); *Recommended for this PC* picks Original on 4-core CPUs |
 | Performance › Processor | Renderer helper threads | **On**, Off | `RSX_HELPER_THREADS` (`0` = Off; see *Renderer helper threads* in [SHADERS.md](SHADERS.md)) |
 | Performance › Shader cache | Shader compilation | see the Performance page help | `R2_SHADER_MODE` |
-| Performance › Shader cache | Shared shader list (preload shaders other players recorded) | **On** (when `tools\pipeline_seed.bin` is there), Off | `PORT_SHADER_SEED` (`0`; old name `PORT_PIPELINE_SEED=0`) |
 | Controls › Controller | Controller button prompts | Auto, Xbox, PlayStation, Nintendo, Keyboard keys | `R2_PAD_GLYPHS` (`auto`/`xbox`/`ps`/`nintendo`/`keys`) |
 | Controls › Controller | Confirm button, Vibration | **Cross**, Circle / **100 %** … Off | `PS3_ENTER_BUTTON` (`circle`), `PAD_RUMBLE` |
 | Controls › Aiming and sticks | Stick outer deadzone, Stick anti-deadzone, Trigger deadzone, Turn boost, Modern aiming, Modern aiming curve, Modern aiming deadzone, Crouch button | see *Controllers (SDL3)* in [CONTROLS.md](CONTROLS.md) | `PAD_OUTER_DEADZONE`, `PAD_ANTI_DEADZONE`, `PAD_TRIGGER_DEADZONE`, `PAD_TURN_BOOST`, `PORT_PAD_MODERN_AIM`, `PORT_PAD_MODERN_CURVE`, `PORT_PAD_MODERN_DZ`, `PAD_CROUCH_MODE` |

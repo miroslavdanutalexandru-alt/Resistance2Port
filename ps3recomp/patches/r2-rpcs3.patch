@@ -37917,10 +37917,10 @@ index 0000000..41cee9c
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Preload.cpp b/rpcs3/Emu/RSX/VK/VKR2Preload.cpp
 new file mode 100644
-index 0000000..8e3eb43
+index 0000000..3fde227
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Preload.cpp
-@@ -0,0 +1,922 @@
+@@ -0,0 +1,923 @@
 +// R2PORT (GitHub issue #10): breadcrumb, quarantine and SEH guard of the shader preload (see port_r2preload.h).
 +
 +#include "Emu/RSX/port_r2preload.h"
@@ -38746,9 +38746,10 @@ index 0000000..8e3eb43
 +					g.baseline.insert(upper(std::string(l.substr(l.find_last_of('/') + 1))));
 +			});
 +
-+			const char* e = std::getenv("PORT_SHADER_SEED");
-+			if (!(e && *e)) e = std::getenv("PORT_PIPELINE_SEED"); // the earlier name of the switch
-+			const bool seed_on = !(e && *e && env_off(e));
++			// Always on since 0.4.3 (the launcher option is gone; PORT_SHADER_SEED / PORT_PIPELINE_SEED = 0 left in an old
++			// settings.bat no longer turn it off). PORT_SHADER_SEED_DISABLE=1 = off, for developers.
++			const char* e = std::getenv("PORT_SHADER_SEED_DISABLE");
++			const bool seed_on = !(e && *e && !env_off(e));
 +			if (seed_on)
 +			{
 +				if (fs::file f{ g.seed_file })
@@ -38768,7 +38769,7 @@ index 0000000..8e3eb43
 +							g.baseline.insert(upper(r.name));
 +							g.seed.push_back(std::move(r));
 +						}
-+						std::printf("[shaders] shared list: %u pipelines other players recorded join the preload%s (%s; PORT_SHADER_SEED=0 turns it off)\n",
++						std::printf("[shaders] shared list: %u pipelines other players recorded join the preload%s (%s)\n",
 +							static_cast<unsigned>(g.seed.size()), s.error.empty() ? "" : " (file is truncated)", g.seed_file.c_str());
 +					}
 +					std::fflush(stdout);
@@ -38776,7 +38777,7 @@ index 0000000..8e3eb43
 +			}
 +			else
 +			{
-+				std::printf("[shaders] shared list: off (PORT_SHADER_SEED=0)\n");
++				std::printf("[shaders] shared list: off (PORT_SHADER_SEED_DISABLE)\n");
 +				std::fflush(stdout);
 +			}
 +
