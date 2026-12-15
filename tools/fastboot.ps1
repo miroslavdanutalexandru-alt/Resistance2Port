@@ -17,10 +17,13 @@
 #           runs in the background, quits; waits for it and prints the logs\bench\bench_history.csv row (no menu script).
 # -Env      @{NAME='value'} set after settings.bat and the fast boot switches ('' = unset), e.g.
 #           @{PORT_BOOT_DIFFICULTY='hard'} (casual / hard / superhuman instead of Normal).
+# -RenderDoc  run the game under RenderDoc (renderdoccmd, same environment); captures go to logs\rdoc\r2_frameN.rdc.
+#           With -Env @{RSX_RDOC_FRAMES='1'; RSX_RDOC_AT='<guest flip>'} a whole guest frame is captured with no key
+#           press and no window focus (VKR3Rdoc.h). Open the .rdc in RenderDoc (or the renderdoc MCP).
 # Saves: the savedata folder is copied first and put back by a watcher when the game exits (-KeepSaves: not).
 # Prints the game's PID. The game keeps running; close only that PID. Env: PORT_FAST_BOOT=1, PORT_BOOT_LEVEL=<level>.
 param([string]$Level = '', [string]$Exe = '', [int]$Seconds = 0, [string]$GameDir = '', [string]$Log = '',
-      [switch]$Cutscenes, [switch]$KeepSaves, [switch]$List, [int]$Bench = 0, [int]$Settle = 10, [string]$Checkpoint = '', [switch]$Menus, [hashtable]$Env = @{})
+      [switch]$Cutscenes, [switch]$KeepSaves, [switch]$List, [int]$Bench = 0, [int]$Settle = 10, [string]$Checkpoint = '', [switch]$Menus, [hashtable]$Env = @{}, [switch]$RenderDoc)
 
 $ErrorActionPreference = 'Stop'
 $ExeName = 'Resistance2.exe'
@@ -96,12 +99,26 @@ if (-not $KeepSaves -and (Test-Path $save)) {
     else { & robocopy $save $bk /MIR /NJH /NJS /NFL /NDL /NP | Out-Null }
 }
 $t0 = Get-Date
-$cmd = Start-Process -FilePath $env:ComSpec -ArgumentList "/c `"`"$Exe`" `"$elf`" > `"$Log`" 2>&1`"" `
+$run = "`"$Exe`" `"$elf`""
+if ($RenderDoc) {
+    $rdc = Join-Path ${env:ProgramFiles} 'RenderDoc\renderdoccmd.exe'
+    if (-not (Test-Path $rdc)) { throw "RenderDoc is not installed ($rdc)" }
+    $rdir = Join-Path $GameDir 'logs\rdoc'
+    New-Item -ItemType Directory -Force $rdir | Out-Null
+    $run = "`"$rdc`" capture -w -d `"$GameDir`" -c `"$(Join-Path $rdir 'r2')`" $run"
+}
+$cmd = Start-Process -FilePath $env:ComSpec -ArgumentList "/c `"$run > `"$Log`" 2>&1`"" `
     -WorkingDirectory $GameDir -WindowStyle Hidden -PassThru
 $game = $null
 for ($i = 0; $i -lt 100 -and -not $game; $i++) {
     Start-Sleep -Milliseconds 100
-    $game = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($cmd.Id) AND Name='$ExeName'" | Select-Object -First 1
+    $parent = $cmd.Id
+    if ($RenderDoc) {
+        $w = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($cmd.Id) AND Name='renderdoccmd.exe'" | Select-Object -First 1
+        if (-not $w) { continue }
+        $parent = $w.ProcessId
+    }
+    $game = Get-CimInstance Win32_Process -Filter "ParentProcessId=$parent AND Name='$ExeName'" | Select-Object -First 1
 }
 if (-not $game) { throw "the game did not start (see $Log)" }
 Write-Host "level $name  exe $Exe  log $Log"
