@@ -55377,10 +55377,10 @@ index 0000000..6e892d7
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKRecordThread.cpp b/rpcs3/Emu/RSX/VK/VKRecordThread.cpp
 new file mode 100644
-index 0000000..56cab8d
+index 0000000..6b1976e
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKRecordThread.cpp
-@@ -0,0 +1,1222 @@
+@@ -0,0 +1,1247 @@
 +// R3PORT: RSX_RECORD_THREAD (see VKRecordThread.h)
 +#define R2REC_NO_REDIRECT
 +#include "stdafx.h"
@@ -56253,14 +56253,39 @@ index 0000000..56cab8d
 +	void d_vkCmdDispatch(VkCommandBuffer c, uint32_t x, uint32_t y, uint32_t z) { tag(k_dispatch); pod<vkCmdDispatch>(c, x, y, z); }
 +	void d_vkCmdFillBuffer(VkCommandBuffer c, VkBuffer b, VkDeviceSize o, VkDeviceSize sz, uint32_t v) { tag(k_xfer); pod<vkCmdFillBuffer>(c, b, o, sz, v); }
 +	void d_vkCmdSetEvent(VkCommandBuffer c, VkEvent e, VkPipelineStageFlags m) { tag(k_sync); pod<vkCmdSetEvent>(c, e, m); }
-+	void d_vkCmdBeginQuery(VkCommandBuffer c, VkQueryPool p, uint32_t q, VkQueryControlFlags f) { tag(k_query); pod<vkCmdBeginQuery>(c, p, q, f); }
-+	void d_vkCmdEndQuery(VkCommandBuffer c, VkQueryPool p, uint32_t q) { tag(k_query); pod<vkCmdEndQuery>(c, p, q); }
-+	void d_vkCmdResetQueryPool(VkCommandBuffer c, VkQueryPool p, uint32_t f, uint32_t n) { tag(k_query); pod<vkCmdResetQueryPool>(c, p, f, n); }
++	// R2PORT (#44): a query command with a null pool crashes the AMD driver (amdvlk64 ResetQueryPool reads the pool's
++	// type). Drop it and say where it was caught (recorded / replayed) instead. RSX_QUERY_NULL_GUARD=0 = old.
++	bool null_pool(VkQueryPool p, const char* fn, bool replay, uint32_t a, uint32_t b)
++	{
++		static const bool on = env_int("RSX_QUERY_NULL_GUARD", 1) != 0;
++		if (p != VK_NULL_HANDLE || !on)
++		{
++			return false;
++		}
++		static std::atomic<u32> logged{0};
++		if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
++		{
++			std::fprintf(stderr, "[rec] %s with a null query pool (%u, %u) dropped when %s (RSX_QUERY_NULL_GUARD)\n", fn, a, b, replay ? "replayed" : "recorded");
++		}
++		return true;
++	}
++	void g_vkCmdBeginQuery(VkCommandBuffer c, VkQueryPool p, uint32_t q, VkQueryControlFlags f) { if (!null_pool(p, "vkCmdBeginQuery", true, q, f)) vkCmdBeginQuery(c, p, q, f); }
++	void g_vkCmdEndQuery(VkCommandBuffer c, VkQueryPool p, uint32_t q) { if (!null_pool(p, "vkCmdEndQuery", true, q, 0)) vkCmdEndQuery(c, p, q); }
++	void g_vkCmdResetQueryPool(VkCommandBuffer c, VkQueryPool p, uint32_t f, uint32_t n) { if (!null_pool(p, "vkCmdResetQueryPool", true, f, n)) vkCmdResetQueryPool(c, p, f, n); }
++	void g_vkCmdCopyQueryPoolResults(VkCommandBuffer c, VkQueryPool p, uint32_t f, uint32_t n, VkBuffer b, VkDeviceSize o, VkDeviceSize st, VkQueryResultFlags fl)
++	{
++		if (!null_pool(p, "vkCmdCopyQueryPoolResults", true, f, n)) vkCmdCopyQueryPoolResults(c, p, f, n, b, o, st, fl);
++	}
++
++	void d_vkCmdBeginQuery(VkCommandBuffer c, VkQueryPool p, uint32_t q, VkQueryControlFlags f) { if (null_pool(p, "vkCmdBeginQuery", false, q, f)) return; tag(k_query); pod<g_vkCmdBeginQuery>(c, p, q, f); }
++	void d_vkCmdEndQuery(VkCommandBuffer c, VkQueryPool p, uint32_t q) { if (null_pool(p, "vkCmdEndQuery", false, q, 0)) return; tag(k_query); pod<g_vkCmdEndQuery>(c, p, q); }
++	void d_vkCmdResetQueryPool(VkCommandBuffer c, VkQueryPool p, uint32_t f, uint32_t n) { if (null_pool(p, "vkCmdResetQueryPool", false, f, n)) return; tag(k_query); pod<g_vkCmdResetQueryPool>(c, p, f, n); }
 +	void d_vkCmdWriteTimestamp(VkCommandBuffer c, VkPipelineStageFlagBits s, VkQueryPool p, uint32_t q) { tag(k_query); pod<vkCmdWriteTimestamp>(c, s, p, q); }
 +	void d_vkCmdCopyQueryPoolResults(VkCommandBuffer c, VkQueryPool p, uint32_t f, uint32_t n, VkBuffer b, VkDeviceSize o, VkDeviceSize st, VkQueryResultFlags fl)
 +	{
++		if (null_pool(p, "vkCmdCopyQueryPoolResults", false, f, n)) return;
 +		tag(k_query);
-+		pod<vkCmdCopyQueryPoolResults>(c, p, f, n, b, o, st, fl);
++		pod<g_vkCmdCopyQueryPoolResults>(c, p, f, n, b, o, st, fl);
 +	}
 +	void d_vkCmdEndRenderPass(VkCommandBuffer c) { tag(k_rp_end); pod<vkCmdEndRenderPass>(c); }
 +	void d__vkCmdEndConditionalRenderingEXT(VkCommandBuffer c) { tag(k_query); pod<x_end_cond>(c); }
