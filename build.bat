@@ -138,6 +138,8 @@ rem NVIDIA DLSS Frame Generation (VKR2FrameGen.cpp): NVIDIA's redistributable St
 rem (NVIDIA RTX SDK licence: tools\streamline\license.txt; NvLowLatencyVk.dll: reflex.license.txt). Missing = no FG.
 for %%F in (sl.interposer.dll sl.common.dll sl.dlss_g.dll sl.reflex.dll sl.pcl.dll nvngx_dlssg.dll NvLowLatencyVk.dll) do if exist "tools\streamline\bin\%%F" copy /Y "tools\streamline\bin\%%F" build\ >nul
 echo.
+rem build\built_version.txt: the version this build is of (Launcher.exe --play rebuilds when VERSION differs)
+if exist VERSION copy /Y VERSION build\built_version.txt >nul
 echo BUILD SUCCEEDED: build\Resistance2.exe
 echo Start the game with Launcher.exe
 if not defined NOPAUSE pause
