@@ -38867,10 +38867,10 @@ index 0000000..3fde227
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..475001f
+index 0000000..9e64e84
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,14464 @@
+@@ -0,0 +1,14553 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -42173,6 +42173,8 @@ index 0000000..475001f
 +		u64 om_dkey = 0;               // vertex layout + range
 +		u64 om_dlkey = 0;              // RSX_DLSS_OBJMV_DEFORM_REBASE: vertex layout only
 +		u32 om_dcnt = 0;               // vertices copied
++		float om_dpos[12] = {};        // RSX_DLSS_OBJMV_DEFORM_REPAIR: 4 sampled positions (attribute 0) of the copy
++		bool om_dpos_ok = false;
 +		u8 om_dage = 255;              // RSX_DLSS_OBJMV_DEFORM_CARRY: frames since its vertex data last changed (255: never seen changing)
 +		u8 om_mage = 255;              // RSX_AA_OBJMV_DEFER_HOLD: frames since it last moved (255: never seen moving)
 +		const void* vkvp = nullptr; // the VKVertexProgram that drew it
@@ -42323,8 +42325,7 @@ index 0000000..475001f
 +		flat_map<om_map_n> prev_index;     // prev_F key -> entry (built when the vote runs)
 +		flat_map<om_map_n> loose_occ;      // RSX_AA_MATCH_LOOSE: lkbase ordinals this frame
 +		flat_map<om_map_n> prev_loose;     // prev_F lkey -> entry (built at the frame boundary)
-+		flat_map<om_map_n> prev_dfm;       // RSX_DLSS_OBJMV_DEFORM_REPAIR: om_dfm_key -> prev_F entry + 1 (~0u: several)
-+		flat_map<om_map_n> prev_dfm_ord;   // ... mix64(om_dfm_key, occurrence) -> prev_F entry + 1
++		flat_map<om_map_n> prev_dfm_ord;   // RSX_DLSS_OBJMV_DEFORM_REPAIR: mix64(om_dfm_key, occurrence) -> prev_F entry + 1
 +		flat_map<om_map_n> dfm_occ;        // ... om_dfm_key occurrences this frame
 +		std::vector<std::unique_ptr<vp_info>> vp_all;
 +		std::unordered_map<u64, vp_info*> vp_map;
@@ -44603,7 +44604,7 @@ index 0000000..475001f
 +		u32 dg_nohash = 0, dg_same = 0, dg_noprev = 0, dg_stream = 0, dg_budget = 0, t_new_refused = 0, n_new_hist = 0;
 +		u32 dn_new = 0, dg_new = 0, dg_new_bytes = 0, dm_id = 0, dm_np_unp = 0, dm_np_first = 0, dm_np_aged = 0, dm_at = 0; // RSX_DLSS_OBJMV_DEFORM_NEW / no-previous-copy reasons / alpha-tested fallbacks
 +		u32 dg_carry = 0, dm_noprev = 0, dm_key = 0, dm_hist = 0, dm_nocap = 0; // RSX_DLSS_OBJMV_DEFORM_CARRY / fallback reasons
-+		u32 dm_repair = 0, dm_repair_amb = 0, dm_repair_none = 0, dm_repair_nofam = 0; // RSX_DLSS_OBJMV_DEFORM_REPAIR: used / several candidates / none / no loose key
++		u32 dm_repair = 0, dm_repair_amb = 0, dm_repair_none = 0, dm_repair_nofam = 0, dm_repair_pos = 0, dm_swap = 0, dm_repair_ident = 0; // RSX_DLSS_OBJMV_DEFORM_REPAIR: used / several candidates / none / no loose key / chosen by position / exact pairs replaced / identical copies
 +		u32 dm_key_lay = 0, dm_key_cnt = 0, dm_key_base = 0, dm_rebase = 0; // "layout" fallbacks: attribute layout / vertex count or size / range only; RSX_DLSS_OBJMV_DEFORM_REBASE uses
 +		u32 sk_ds = 0, sk_multi = 0, sk_inst = 0, sk_iconst = 0, sk_cond = 0, sk_blend = 0, sk_misc = 0, op_multi = 0; // velocity redraw skipped: why; RSX_DLSS_OBJMV_MULTI draws
 +		u32 op_cond = 0; // RSX_DLSS_OBJMV_COND: onepass draws under a conditional render
@@ -47655,14 +47656,14 @@ index 0000000..475001f
 +				o.dg_nohash = o.dg_same = o.dg_noprev = o.dg_stream = o.dg_budget = 0;
 +				o.dg_carry = o.dm_noprev = o.dm_key = o.dm_hist = o.dm_nocap = 0;
 +				o.dm_np_unp = o.dm_np_first = o.dm_np_aged = o.dm_at = o.dg_new = o.dg_new_bytes = o.dm_id = 0;
-+				r2log("objmv2 fallbacks: velocity redraw skipped: other depth target %u, multi-range %u, instanced %u, instanced constants %u, conditional render %u, programmable blending %u, other %u; multi-range / instanced draws given velocity %u (RSX_DLSS_OBJMV_MULTI=%d); conditional-render draws given velocity %u (RSX_DLSS_OBJMV_COND=%d); warm deform copies %u (RSX_DLSS_OBJMV_DEFORM_WARM=%d); deform layout fallback: attribute layout %u, vertex count / size %u, range only %u; range-moved copies used %u (RSX_DLSS_OBJMV_DEFORM_REBASE=%d); family copies used %u, ambiguous %u, none %u, no family key %u (RSX_DLSS_OBJMV_DEFORM_REPAIR=%d)",
++				r2log("objmv2 fallbacks: velocity redraw skipped: other depth target %u, multi-range %u, instanced %u, instanced constants %u, conditional render %u, programmable blending %u, other %u; multi-range / instanced draws given velocity %u (RSX_DLSS_OBJMV_MULTI=%d); conditional-render draws given velocity %u (RSX_DLSS_OBJMV_COND=%d); warm deform copies %u (RSX_DLSS_OBJMV_DEFORM_WARM=%d); deform layout fallback: attribute layout %u, vertex count / size %u, range only %u; range-moved copies used %u (RSX_DLSS_OBJMV_DEFORM_REBASE=%d); family copies used %u, ambiguous %u, none %u, no family key %u, by position %u, identical copies %u, swapped pairs replaced %u (RSX_DLSS_OBJMV_DEFORM_REPAIR=%d)",
 +					o.sk_ds, o.sk_multi, o.sk_inst, o.sk_iconst, o.sk_cond, o.sk_blend, o.sk_misc, o.op_multi, r2cfg().om_multi ? 1 : 0,
 +					o.op_cond, r2cfg().om_cond && om1_on() ? 1 : 0, o.dg_warm, r2cfg().om_deform_warm ? 1 : 0,
 +					o.dm_key_lay, o.dm_key_cnt, o.dm_key_base, o.dm_rebase, r2cfg().om_rebase ? 1 : 0,
-+					o.dm_repair, o.dm_repair_amb, o.dm_repair_none, o.dm_repair_nofam, r2cfg().om_dfm_repair ? 1 : 0);
++					o.dm_repair, o.dm_repair_amb, o.dm_repair_none, o.dm_repair_nofam, o.dm_repair_pos, o.dm_repair_ident, o.dm_swap, r2cfg().om_dfm_repair ? 1 : 0);
 +				o.sk_ds = o.sk_multi = o.sk_inst = o.sk_iconst = o.sk_cond = o.sk_blend = o.sk_misc = o.op_multi = o.op_cond = o.dg_warm = 0;
 +				o.dm_key_lay = o.dm_key_cnt = o.dm_key_base = o.dm_rebase = 0;
-+				o.dm_repair = o.dm_repair_amb = o.dm_repair_none = o.dm_repair_nofam = 0;
++				o.dm_repair = o.dm_repair_amb = o.dm_repair_none = o.dm_repair_nofam = o.dm_repair_pos = o.dm_swap = o.dm_repair_ident = 0;
 +				st.om_loose = st.om_loose_bad = st.om_nonaffine = 0;
 +				if ((r2cfg().om_sway || r2cfg().om_locked || r2cfg().om_skin_xform) && (st.om_sway_n || st.om_locked_n || st.om_sway_chk || st.om_skin_xform_n))
 +					r2log("objmv own velocity: %u attribute-swayed draws (RSX_DLSS_OBJMV_SWAY, %u probe checks), %u camera-locked skinned draws (RSX_DLSS_OBJMV_LOCKED), %u skinned draws with their own transform moved (RSX_DLSS_OBJMV_SKIN_XFORM=%d)",
@@ -48102,8 +48103,7 @@ index 0000000..475001f
 +		for (u32 i = 0; i < st.prev_F.e.size(); ++i)
 +			if (st.prev_F.e[i].lkey)
 +				if (u32* v = st.prev_loose.find(st.prev_F.e[i].lkey, true)) *v = i;
-+	// RSX_DLSS_OBJMV_DEFORM_REPAIR: last frame's vertex copies by program, layout, count and size (index + 1; ~0u = several)
-+	st.prev_dfm.clear();
++	// RSX_DLSS_OBJMV_DEFORM_REPAIR: last frame's vertex copies by program, layout, count, size and occurrence (index + 1)
 +	st.prev_dfm_ord.clear();
 +	st.dfm_occ.clear();
 +	if (r2cfg().om_dfm_repair)
@@ -48111,7 +48111,6 @@ index 0000000..475001f
 +			if (const auto& q = st.prev_F.e[i]; q.om_dsize && q.om_hslot)
 +			{
 +				const u64 k = om_dfm_key(q.prog, q.vkvp, q.om_dlkey, q.om_dcnt, q.om_dsize);
-+				if (u32* v = st.prev_dfm.find(k, true)) *v = *v ? ~0u : i + 1;
 +				if (u32* oc = st.dfm_occ.find(k, true))
 +					if (u32* v = st.prev_dfm_ord.find(mix64(k, (*oc)++), true)) *v = i + 1;
 +			}
@@ -49418,6 +49417,46 @@ index 0000000..475001f
 +// its velocity itself. Also captures the history (r2aa_objmv_after_draw then has nothing left to do for this draw).
 +namespace
 +{
++	// RSX_DLSS_OBJMV_DEFORM_REPAIR: 4 positions (attribute 0, float or int16 xyz) spread over the uploaded vertex range,
++	// to tell which of last frame's copies is this mesh. false: no such attribute.
++	template <typename R>
++	bool om_vertex_probe(const rsx::vertex_input_layout& layout, const R* regs, float* out)
++	{
++		for (const auto* b : layout.interleaved_blocks)
++		{
++			if (!b || b->single_vertex || !b->attribute_stride || !b->vertex_range.second) continue;
++			for (const auto& l : b->locations)
++			{
++				if (l.index != 0) continue;
++				const auto& a = regs->vertex_arrays_info[0];
++				const bool fl = a.type() == rsx::vertex_base_type::f;
++				if ((!fl && a.type() != rsx::vertex_base_type::s32k) || a.size() < 3) return false;
++				const u32 off = (a.offset() & 0x7fffffff) - b->base_offset;
++				if (off + (fl ? 12u : 6u) > b->attribute_stride) return false;
++				const u32 stride = b->attribute_stride, n = b->vertex_range.second;
++				const u8* base = vm::_ptr<const u8>(b->real_offset_address) + static_cast<usz>(b->vertex_range.first) * stride + off;
++				for (u32 k = 0; k < 4; ++k)
++				{
++					const u8* q = base + static_cast<usz>((static_cast<u64>(n - 1) * k) / 3) * stride;
++					for (u32 c = 0; c < 3; ++c)
++					{
++						float f;
++						if (fl)
++						{
++							const u32 w = (u32{q[c * 4]} << 24) | (u32{q[c * 4 + 1]} << 16) | (u32{q[c * 4 + 2]} << 8) | q[c * 4 + 3];
++							std::memcpy(&f, &w, 4);
++							if (!std::isfinite(f)) return false;
++						}
++						else f = static_cast<float>(static_cast<s16>((q[c * 2] << 8) | q[c * 2 + 1]));
++						out[k * 3 + c] = f;
++					}
++				}
++				return true;
++			}
++		}
++		return false;
++	}
++
 +	// Sparse hash of the uploaded vertex range (16 vertices x up to 16 bytes per block): SPU-written meshes
 +	// (skinning, cloth) change it from frame to frame. 0: nothing hashed.
 +	u32 om_vertex_hash(const rsx::vertex_input_layout& layout)
@@ -52629,6 +52668,8 @@ index 0000000..475001f
 +		u32 d_src = 0, d_size = 0;
 +		u64 d_key = 0, d_lkey = 0;
 +		u32 d_cnt = 0, d_ord = ~0u;
++		float d_pos[12];
++		bool d_pos_ok = false;
 +		if (dfm_on)
 +		{
 +			if (!(e.om & om_hashed))
@@ -52699,7 +52740,10 @@ index 0000000..475001f
 +					d_lkey = lk | 1;
 +					d_cnt = g_om_vu->allocated_vertex_count;
 +					if (r2cfg().om_dfm_repair)
++					{
 +						if (u32* oc = st.dfm_occ.find(om_dfm_key(e.prog, e.vkvp, d_lkey, d_cnt, bytes), true)) d_ord = (*oc)++;
++						d_pos_ok = om_vertex_probe(m_vertex_layout, regs, d_pos);
++					}
 +					if (carry) o.dg_carry++;
 +					if (dw.warm) o.dg_warm++;
 +					d_fresh = dw.fresh;
@@ -52770,6 +52814,8 @@ index 0000000..475001f
 +					e.om_dkey = d_key;
 +					e.om_dlkey = d_lkey;
 +					e.om_dcnt = d_cnt;
++					e.om_dpos_ok = d_pos_ok;
++					if (d_pos_ok) std::memcpy(e.om_dpos, d_pos, sizeof(d_pos));
 +					o.dused += (static_cast<VkDeviceSize>(d_size) + 255) & ~VkDeviceSize{255};
 +					o.dn++;
 +					o.n_dcap++;
@@ -52820,61 +52866,104 @@ index 0000000..475001f
 +			use_dfm = true;
 +			o.dm_rebase++;
 +		}
-+		// RSX_DLSS_OBJMV_DEFORM_REPAIR: the pair's copy has another layout / count / size -> the one previous draw of this
-+		// address-free family (loose key ordinals) with the same program and a matching copy
-+		if (dfm && dp && !use_dfm && !dq && r2cfg().om_dfm_repair && dp->om_dsize && (dp->om_dsize != d_size || dp->om_dkey != d_key))
++		// RSX_DLSS_OBJMV_DEFORM_REPAIR: the pair's copy has another layout / count / size -> the previous draw of this
++		// address-free family (loose key ordinals; else of this program, layout, count and size) with a matching copy.
++		// Several: the one whose sampled positions are clearly nearest, else the same occurrence. An exact pair is checked
++		// the same way: SPU-written meshes swap buffers, so the pair can be another mesh of the same size (wrong motion).
++		const bool dfm_bad = dfm && dp && !use_dfm && !dq && dp->om_dsize && (dp->om_dsize != d_size || dp->om_dkey != d_key);
++		const bool dfm_chk = dfm && dp && use_dfm && !dq && d_pos_ok && dp->om_dpos_ok;
++		if ((dfm_bad || dfm_chk) && r2cfg().om_dfm_repair)
 +		{
 +			const auto usable = [&](const mvp_entry& q)
 +			{
-+				return &q != dp && q.prog == e.prog && q.vkvp == e.vkvp && q.om_src == e.om_src && (e.om_src != 2 || q.om_cnt == e.om_cnt) &&
++				return (dfm_chk || &q != dp) && q.prog == e.prog && q.vkvp == e.vkvp && q.om_src == e.om_src && (e.om_src != 2 || q.om_cnt == e.om_cnt) &&
 +					q.om_dsize == d_size && q.om_hslot && q.om_hslot - 1u < o.cap && o.hvalid[o.hpar ^ 1][q.om_hslot - 1u] &&
 +					q.om_doff + static_cast<u64>(d_size) <= o.dhalf * 2 &&
 +					(q.om_dkey == d_key || (d_cnt && q.om_dcnt == d_cnt && q.om_dlkey == d_lkey));
 +			};
-+			const mvp_entry* pick = nullptr;
-+			bool amb = false;
-+			if (e.lkbase)
++			const auto dist = [&](const mvp_entry& q)
 +			{
-+				// the same occurrence of this address-free family first (instances keep their order), else its only match
-+				if (const u32* qi = st.prev_loose.find(e.lkey, false); qi && *qi < st.prev_F.e.size() && usable(st.prev_F.e[*qi]))
-+					pick = &st.prev_F.e[*qi];
-+				for (u32 k = 0, n = 0; !pick && k < 64; ++k)
++				float s = 0.f;
++				for (u32 i = 0; i < 12; ++i) s += (q.om_dpos[i] - d_pos[i]) * (q.om_dpos[i] - d_pos[i]);
++				return s;
++			};
++			const mvp_entry* cand[64];
++			u32 nc = 0;
++			const mvp_entry* same = nullptr; // the same occurrence last frame
++			if (e.lkbase)
++				for (u32 k = 0; k < 64; ++k)
 +				{
 +					const u32* qi = st.prev_loose.find(mix64(e.lkbase, k), false);
 +					if (!qi) break;
-+					if (*qi < st.prev_F.e.size() && usable(st.prev_F.e[*qi]) && n++) { amb = true; break; }
-+				}
-+				if (!pick && !amb)
-+					for (u32 k = 0; k < 64; ++k)
++					if (*qi < st.prev_F.e.size() && usable(st.prev_F.e[*qi]))
 +					{
-+						const u32* qi = st.prev_loose.find(mix64(e.lkbase, k), false);
-+						if (!qi) break;
-+						if (*qi < st.prev_F.e.size() && usable(st.prev_F.e[*qi])) { pick = &st.prev_F.e[*qi]; break; }
++						cand[nc++] = &st.prev_F.e[*qi];
++						if (mix64(e.lkbase, k) == e.lkey) same = cand[nc - 1];
 +					}
-+			}
-+			// no family key (indexed-constant programs) or none in it: last frame's only copy of this program, layout, count, size
-+			if (!pick && !amb)
-+				if (const u32* qi = st.prev_dfm.find(om_dfm_key(e.prog, e.vkvp, d_lkey, d_cnt, d_size), false); qi && *qi)
-+				{
-+					if (*qi == ~0u)
-+					{
-+						// several (identical meshes): the same occurrence of this key last frame
-+						const u32* qo = d_ord != ~0u ? st.prev_dfm_ord.find(mix64(om_dfm_key(e.prog, e.vkvp, d_lkey, d_cnt, d_size), d_ord), false) : nullptr;
-+						if (qo && *qo && *qo - 1u < st.prev_F.e.size() && usable(st.prev_F.e[*qo - 1u])) pick = &st.prev_F.e[*qo - 1u];
-+						else amb = true;
-+					}
-+					else if (*qi - 1u < st.prev_F.e.size() && usable(st.prev_F.e[*qi - 1u])) pick = &st.prev_F.e[*qi - 1u];
 +				}
-+			if (pick)
++			if (!nc)
 +			{
-+				dq = pick;
-+				dp = pick;
-+				use_dfm = true;
-+				o.dm_repair++;
++				const u64 dk = om_dfm_key(e.prog, e.vkvp, d_lkey, d_cnt, d_size);
++				for (u32 k = 0; k < 64; ++k)
++				{
++					const u32* qi = st.prev_dfm_ord.find(mix64(dk, k), false);
++					if (!qi) break;
++					if (*qi && *qi - 1u < st.prev_F.e.size() && usable(st.prev_F.e[*qi - 1u]))
++					{
++						cand[nc++] = &st.prev_F.e[*qi - 1u];
++						if (k == d_ord) same = cand[nc - 1];
++					}
++				}
 +			}
-+			else if (amb) o.dm_repair_amb++;
-+			else if (!e.lkbase) o.dm_repair_nofam++;
-+			else o.dm_repair_none++;
++			const mvp_entry* best = nullptr;
++			const mvp_entry* same_data = nullptr; // a copy with this draw's very positions (identical meshes / poses)
++			u32 n_zero = 0;
++			if (d_pos_ok && nc > 1)
++			{
++				float d1 = -1.f, d2 = -1.f;
++				for (u32 i = 0; i < nc; ++i)
++				{
++					if (!cand[i]->om_dpos_ok) { d2 = 0.f; continue; } // unknown: never clearly nearer than it
++					const float d = dist(*cand[i]);
++					if (d == 0.f && (!same_data || cand[i] == same)) same_data = cand[i];
++					n_zero += d == 0.f;
++					if (d1 < 0.f || d < d1) { d2 = d1; d1 = d; best = cand[i]; }
++					else if (d2 < 0.f || d < d2) d2 = d;
++				}
++				if (!(d1 >= 0.f && d2 > 0.f && d1 * 16.f < d2)) best = nullptr; // nearest by at least 4x
++			}
++			if (dfm_chk)
++			{
++				if (best && best != dp && dist(*best) * 16.f < dist(*dp))
++				{
++					dq = best;
++					dp = best;
++					o.dm_swap++;
++				}
++			}
++			else
++			{
++				const mvp_entry* pick = nc == 1 ? cand[0] : best ? best : same;
++				if (pick)
++				{
++					dq = pick;
++					dp = pick;
++					use_dfm = true;
++					o.dm_repair++;
++					if (nc > 1 && best) o.dm_repair_pos++;
++				}
++				else if (same_data && n_zero > 1)
++				{
++					// several copies hold these very vertices: any of them is last frame's vertex data; which instance
++					// moved how stays with the pair's constants (dq unset)
++					dp = same_data;
++					use_dfm = true;
++					o.dm_repair_ident++;
++				}
++				else if (nc > 1) o.dm_repair_amb++;
++				else if (!e.lkbase) o.dm_repair_nofam++;
++				else o.dm_repair_none++;
++			}
 +		}
 +		if (dfm && dp && !use_dfm)
 +		{
