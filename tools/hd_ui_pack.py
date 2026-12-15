@@ -7,6 +7,10 @@
    unless you pass --upscaler with a GPU build: on an RTX 50 series card that made the driver reset and the PC restart)
 3. Turn on HD UI pack (RSX_HD_UI=1): the game loads mods\\hd_ui\\<key>_*.dds instead of the listed textures.
 
+AI world textures (--world): run the game with Dump textures = On (RSX_TEXDUMP=1) and play the levels you want,
+then python tools\\hd_ui_pack.py --world: every dumped texture that is not menu / HUD art is upscaled 2x into
+textures_hd\\ (the same file names), and HD texture pack (RSX_TEXTURES_HD=1) loads them. --limit N does N at a time.
+
 Everything is made and stays on this PC; the generated pack contains game-derived art and is not for sharing.
 Needs Python 3.8+, Pillow and numpy.
 """
@@ -84,13 +88,15 @@ def parse_ui_keys(path):
     return {f[0].lower() for f in read_tsv(path) if f and len(f[0]) == 16}
 
 
-def plan(entries, ui_keys, scale, min_size=16, max_size=2048):
+def plan(entries, ui_keys, scale, min_size=16, max_size=2048, exclude=None):
     """Pick the textures to upscale. Returns (list of (key, entry), {reason: count})."""
     chosen, skipped = [], {}
     for key, e in sorted(entries.items()):
         why = None
         if ui_keys is not None and key not in ui_keys:
             why = "not a menu / HUD texture"
+        elif exclude and key in exclude:
+            why = "menu / HUD texture (HD UI pack)"
         elif e["fmt"] not in ("A8R8G8B8", "DXT1", "DXT3", "DXT5"):
             why = "unsupported format"
         elif min(e["w"], e["h"]) < min_size:
@@ -456,7 +462,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dump-dir", type=Path, default=None, help="texture dump folder (default: texdump\\ next to the game)")
     ap.add_argument("--out", type=Path, default=None, help="pack folder (default: mods\\hd_ui)")
-    ap.add_argument("--scale", type=int, default=3, choices=(2, 3, 4), help="size factor (default 3: 720p UI art for 4K)")
+    ap.add_argument("--world", action="store_true",
+                    help="AI world textures: every dumped texture except menu / HUD art, into textures_hd (default x2)")
+    ap.add_argument("--limit", type=int, default=0, help="upscale at most this many textures this run (0 = all)")
+    ap.add_argument("--scale", type=int, default=None, choices=(2, 3, 4),
+                    help="size factor (default 3: 720p UI art for 4K; 2 with --world)")
     ap.add_argument("--model", default="fast", choices=sorted(MODELS),
                     help="upscaling model (default fast, comes with the port; remacri / ultrasharp are downloaded once)")
     ap.add_argument("--upscaler", default=None,
@@ -470,16 +480,22 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     dump = a.dump_dir or next((p for p in (Path.cwd() / "texdump", REPO / "texdump", REPO / "build" / "texdump") if p.is_dir()), REPO / "texdump")
-    out = a.out or (dump.parent / "mods" / "hd_ui")
+    if a.scale is None:
+        a.scale = 2 if a.world else 3
+    out = a.out or (dump.parent / ("textures_hd" if a.world else "mods/hd_ui"))
+    what = "world" if a.world else "menu / HUD"
     entries = parse_manifest(dump / "manifest.tsv")
     if not entries:
-        raise SystemExit(f"{dump}\\manifest.tsv: no textures. Run the game with Dump textures = Menus / HUD only (RSX_TEXDUMP=ui) first.")
-    ui = None
-    if not a.all:
+        raise SystemExit(f"{dump}\\manifest.tsv: no textures. Run the game with Dump textures = "
+                         f"{'On (RSX_TEXDUMP=1)' if a.world else 'Menus / HUD only (RSX_TEXDUMP=ui)'} first.")
+    ui = exclude = None
+    if a.world:
+        exclude = parse_ui_keys(dump / "ui.tsv")
+    elif not a.all:
         ui = parse_ui_keys(dump / "ui.tsv")
         if not ui:
             raise SystemExit(f"{dump}\\ui.tsv: no menu / HUD textures listed (dump with RSX_TEXDUMP=ui, or pass --all)")
-    chosen, skipped = plan(entries, ui, a.scale, max_size=a.max_size)
+    chosen, skipped = plan(entries, ui, a.scale, max_size=a.max_size, exclude=exclude)
     state_path = out / "pack.json"
     state = json.loads(state_path.read_text()) if state_path.is_file() else {}
     done = state.get("textures", {})
@@ -493,7 +509,11 @@ def main(argv=None):
             skipped["dump file missing"] = skipped.get("dump file missing", 0) + 1
             continue
         todo.append((key, e, name))
-    print(f"{len(chosen)} menu / HUD texture(s) eligible, {len(todo)} to upscale x{a.scale} with {a.model} into {out}")
+    left = 0
+    if a.limit > 0 and len(todo) > a.limit:
+        left, todo = len(todo) - a.limit, todo[:a.limit]
+    print(f"{len(chosen)} {what} texture(s) eligible, {len(todo)} to upscale x{a.scale} with {a.model} into {out}"
+          + (f" ({left} more next run)" if left else ""))
     for why, n in sorted(skipped.items()):
         print(f"  skipped {n}: {why}")
     if a.dry_run or not todo:
@@ -533,7 +553,8 @@ def main(argv=None):
         commit_pack(out, HERE / "upscaler" / "stage", [(name, img, e["fmt"], e["mips"]) for _, name, img, e in made], done)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    print(f"wrote {len(made)} texture(s); {len(done)} in {out}. Turn on HD UI pack (RSX_HD_UI=1).")
+    print(f"wrote {len(made)} texture(s); {len(done)} in {out}. Turn on "
+          + ("HD texture pack (RSX_TEXTURES_HD=1)." if a.world else "HD UI pack (RSX_HD_UI=1)."))
     return 0
 
 

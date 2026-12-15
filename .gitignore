@@ -111,3 +111,4 @@ logs_build_*.txt
 # launcher window position (per user)
 /window_pos.txt
 /compendium/
+/textures_hd/
