@@ -645,6 +645,20 @@ static void test_nearest_copy()
 	CHECK(!e.clear && e.n == 1 && e.best == 2);
 	r2om_npick z = r2om_nearest_pick(2, 32, 4.0, [](uint32_t k, double& l1, double&) -> int { if (k >= 3) return -1; l1 = k == 2 ? 0.0 : 0.01; return 1; });
 	CHECK(z.clear && z.best == 2 && z.bd == 0);
+
+	// RSX_DLSS_OBJMV_DUP_EPS: a soldier drawn in 3 passes with bones a hair apart (the VTOL ride: 0.025 / 0.033) is one
+	// object; another soldier (whole units apart) or a NaN is a rival; eps 0 = off
+	const uint16_t idx[2] = { 0, 2 };
+	const float pr[12] = { 1, 0, 0, 4.00f, 9, 9, 9, 9, 0, 1, 0, 2.00f };
+	const float dp[12] = { 1, 0, 0.01f, 4.03f, 0, 0, 0, 0, 0, 1, 0, 1.975f }; // constant 1 is not read
+	const float other[12] = { 1, 0, 0, 6.2f, 9, 9, 9, 9, 0, 1, 0, 2.0f };
+	float nan[12];
+	std::copy(pr, pr + 12, nan);
+	nan[3] = std::nanf("");
+	CHECK(r2om_near_dup(pr, dp, idx, 2, 0.05) && r2om_near_dup(dp, pr, idx, 2, 0.05));
+	CHECK(!r2om_near_dup(pr, dp, idx, 2, 0.02));
+	CHECK(!r2om_near_dup(pr, other, idx, 2, 0.05));
+	CHECK(!r2om_near_dup(pr, nan, idx, 2, 0.05) && !r2om_near_dup(pr, dp, idx, 2, 0.0) && !r2om_near_dup(pr, pr, idx, 0, 0.05));
 }
 
 // R2_FG_CAM_SANITY bit 1: the world's (widest) depth range, not the weapon's, among the well-used transforms

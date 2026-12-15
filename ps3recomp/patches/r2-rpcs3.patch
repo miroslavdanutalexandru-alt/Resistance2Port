@@ -33912,10 +33912,10 @@ index 0000000..4e5f5f1
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2InstancePair.h b/rpcs3/Emu/RSX/VK/VKR2InstancePair.h
 new file mode 100644
-index 0000000..e50602a
+index 0000000..e1c8155
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2InstancePair.h
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,88 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +// RSX_DLSS_OBJMV_NEAREST_PAIR: which previous-frame copy of a skinned draw is the same character, without any graphics
 +// API (VKR2Upscaler.cpp om_nearest_xform). Unit test: project/tests/fg_logic_test.cpp.
@@ -33987,6 +33987,22 @@ index 0000000..e50602a
 +inline bool r2om_trust_count_ok(int32_t d)
 +{
 +	return d <= 0;
++}
++
++// RSX_DLSS_OBJMV_DUP_EPS (om_clear_pair, skinned draws): a rival previous copy whose read constants (the n vec4 at idx)
++// all lie within eps of the pair's is the same character drawn in another pass with its bones a hair apart (a soldier
++// riding a vehicle: 3 passes, bones within 0.035 of each other while it moves 4 units a frame). Either copy gives the
++// same motion, so it is not a rival. Distinct characters differ by whole units. eps <= 0 or a NaN: never.
++inline bool r2om_near_dup(const float* a, const float* b, const uint16_t* idx, size_t n, double eps)
++{
++	if (!(eps > 0) || !n) return false;
++	for (size_t i = 0; i < n; ++i)
++		for (uint32_t j = 0; j < 4; ++j)
++		{
++			const uint32_t o = idx[i] * 4u + j;
++			if (!(std::fabs(static_cast<double>(a[o]) - b[o]) <= eps)) return false;
++		}
++	return true;
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Native.cpp b/rpcs3/Emu/RSX/VK/VKR2Native.cpp
 new file mode 100644
@@ -38867,10 +38883,10 @@ index 0000000..3fde227
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..0c717ec
+index 0000000..84556b5
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,14606 @@
+@@ -0,0 +1,14629 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -39357,6 +39373,7 @@ index 0000000..0c717ec
 +		// and no copy was added this frame (om_trust_frame_ok). Ambiguous copies keep the old pairing.
 +		bool om_np = true;
 +		float om_np_max = 1.f;
++		float om_dup_eps = 0.05f; // RSX_DLSS_OBJMV_DUP_EPS
 +		// RSX_DLSS_OBJMV_EXACT_REF=0: the reference camera is the frame's most common draw motion only. Default: a draw whose
 +		// program carries the game's verified view-projection rows (RSX_AA_CAMERA_EXACT) is checked against its own
 +		// VP_prev * VP_cur^-1, the game's camera, not the provisional vote (R3: 5-15% of the matched draws agree with it)
@@ -39836,6 +39853,7 @@ index 0000000..0c717ec
 +		r.om_skin_xform = pdq_env_int("RSX_DLSS_OBJMV_SKIN_XFORM", 1) != 0;
 +		r.om_np = pdq_env_int("RSX_DLSS_OBJMV_NEAREST_PAIR", 1) != 0;
 +		r.om_np_max = std::clamp(pdq_env_float("RSX_DLSS_OBJMV_NEAREST_PAIR_MAX", 1.f), 0.f, 1000.f);
++		r.om_dup_eps = std::clamp(pdq_env_float("RSX_DLSS_OBJMV_DUP_EPS", 0.05f), 0.f, 1.f);
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_EXACT_REF")) r.om_exact_ref = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_STATIC_PX")) r.om_static_px = std::clamp(static_cast<float>(std::atof(e)), 0.f, 16.f);
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_HSUBMIT")) r.om_hsubmit = std::atoi(e) != 0;
@@ -42502,6 +42520,7 @@ index 0000000..0c717ec
 +		u32 om_nw_n = 0;              // RSX_DLSS_OBJMV_NOWRITE: matched non-depth-writing draws given their own velocity
 +		u32 om_nonaffine = 0;          // RSX_DLSS_OBJMV_NONAFFINE: matched draws without a matrix whose constants changed (moving)
 +		u32 om_sway_n = 0, om_locked_n = 0; // RSX_DLSS_OBJMV_SWAY / _LOCKED: draws given their own velocity
++		u32 om_tr_dup = 0; // RSX_DLSS_OBJMV_DUP_EPS: clear pairs whose only rivals were near-duplicates
 +		u32 om_tr_unique = 0, om_tr_clear = 0, om_tr_locked = 0, om_tr_amb = 0; // RSX_DLSS_OBJMV_GUARD_TRUST (om_classify)
 +		u32 om_tr_frames = 0, om_tr_veto = 0; // RSX_DLSS_OBJMV_GUARD_TRUST: frames with trusted pixels / of those revoked (om_trust_frame_ok)
 +		u32 om_skin_xform_n = 0; // RSX_DLSS_OBJMV_SKIN_XFORM: unchanged-palette skinned draws given their own velocity
@@ -43852,8 +43871,9 @@ index 0000000..0c717ec
 +	// RSX_DLSS_OBJMV_GUARD_TRUST: e's pair (e.prev) is clearly the nearest previous occurrence of its key by dist (as
 +	// om_pair_nearest's): every other occurrence is at least 4x farther. One with exactly the pair's distance is the same
 +	// object drawn again (identical constants), not a rival.
-+	template <typename Dist>
-+	bool om_clear_pair(const mvp_entry& e, Dist&& dist)
++	// dup(q): q is a near-duplicate of the pair (RSX_DLSS_OBJMV_DUP_EPS): the same object, not a rival
++	template <typename Dist, typename Dup>
++	bool om_clear_pair(const mvp_entry& e, Dist&& dist, Dup&& dup)
 +	{
 +		const om_step_scope osp(osp_clear);
 +		auto& st = g_r2;
@@ -43869,7 +43889,7 @@ index 0000000..0c717ec
 +		const double bound = d1 * 4.0;
 +		const om_occ oc(0, st.om_prev, e.kbase);
 +		u32 q, used = 0;
-+		bool clear = true;
++		bool clear = true, dups = false;
 +		for (u32 k = 0; k < 64; ++k)
 +		{
 +			if (!oc.at(k, q)) break;
@@ -43879,12 +43899,23 @@ index 0000000..0c717ec
 +			if (d < 0 || d == d1) continue;
 +			if (d < bound)
 +			{
++				if (dup(st.prev_F.e[q]))
++				{
++					dups = true;
++					continue;
++				}
 +				clear = false;
 +				break;
 +			}
 +		}
 +		g_clear_used.fetch_add(used, std::memory_order_relaxed);
++		if (clear && dups) st.om_tr_dup++;
 +		return clear;
++	}
++	template <typename Dist>
++	bool om_clear_pair(const mvp_entry& e, Dist&& dist)
++	{
++		return om_clear_pair(e, dist, [](const mvp_entry&) { return false; });
 +	}
 +
 +	// L1 distance of two bone palettes (the same per-element double math as the scalar loop it replaced; SSE2, two
@@ -44325,7 +44356,11 @@ index 0000000..0c717ec
 +					// the old palette-based trust (also for a nearest pair not trusted by its transform: camera rows unknown,
 +					// a time / eye constant among the direct reads)
 +					if (r2cfg().om_trust && om_clear_pair(e, [&](const mvp_entry& q, double bound) -> double
-+						{ return q.prog == e.prog ? pal_dist(q, bound) : -1.0; }))
++						{ return q.prog == e.prog ? pal_dist(q, bound) : -1.0; }, [&](const mvp_entry& q)
++						{
++							return q.prog == e.prog && e.prev < st.prev_F.e.size() && r2om_near_dup(st.prev_F.consts.data() + q.const_off,
++								st.prev_F.consts.data() + st.prev_F.e[e.prev].const_off, e.prog->pal.data(), e.prog->pal.size(), r2cfg().om_dup_eps);
++						}))
 +					{
 +						e.om_trust = true;
 +						e.om_trust_chk = true;
@@ -47687,6 +47722,10 @@ index 0000000..0c717ec
 +				if (r2cfg().om_trust)
 +					r2log("objmv guard trust (RSX_DLSS_OBJMV_GUARD_TRUST): moving draws trusted: unique key %u, clearly nearest pair %u, camera-locked %u; ambiguous (far guard kept) %u; onepass draws bound trusted %u; frames with trusted draws %u, revoked (a trusted key gained an occurrence after its draw) %u; bound %.0f px",
 +						st.om_tr_unique, st.om_tr_clear, st.om_tr_locked, st.om_tr_amb, o.t_op_trust, st.om_tr_frames, st.om_tr_veto, static_cast<double>(r2cfg().om_trust_px));
++				if (r2cfg().om_trust && r2cfg().om_dup_eps > 0)
++					r2log("objmv guard trust near-duplicates (RSX_DLSS_OBJMV_DUP_EPS %.3f): %u skinned pairs trusted whose only rivals were the same character in another pass",
++						static_cast<double>(r2cfg().om_dup_eps), st.om_tr_dup);
++				st.om_tr_dup = 0;
 +				st.om_tr_unique = st.om_tr_clear = st.om_tr_locked = st.om_tr_amb = st.om_tr_frames = st.om_tr_veto = 0;
 +				o.t_op_trust = 0;
 +				if (r2cfg().om_pair_near)
