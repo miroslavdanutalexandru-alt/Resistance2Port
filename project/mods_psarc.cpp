@@ -18,6 +18,8 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <system_error>
 
 namespace fs = std::filesystem;
@@ -176,6 +178,43 @@ struct Archive {
         }
         return true;
     }
+
+    // [from, from + n) of entry `index`: only the blocks holding those bytes
+    bool read_range(int index, uint64_t from, uint64_t n, std::vector<uint8_t>& out)
+    {
+        const Entry& e = entries[index];
+        if (from > e.size || n > e.size - from) return fail("range past the member");
+        out.resize((size_t)n);
+        if (!n) return true;
+        const uint64_t first = from / block_size;
+        uint64_t pos = e.offset;
+        for (uint64_t b = 0; b < first; b++) {
+            if (e.block + b >= blocks.size()) return fail("block index out of range");
+            pos += blocks[(size_t)(e.block + b)] ? blocks[(size_t)(e.block + b)] : block_size;
+        }
+        if (!file.seek(pos)) return fail("seek failed");
+        std::vector<uint8_t> buf, plain;
+        uint64_t at = first * block_size, done = 0;
+        for (uint64_t b = e.block + first; done < n; b++) {
+            if (b >= blocks.size()) return fail("block index out of range");
+            const uint32_t chunk = (uint32_t)std::min<uint64_t>(block_size, e.size - at);
+            const uint32_t stored = blocks[(size_t)b] ? blocks[(size_t)b] : block_size;
+            buf.resize(stored);
+            if (!file.read(buf.data(), stored)) return fail("short block");
+            const uint8_t* src = buf.data();
+            if (stored != chunk) {
+                plain.resize(chunk);
+                mz_ulong m = chunk;
+                if (mz_uncompress(plain.data(), &m, buf.data(), stored) != MZ_OK || m != chunk) return fail("bad zlib block");
+                src = plain.data();
+            }
+            const uint64_t skip = from + done - at, take = std::min<uint64_t>(chunk - skip, n - done);
+            memcpy(&out[(size_t)done], src + skip, (size_t)take);
+            done += take;
+            at += chunk;
+        }
+        return true;
+    }
 };
 
 // IGHW section table: {id, offset, total bytes}.
@@ -317,6 +356,28 @@ bool read_member(const std::string& archive, const std::string& member, std::vec
     while (!m.empty() && m[0] == '/') m.erase(0, 1);
     const int i = a.find(m);
     return i > 0 && a.read_entry(i, data);
+}
+
+bool read_member_range(const std::string& archive, const std::string& member, uint64_t offset, uint64_t size,
+                       std::vector<uint8_t>& data, uint64_t* member_size)
+{
+    static std::mutex mx;
+    static std::map<std::string, std::unique_ptr<Archive>> open;   // a level's archives (cached + uncached)
+    std::lock_guard<std::mutex> lk(mx);
+    auto it = open.find(archive);
+    if (it == open.end()) {
+        if (open.size() >= 64) open.clear();
+        auto a = std::make_unique<Archive>(archive);
+        if (!a->open()) return false;
+        it = open.emplace(archive, std::move(a)).first;
+    }
+    Archive* last = it->second.get();
+    std::string m = lower(member);
+    while (!m.empty() && m[0] == '/') m.erase(0, 1);
+    const int i = last->find(m);
+    if (i <= 0) return false;
+    if (member_size) *member_size = last->entries[i].size;
+    return last->read_range(i, offset, size, data);
 }
 
 bool verify(const std::string& archive, std::string* why)

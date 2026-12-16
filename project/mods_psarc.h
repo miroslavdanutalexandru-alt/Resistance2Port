@@ -51,6 +51,10 @@ std::string patched_from(const std::string& archive);
 // Archive helpers (also used by the tests).
 bool list_members(const std::string& archive, std::vector<std::string>& names);
 bool read_member(const std::string& archive, const std::string& member, std::vector<uint8_t>& data);
+// `size` bytes of a member from byte `offset` (only the blocks holding them are read); the last archive stays open
+// for the next call (thread-safe). Also the member's size, when `member_size` is given.
+bool read_member_range(const std::string& archive, const std::string& member, uint64_t offset, uint64_t size,
+                       std::vector<uint8_t>& data, uint64_t* member_size = nullptr);
 
 // assetlookup.dat section that points into a level .dat (by file name), 0 = none.
 uint32_t asset_section_for(const std::string& dat_member);

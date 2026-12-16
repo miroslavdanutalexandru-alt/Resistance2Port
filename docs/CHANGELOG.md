@@ -5,7 +5,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 
 ## Next release
 
-- AI world textures: `python tools\hd_ui_pack.py --world` upscales the textures you dumped while playing into `textures_hd\` (turn on HD texture pack). `--limit N` for a quick test.
+- AI world textures: `HDUIPack.exe --world [--level <name>]` upscales every level texture straight from the game files into `textures_hd\world\` (no playing needed; about 8 min and 3 GB per level on a modern GPU with `--model fast`). Turn on HD texture pack to use them.
 - **Updates and rebuilds show a progress window instead of a console window** (Resistance3Port#54): *Update now* / Auto-install and the rebuild after a RecompLauncher update now run hidden behind one small window with a progress bar, the current step and the time left (download, install, then the build's own estimate). If something fails it says why, with *Open log*. `PORT_UPDATE_CONSOLE=1` = the old console window.
 - **Build no longer stops with "\Microsoft was unexpected at this time."** (issue #57 in the R1 repo): a folder in the Windows PATH written with quotes around it (e.g. `"C:\Program Files (x86)\..."`) broke the build-tools setup before anything compiled. The quotes are now removed for the build (Windows doesn't need them).
 - **Updates through RecompLauncher now rebuild the game**: RecompLauncher installs the new files but only runs Setup on the first install, so after an update the old build kept running (e.g. 5.1 / 7.1 audio missing). Playing from RecompLauncher now checks the build against the version and, when they differ, builds the update first in a window (a few minutes, once per update; log: `logs\setup_script.log`).
