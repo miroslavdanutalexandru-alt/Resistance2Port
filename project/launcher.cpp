@@ -476,6 +476,12 @@ static void register_testing_options()
                "which every frame had room to spare, so a PC doing 50-59 fps sat at a flat 30. On: it locks only when "
                "the average is under 45 fps and goes back when the 2-second average is above about 51. Off: old rule.",
                "R2_PACE_LOCK_AVG", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // stubs.cpp r2_pace_lock_div: R2_PACE_LOCK_HOLD (release a 30 lock the PC cannot hold)
+    add_option(SEC_PC, "t_pace_lock_hold", "Steady frame pacing: no 30 lock when the PC cannot hold 30  (performance)",
+               "In the heaviest spots (about 30 fps) many frames missed the locked 30 fps slot and waited for the next "
+               "refresh, so the game ran at 24 fps. On: such a lock is released and comes back once the PC has room "
+               "again (Chicxulub 24 -> 33 fps). Off: old behaviour.",
+               "R2_PACE_LOCK_HOLD", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // ppu_loader.cpp ps3_indirect_call: one-flag fast dispatch (PPU_ICALL_FAST) and 2-way hit cache (PPU_ICALL_2WAY)
     add_option(SEC_PC, "t_icall_fast", "Faster game function calls  (performance)",
                "The game code calls about 9,000 of its functions a frame through tables. Each such call used to "

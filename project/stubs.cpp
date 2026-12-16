@@ -1485,7 +1485,24 @@ static int r2_pace_lock_div(double eff, double pace_fps, uint64_t frame_end, int
     const int m = work > vbl * k + vs_margin ? 1 : 0;
     miss = ((miss << 1) | (uint32_t)m) & 0xFFFFu;
     int pop = 0; for (uint32_t b = miss; b; b &= b - 1) ++pop;
-    if (m && pop >= 3 && k < kmax && (!avg_rule || ema > vbl * k / 0.75 + vs_margin)) {
+    /* R2_PACE_LOCK_HOLD (default on; 0 = old): a lock the CPU cannot hold costs more than it gives. At 9:29 /
+     * 6:33 (~30 ms mean work) half the locked frames missed the 33 ms slot and waited for the next refresh
+     * (50 ms): 24 fps, 1% low 14, vs 33 fps, 1% low 19 unlocked. Release when 4 of 16 locked frames miss and the
+     * mean work is over 80% of the locked slot; lock again only once the mean is under 75% of it. */
+    static int hold_rule = -1, hold_block = 0;
+    if (hold_rule < 0) {
+        const char* e = getenv("R2_PACE_LOCK_HOLD");
+        hold_rule = !(e && (*e == '0' || !_stricmp(e, "off") || !_stricmp(e, "false") || !_stricmp(e, "no")));
+        fprintf(stderr, "[fps] release a cadence lock that cannot be held (R2_PACE_LOCK_HOLD): %s\n", hold_rule ? "on" : "off");
+    }
+    if (hold_rule && hold_block && ema < vbl * hold_block * 0.75) hold_block = 0;
+    if (hold_rule && k > 1 && pop >= 4 && ema > vbl * k * 0.80 + vs_margin) {
+        hold_block = k; k = 1; miss = 0; fit = 0; wsum = 0.0; wn = 0;
+        static int n = 0; if ((!g_port_hitch.off || r2_diag()) && n++ < 64)
+            port_log_async(1, "[fps] cadence lock released: it cannot be held (mean work %.1f ms)\n", ema / 79800.0);
+        return k;
+    }
+    if (m && pop >= 3 && k < kmax && !(hold_rule && hold_block) && (!avg_rule || ema > vbl * k / 0.75 + vs_margin)) {
         ++k; miss = 0; fit = 0; wsum = 0.0; wn = 0;
         static int n = 0; if ((!g_port_hitch.off || r2_diag()) && n++ < 64)
             port_log_async(1, "[fps] cadence locked to %.2f fps (frame work %.1f ms over the %.1f ms slot)\n",
