@@ -677,7 +677,8 @@ int rsx_null_backend_init(u32 width, u32 height, const char* title)
     { const char* e = getenv("RSX_WINDOW"); unsigned a = 0, b = 0;
       if (e && sscanf(e, "%ux%u", &a, &b) == 2 && a >= 320 && b >= 200) { width = a; height = b; } }
     const char* dm = getenv("RSX_DISPLAY");
-    const int start_full = dm && (!_stricmp(dm, "borderless") || !_stricmp(dm, "exclusive") || !_stricmp(dm, "fullscreen"));
+    const char* sbg = getenv("RSX_START_BACKGROUND"); const int start_bg = sbg && sbg[0] == '1';
+    const int start_full = !start_bg && dm && (!_stricmp(dm, "borderless") || !_stricmp(dm, "exclusive") || !_stricmp(dm, "fullscreen"));
 
     /* Window size from the client area, kept inside the screen and centred.
      * RSX_MONITOR=<n> (1-based, in EnumDisplayMonitors order) picks the
@@ -713,7 +714,7 @@ int rsx_null_backend_init(u32 width, u32 height, const char* title)
     s_state.hwnd = CreateWindowExA(
         0, "ps3recomp_null",
         title ? title : "ps3recomp",
-        nb_win_style() | (start_full ? 0 : WS_VISIBLE),
+        nb_win_style() | (start_full || start_bg ? 0 : WS_VISIBLE),
         wx, wy, ww, wh,
         NULL, NULL, GetModuleHandle(NULL), NULL);
     if (s_state.hwnd && start_full) nb_set_fullscreen(s_state.hwnd, 1);
@@ -730,6 +731,12 @@ int rsx_null_backend_init(u32 width, u32 height, const char* title)
       rid.hwndTarget = s_state.hwnd;
       if (!RegisterRawInputDevices(&rid, 1, sizeof rid))
           printf("[RSX null] raw mouse input unavailable (%lu)\n", GetLastError()); }
+    /* RSX_START_BACKGROUND=1 (test runs, default off): windowed, shown behind every other window and never
+     * activated, so a benchmark started from a script doesn't take the player's focus. */
+    if (start_bg) {
+        SetWindowPos(s_state.hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        printf("[focus] RSX_START_BACKGROUND: window opened behind the others, not activated\n");
+    } else
     nb_claim_foreground(s_state.hwnd);
 
     s_state.hdc = GetDC(s_state.hwnd);

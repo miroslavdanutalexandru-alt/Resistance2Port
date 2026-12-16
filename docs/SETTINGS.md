@@ -1,4 +1,4 @@
-# Settings reference (all options and switches)
+﻿# Settings reference (all options and switches)
 
 > **From 0.4.0-beta** the launcher no longer shows the *Advanced › Testing* and diagnostic options: the fixes there are on by default and the logs are off. Where this page names a launcher row under *Advanced › Testing*, set its switch in a `user.bat` file next to `run.bat` instead (one `set "NAME=value"` per line; the launcher and updates never change it). Delete `user.bat` to go back to the defaults.
 
@@ -18,6 +18,7 @@ Every launcher option is an environment variable (a "switch") that the launcher 
 - **Alt+Enter** switches between borderless fullscreen and windowed. **Alt+Tab** is safe in borderless and windowed mode.
 - **Monitor** (launcher, Display › Screen): which screen the window opens on (`RSX_MONITOR=<n>`, 1-based in Windows' order; empty = primary).
 - **Remember window position** (launcher, Display › Screen, F9; `RSX_WINDOW_REMEMBER`, default on, `0` = always centred): a windowed game reopens where you last left it, at that size (`window_pos.txt` in the game folder, written when a move / resize ends and on close, never in fullscreen). It is ignored when the window size or monitor setting changed, or when the spot is no longer on any screen.
+- **Start in the background** (`RSX_START_BACKGROUND=1`, default off; for scripted test runs and benchmarks): the game opens windowed behind every other window and is never activated, so a run started from a script doesn't take your keyboard focus. Pair it with `R2_BACKGROUND=mute` (or `run`) so the unfocused game keeps running instead of pausing.
 - **When the game is in the background** (launcher): *Pause and mute* (default) freezes the game and silences it when the window loses focus; *Mute only*; *Keep running* (`R2_BACKGROUND=pause|mute|run`). While paused (this way or by the PC menu) the SPU and RSX threads idle instead of spinning a core each. On focus loss the cursor is always released and shown; it is shown while the quit box is up or the game is paused this way, and captured/hidden again when you click back in.
 - **Skip intro logo** (launcher, default on): skips the Insomniac logo video by pressing Start/Cross for the game during it (`R2_SKIP_INTRO=0` to watch it).
 - **Screenshots:** **F12** or **PrtScn** saves `screenshots\R2_<date>_<time>.png` in the game folder (a short "Screenshot saved" note appears). The launcher's About page has **Open screenshots**.
