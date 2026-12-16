@@ -12499,7 +12499,7 @@ index 7f134af..523986b 100644
  		std::string_view renderer_info() const { return m_renderer_info; }
  
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.cpp b/rpcs3/Emu/RSX/RSXZCULL.cpp
-index 8f61814..2072b75 100644
+index 8f61814..8371f2c 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.cpp
 +++ b/rpcs3/Emu/RSX/RSXZCULL.cpp
 @@ -3,6 +3,77 @@
@@ -12914,7 +12914,31 @@ index 8f61814..2072b75 100644
  			if (m_pending_writes.empty())
  			{
  				return;
-@@ -662,7 +877,11 @@ namespace rsx
+@@ -644,14 +859,21 @@ namespace rsx
+ 
+ 			if (!sync_address)
+ 			{
+-				if (hint || ptimer->async_tasks_pending + 0u >= max_safe_queue_depth)
++				// R2PORT: RSX_ZCULL_DEPTH_BATCH=<queries> (default 64, 0 = upstream). With the GPU a few frames behind (4K
++				// output) more than max_safe_queue_depth queries stay in flight, and upstream then submitted the command
++				// buffer after every new query (R3 New York Terraformer: ~180 submits/f). Past the depth the queue is now
++				// submitted once per <batch> new queries: a submit per query never retires older ones sooner. Same query results.
++				static const u32 s_depth_batch = [] { const char* v = std::getenv("RSX_ZCULL_DEPTH_BATCH"); return v && *v ? static_cast<u32>(std::clamp(std::atoi(v), 0, 1024)) : 64u; }();
++				const u32 depth = ptimer->async_tasks_pending + 0u;
++				if (hint || depth >= max_safe_queue_depth)
+ 				{
++					const u64 min_ahead = (hint || !s_depth_batch) ? 0 : s_depth_batch - 1;
+ 					// Prepare the whole queue for reading. This happens when zcull activity is disabled or queue is too long
+ 					for (auto It = m_pending_writes.rbegin(); It != m_pending_writes.rend(); ++It)
+ 					{
+ 						if (It->query)
+ 						{
+-							if (It->query->num_draws && It->query->sync_tag > m_sync_tag)
++							if (It->query->num_draws && It->query->sync_tag > m_sync_tag + min_ahead)
+ 							{
+ 								ptimer->sync_hint(FIFO::interrupt_hint::zcull_sync, { .query = It->query });
+ 								ensure(It->query->sync_tag <= m_sync_tag);
+@@ -662,7 +884,11 @@ namespace rsx
  					}
  				}
  
@@ -12927,7 +12951,7 @@ index 8f61814..2072b75 100644
  				{
  					return;
  				}
-@@ -716,8 +935,9 @@ namespace rsx
+@@ -716,8 +942,9 @@ namespace rsx
  					}
  					else if (force_read || check_host_query(query))
  					{
@@ -12938,7 +12962,7 @@ index 8f61814..2072b75 100644
  					}
  					else
  					{
-@@ -738,28 +958,257 @@ namespace rsx
+@@ -738,28 +965,257 @@ namespace rsx
  
  			if (processed)
  			{
@@ -13206,7 +13230,7 @@ index 8f61814..2072b75 100644
  			if (m_pending_writes.empty())
  				return result_none;
  
-@@ -858,6 +1307,15 @@ namespace rsx
+@@ -858,6 +1314,15 @@ namespace rsx
  			query_search_result result{};
  			u32 stat_id = umax;
  
@@ -13222,7 +13246,7 @@ index 8f61814..2072b75 100644
  			for (auto It = m_pending_writes.crbegin(); It != m_pending_writes.crend(); ++It)
  			{
  				if (stat_id != umax) [[unlikely]]
-@@ -958,6 +1416,36 @@ namespace rsx
+@@ -958,6 +1423,36 @@ namespace rsx
  		void ZCULL_control::on_report_completed(vm::addr_t address)
  		{
  			const auto location = rsx::classify_location(address);
@@ -13259,7 +13283,7 @@ index 8f61814..2072b75 100644
  			if (!m_pages_accessed[location])
  			{
  				const auto page_address = utils::page_start(static_cast<u32>(address));
-@@ -983,7 +1471,11 @@ namespace rsx
+@@ -983,7 +1478,11 @@ namespace rsx
  		{
  			// Externally synchronized
  			rsx_log.warning("Reports area at location %s was accessed. ZCULL optimizations will be disabled.", location_tostring(location));
@@ -13272,7 +13296,7 @@ index 8f61814..2072b75 100644
  
  			// Unlock pages
  			for (auto& p : m_locked_pages[location])
-@@ -1005,6 +1497,12 @@ namespace rsx
+@@ -1005,6 +1504,12 @@ namespace rsx
  			}
  
  			m_locked_pages[location].clear();
@@ -13285,7 +13309,7 @@ index 8f61814..2072b75 100644
  		}
  
  		bool ZCULL_control::on_access_violation(u32 address)
-@@ -1018,6 +1516,53 @@ namespace rsx
+@@ -1018,6 +1523,53 @@ namespace rsx
  				return false;
  			}
  
@@ -13339,7 +13363,7 @@ index 8f61814..2072b75 100644
  			bool need_disable_optimizations = false;
  			{
  				reader_lock lock(m_pages_mutex);
-@@ -1063,6 +1608,24 @@ namespace rsx
+@@ -1063,6 +1615,24 @@ namespace rsx
  			return false;
  		}
  
