@@ -38907,10 +38907,10 @@ index 0000000..3fde227
 \ No newline at end of file
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..84556b5
+index 0000000..5bd61d7
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,14629 @@
+@@ -0,0 +1,14723 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -39607,6 +39607,12 @@ index 0000000..84556b5
 +		// cut: frame generation still resets on it, and the depth check resets the upscaler a few frames later when
 +		// neither the voted motion nor none fits (a real cut).
 +		int cam_sanity = 3;
++		// R2_DLSS_WEAPON_MV=D (default 0.2; 0 = old): the game draws the first-person weapon / arms with depth range 0..D
++		// (see R2_FG_CAM_SANITY), the world beyond it. The camera reprojection gave those pixels the world camera's motion,
++		// so on turns DLSS / FSR and frame generation ghosted the weapon (it moves with the camera). Now they get zero
++		// camera motion (their own object velocity still applies with RSX_DLSS_OBJMV=1). As R3_DLSS_WEAPON_MV in R3; same
++		// threshold as PORT_MBLUR_WEAPON_DEPTH.
++		float weapon_mv0 = 0.2f;
 +		// RSX_DLSS_OBJMV_DEADZONE_PX (default 0.01; 0 = off): an object velocity (RSX_DLSS_OBJMV=1, both modes) below
 +		// this many render pixels is written as exactly zero (float noise of the per-draw previous-frame evaluation)
 +		float om_deadzone = 0.01f;
@@ -39913,6 +39919,7 @@ index 0000000..84556b5
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_NONAFFINE")) r.om_nonaffine = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_SWAY"); e && *e) r.om_sway = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_LOCKED"); e && *e) r.om_locked = std::atoi(e) != 0;
++		if (const char* e = std::getenv("R2_DLSS_WEAPON_MV"); e && *e) r.weapon_mv0 = std::clamp(static_cast<float>(std::atof(e)), 0.f, 0.9f);
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_MULTI"); e && *e) r.om_multi = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_PREWARM"); e && *e) r.om_prewarm = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_REBASE"); e && *e) r.om_rebase = std::atoi(e) != 0;
@@ -40985,7 +40992,9 @@ index 0000000..84556b5
 +				"				if (m > 0.0 && opts2.w > 0.0) m *= smoothstep(opts2.w, 2.0 * opts2.w, lin(d));\n"
 +				"			}\n"
 +				"		}\n"
-+				"	}\n"
++				"	}\n" +
++				// R2_DLSS_WEAPON_MV: first-person weapon pixels (depth range 0..D) move with the camera
++				(r2cfg().weapon_mv0 > 0.f ? "	if ((opts2.y > 0.5 ? 1.0 - d : d) < " + std::to_string(r2cfg().weapon_mv0) + ") { mv = vec2(0.0); m = 0.0; }\n" : std::string()) +
 +				// RSX_DLSS_OBJMV=1: velocity target (current - previous NDC, z/w = its depth: 1 - z, z; written = z + w ~ 1),
 +				// only where that redraw is still the visible surface (opts3.z = relative depth tolerance)
 +				"	if (opts3.x > 1.5 && opts3.x < 2.5)\n"
@@ -41493,16 +41502,19 @@ index 0000000..84556b5
 +	// neighbourhood range (static content seen at another jitter phase), else the current one (it moved or appeared); the
 +	// lock is read-only (refreshed by a copy at its own phase); both buffers hold the surface's texels
 +	// (4 bytes: mode 0 D24 in the low 24 bits, 1 float, 2 RGBA8 unorm, 3 RG16F; packed: 4 16-bit unorm, 5 8-bit unorm)
-+	struct r2aa_pstab_pass : compute_task
++	// RSX_AA_PSTAB_TILE (default on, 0 = old): the 5x5 neighbourhoods read from a decoded shared-memory tile (12x12: an
++	// 8x8 group plus radius 2) instead of 50 buffer loads per texel; the same values, the same result
++	struct r2aa_pstab_base : compute_task
 +	{
 +		const vk::buffer* cur = nullptr;
 +		const vk::buffer* lck = nullptr;
 +		const vk::buffer* out = nullptr;
 +
-+		r2aa_pstab_pass()
++		void init(bool Tile)
 +		{
 +			m_src =
 +				"#version 450\n"
++				"#define TILE " + std::string(Tile ? "1" : "0") + "\n"
 +				"layout(local_size_x = 8, local_size_y = 8) in;\n"
 +				"layout(std430, set=0, binding=0) readonly buffer Cur { uint cur[]; };\n"
 +				"layout(std430, set=0, binding=1) readonly buffer Lck { uint lck[]; };\n"
@@ -41516,10 +41528,29 @@ index 0000000..84556b5
 +				"	if (opts.z == 2u) return unpackUnorm4x8(v);\n"
 +				"	return vec4(unpackHalf2x16(v), 0.0, 0.0);\n"
 +				"}\n"
++				"#if TILE\n"
++				"shared vec4 sc[144];\n"
++				"shared vec4 sl[144];\n"
++				"#endif\n"
 +				"void main()\n"
 +				"{\n"
 +				"	ivec2 p = ivec2(gl_GlobalInvocationID.xy);\n"
 +				"	ivec2 sz = ivec2(opts.xy);\n"
++				"#if TILE\n"
++				"	if (opts.z < 4u)\n"
++				"	{\n"
++				"		ivec2 g0 = ivec2(gl_WorkGroupID.xy) * 8 - 2;\n"
++				"		for (uint k = gl_LocalInvocationIndex; k < 144u; k += 64u)\n"
++				"		{\n"
++				"			ivec2 q = clamp(g0 + ivec2(int(k % 12u), int(k / 12u)), ivec2(0), sz - 1);\n"
++				"			uint qi = uint(q.y) * opts.x + uint(q.x);\n"
++				"			sc[k] = dec(cur[qi]);\n"
++				"			sl[k] = dec(lck[qi]);\n"
++				"		}\n"
++				"		barrier();\n"
++				"	}\n"
++				"	ivec2 lp = ivec2(gl_LocalInvocationID.xy) + 2;\n"
++				"#endif\n"
 +				"	if (any(greaterThanEqual(p, sz))) return;\n"
 +				"	uint i = uint(p.y) * opts.x + uint(p.x);\n"
 +				"	if (opts.z >= 4u)\n"
@@ -41562,7 +41593,12 @@ index 0000000..84556b5
 +				"		{\n"
 +				"			ivec2 q = clamp(p + ivec2(x, y), ivec2(0), sz - 1);\n"
 +				"			uint qi = uint(q.y) * opts.x + uint(q.x);\n"
++				"#if TILE\n"
++				"			int ti = (lp.y + y) * 12 + lp.x + x;\n"
++				"			vec4 v = sc[ti], u = sl[ti];\n"
++				"#else\n"
 +				"			vec4 v = dec(cur[qi]), u = dec(lck[qi]);\n"
++				"#endif\n"
 +				"			lo = min(lo, v); hi = max(hi, v); llo = min(llo, u); lhi = max(lhi, u);\n"
 +				"		}\n"
 +				"	vec4 e = opts.z == 0u ? vec4(2e-6) : opts.z == 1u ? abs(lv) * 1e-5 + 1e-7 : opts.z == 2u ? vec4(1.5 / 255.0) : abs(lv) * 1e-3 + 1e-4;\n"
@@ -41585,7 +41621,12 @@ index 0000000..84556b5
 +				"			{\n"
 +				"				ivec2 q = clamp(p + d * sgn, ivec2(0), sz - 1);\n"
 +				"				uint qi = uint(q.y) * opts.x + uint(q.x);\n"
++				"#if TILE\n"
++				"				int ti = (lp.y + d.y * sgn) * 12 + lp.x + d.x * sgn;\n"
++				"				float v = sc[ti].x, u = sl[ti].x;\n"
++				"#else\n"
 +				"				float v = dec(cur[qi]).x, u = dec(lck[qi]).x;\n"
++				"#endif\n"
 +				"				ok = ok && q != p && abs(v - u) <= tol && v >= llo.x - lt.x && v <= lhi.x + lt.x && u >= lo.x - t.x && u <= hi.x + t.x;\n"
 +				"			}\n"
 +				"			keep = ok;\n"
@@ -41623,6 +41664,11 @@ index 0000000..84556b5
 +			vkCmdPushConstants(cmd, m_program->layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, push_constants_size, constants);
 +			compute_task::run(cmd, (w + 7) / 8, (h + 7) / 8, 1);
 +		}
++	};
++	template <bool Tile>
++	struct r2aa_pstab_pass : r2aa_pstab_base
++	{
++		r2aa_pstab_pass() { init(Tile); }
 +	};
 +	// RSX_AA_POST_DEJITTER: the surface resampled at p + shift (its jittered content sits at +jitter): depth / R32F
 +	// bilinear inside a surface (exact for planes: device depth is affine in screen space), the nearest texel across a
@@ -48365,7 +48411,7 @@ index 0000000..84556b5
 +		if (vk::r2_pass_prewarm_on())
 +		{
 +			vk::r2_prewarm_compute({ vk::get_compute_task<vk::r2aa_fxmask_pass>(), vk::get_compute_task<vk::r2aa_conf_pass>(),
-+				vk::get_compute_task<vk::r2aa_mblur_pass>(), vk::get_compute_task<vk::r2aa_pstab_pass>(), vk::get_compute_task<vk::r2aa_dejit_pass>() });
++				vk::get_compute_task<vk::r2aa_mblur_pass>(), vk::get_compute_task<vk::r2aa_pstab_pass<true>>(), vk::get_compute_task<vk::r2aa_dejit_pass>() });
 +		}
 +	}
 +
@@ -51940,10 +51986,6 @@ index 0000000..84556b5
 +					dp->run(cmd, dpc, w, h);
 +					e.outf = st.frame;
 +					vk::insert_global_memory_barrier(cmd);
-+					s->push_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-+					vkCmdCopyBufferToImage(cmd, e.out->value, s->value, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
-+					s->pop_layout(cmd);
-+					vk::insert_global_memory_barrier(cmd);
 +					st.stat_ps_dejit++;
 +					did = true;
 +					pdg(addr, 0, w, h, static_cast<u32>(fmt), shx, shy, grx, gry);
@@ -51960,13 +52002,64 @@ index 0000000..84556b5
 +					if (dejit) st.stat_ps_dejit_skip++;
 +					pdg(addr, 1, w, h, static_cast<u32>(fmt));
 +				}
++				// the de-jittered result (in Out) back into the surface
++				const auto dj_out = [&]
++				{
++					s->push_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
++					vkCmdCopyBufferToImage(cmd, e.out->value, s->value, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
++					s->pop_layout(cmd);
++					vk::insert_global_memory_barrier(cmd);
++				};
 +				// until the lock is taken this surface keeps its jitter
 +				if (!st.ps_hold || (!e.valid && !small_j))
 +				{
-+					if (did) done++;
++					if (did) { dj_out(); done++; }
 +					continue;
 +				}
 +				done++;
++				// RSX_AA_POST_FUSE (default on, 0 = old): a de-jittered surface is not written back and copied out again; the
++				// lock / hold reads the de-jittered buffer (the same bytes: two full-surface copies less per surface)
++				static const bool fuse = r2memo::env_switch("RSX_AA_POST_FUSE", true);
++				if (did && !fuse) dj_out();
++				if (did && fuse)
++				{
++					// still the old path's read barrier: it keeps the held surface resident (unspilled; without it the
++					// surface cache spilled and restored it every frame after a dynamic-resolution change: 100 ms frames)
++					s->memory_barrier(cmd, rsx::surface_access::transfer_read);
++					if (!e.valid || st.sl_phase == e.lph)
++					{
++						const VkBufferCopy bc{ 0, 0, bytes };
++						vkCmdCopyBuffer(cmd, e.out->value, e.lck->value, 1, &bc);
++						dj_out();
++						if (!e.valid)
++						{
++							e.valid = true;
++							e.lph = st.sl_phase;
++							e.acc = m4_identity();
++							st.ps_lock_phase = e.lph;
++							st.stat_ps_locks++;
++							continue;
++						}
++						st.stat_ps_refresh++;
++						e.acc = m4_identity(); // re-anchored at the current pose
++						upd++;
++						continue;
++					}
++					static const bool pst_tile = r2memo::env_switch("RSX_AA_PSTAB_TILE", true); // radius <= 2 (the tile's margin)
++				vk::r2aa_pstab_base* pp = pst_tile ? static_cast<vk::r2aa_pstab_base*>(vk::get_compute_task<vk::r2aa_pstab_pass<true>>()) : vk::get_compute_task<vk::r2aa_pstab_pass<false>>();
++					pp->cur = e.out.get();
++					pp->lck = e.lck.get();
++					pp->out = e.cur.get();
++					const u32 ppc[4] = { w, h, mode, (w * 3 > rw * 4 ? 2u : 1u) | (r2cfg().post_stable_thin && mode <= 1 ? 0x100u : 0u) };
++					pp->run(cmd, ppc, w, h);
++					vk::insert_global_memory_barrier(cmd);
++					s->push_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
++					vkCmdCopyBufferToImage(cmd, e.cur->value, s->value, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
++					s->pop_layout(cmd);
++					std::swap(e.cur, e.out); // Out = what the surface shows (RSX_AA_POST_DEJITTER_STICKY's last frame)
++					upd++;
++					continue;
++				}
 +				s->memory_barrier(cmd, rsx::surface_access::transfer_read);
 +				s->push_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 +				const bool relock = !e.valid || st.sl_phase == e.lph;
@@ -51990,7 +52083,8 @@ index 0000000..84556b5
 +					continue;
 +				}
 +				vk::insert_global_memory_barrier(cmd);
-+				auto* pp = vk::get_compute_task<vk::r2aa_pstab_pass>();
++				static const bool pst_tile = r2memo::env_switch("RSX_AA_PSTAB_TILE", true); // radius <= 2 (the tile's margin)
++				vk::r2aa_pstab_base* pp = pst_tile ? static_cast<vk::r2aa_pstab_base*>(vk::get_compute_task<vk::r2aa_pstab_pass<true>>()) : vk::get_compute_task<vk::r2aa_pstab_pass<false>>();
 +				pp->cur = e.cur.get();
 +				pp->lck = e.lck.get();
 +				pp->out = e.out.get();
