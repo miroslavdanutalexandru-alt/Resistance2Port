@@ -1534,6 +1534,7 @@ static int r2_pace_lock_div(double eff, double pace_fps, uint64_t frame_end, int
 extern "C" double r2_frame_period(double f1)
 {
     const uint64_t gov_t0 = ppu_timebase_now();
+    { static int named = 0; if (!named) { named = 1; SetThreadDescription(GetCurrentThread(), L"game main"); } }
     InterlockedIncrement(&r2_game_frames);
     g_port_frame_no = g_port_frame_no + 1;   /* only this thread writes it */
     int hitch_discard = 0;

@@ -604,7 +604,7 @@ namespace
 			{ "gpu-texstream", "RSX_GPU_TEXSTREAM", 0 },
 			{ "gpu-detile", "RSX_TILING", 0 },
 			{ "rsx-fifo-inline", "RSX_FIFO_INLINE", 1 },
-			{ "rsx-sampler-cache", "RSX_SAMPLER_CACHE", 1 }, { "rsx-vtx-reuse", "RSX_VTX_REUSE", 0 },
+			{ "rsx-sampler-cache", "RSX_SAMPLER_CACHE", 1 }, { "rsx-vtx-reuse", "RSX_VTX_REUSE", 1 },
 			{ "rsx-ibind-skip", "RSX_IBIND_SKIP", 1 }, { "rsx-vprun-fast", "RSX_VPRUN_FAST", 1 },
 			{ "rsx-zcull-idle-flush", "RSX_ZCULL_IDLE_FLUSH", 1 }, { "rsx-zcull-crit-flush", "RSX_ZCULL_CRIT_FLUSH_US", 1 },
 		};

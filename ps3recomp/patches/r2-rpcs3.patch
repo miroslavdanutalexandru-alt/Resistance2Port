@@ -62818,7 +62818,7 @@ index 597de75..2cf9023 100644
  		using baseclass::texture_cache;
  
 diff --git a/rpcs3/Emu/RSX/VK/VKVertexBuffers.cpp b/rpcs3/Emu/RSX/VK/VKVertexBuffers.cpp
-index 72342f9..2c48c0b 100644
+index 72342f9..eb7c28e 100644
 --- a/rpcs3/Emu/RSX/VK/VKVertexBuffers.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKVertexBuffers.cpp
 @@ -3,13 +3,26 @@
@@ -62838,10 +62838,10 @@ index 72342f9..2c48c0b 100644
  
  namespace vk
  {
-+	// R2PORT: RSX_VTX_REUSE switch (default off, port_native_parse_bool rules), also read by the r2rsx_bridge.cpp [native] line
++	// R2PORT: RSX_VTX_REUSE switch (default on since 2026-12-17, RSX_VTX_REUSE=0 off; port_native_parse_bool rules), also read by the r2rsx_bridge.cpp [native] line
 +	bool r2_vtx_reuse_active()
 +	{
-+		static const bool on = port_native_parse_bool(std::getenv("RSX_VTX_REUSE"), 0) != 0;
++		static const bool on = port_native_parse_bool(std::getenv("RSX_VTX_REUSE"), 1) != 0;
 +		return on;
 +	}
 +
@@ -62946,7 +62946,7 @@ index 72342f9..2c48c0b 100644
 +		{
 +			r2prof::addx(r2prof::vtx_uncacheable); // R2PORT: multi-block or inline layout, never cached
 +
-+			// R2PORT: RSX_VTX_REUSE (default off), byte-verified reuse of a multi-block persistent upload from this frame
++			// R2PORT: RSX_VTX_REUSE (default on), byte-verified reuse of a multi-block persistent upload from this frame
 +			static const bool r2_vtx_reuse = vk::r2_vtx_reuse_active();
 +			// strict rendering mode takes a reservation lock around each guest read (dma_manager::copy): keep upstream there
 +			if (r2_vtx_reuse && !g_cfg.video.strict_rendering_mode && REGS(m_ctx)->current_draw_clause.command != rsx::draw_command::inlined_array &&
@@ -70049,7 +70049,7 @@ index 0000000..0e3c600
 +}
 diff --git a/rpcs3/Emu/RSX/port_strict.h b/rpcs3/Emu/RSX/port_strict.h
 new file mode 100644
-index 0000000..1a59210
+index 0000000..58b43dc
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_strict.h
 @@ -0,0 +1,22 @@
@@ -70061,7 +70061,7 @@ index 0000000..1a59210
 +// writes (nv308a.cpp / nv4097.cpp), host GPU scheduler (VKAsyncScheduler.cpp), strict query scopes (VKHelpers.cpp), no
 +// framebuffer feedback-loop image flags (VKRenderTargets.h), no unsafe typeless transport (VKTexture.cpp).
 +// Left out on purpose: strict mode's "ignore the Anisotropic Filter Override" (RSXTexture.cpp; the Launcher's
-+// RSX_ANISO stays in effect), its switch-off of RSX_VTX_REUSE (VKVertexBuffers.cpp; byte-verified, off by default) and
++// RSX_ANISO stays in effect), its switch-off of RSX_VTX_REUSE (VKVertexBuffers.cpp; byte-verified, on by default) and
 +// its RSX reservation locks (RSXOffload.cpp; the recompiled PPU/SPU never take rsx::iomap_table locks, so they order
 +// nothing). Strict Rendering Mode in rpcs3_config.yml still turns the whole bundle on as upstream.
 +#include "Emu/system_config.h"

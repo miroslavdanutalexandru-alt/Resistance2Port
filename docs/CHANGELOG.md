@@ -5,6 +5,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 
 ## Next release
 
+- Vertex data the renderer already copied earlier in the frame is reused when its bytes are unchanged (shared with Resistance 3, where it gives +6% in Haven; within noise in Resistance 2's heaviest spots). Same picture. `RSX_VTX_REUSE=0` = old.
 - **Benchmark shows the real frame rate**: *Run benchmark* timed the renderer internally while it measured, which slowed busy scenes down by up to a fifth (Resistance 3 New York at 1080p: 40 instead of 49 fps). It no longer does; the game itself was never affected. `R2_BENCH_PROF=1` = old.
 - **No more weapon ghosting when turning (DLSS / FSR / XeSS and Frame Generation)**: the gun in your hands was given the world's camera motion, so every turn smeared it. It now counts as moving with the camera (as in Resistance 3); `R2_DLSS_WEAPON_MV=0` = old.
 - **Slightly less graphics-card work for the post-AA passes**: two full-screen copies fewer per frame and a faster stabiliser pass (same picture; the big gain is at 4K in Resistance 3, at R2's default resolution it is small). `RSX_AA_POST_FUSE=0` / `RSX_AA_PSTAB_TILE=0` = old.

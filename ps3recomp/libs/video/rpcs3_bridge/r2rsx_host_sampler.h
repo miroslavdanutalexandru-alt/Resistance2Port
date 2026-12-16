@@ -4,7 +4,7 @@
 // Every RSX_HOST_SAMPLE_MS (default 1) ms the sampler thread suspends rsx::thread, reads its context and unwinds the
 // host stack (at most 64 frames) over a cached copy of each module's .pdata, then resumes it. Nothing allocates or
 // takes a lock while the thread is suspended (same design as PPU_PROF_SAMPLE in runtime/ppu/ppu_loader.cpp): counts
-// go to static open-addressing tables. Every RSX_HOST_SAMPLE_SECS (default 10) s it prints, on stdout, prefix
+// go to static open-addressing tables. Every RSX_HOST_SAMPLE_SECS (default 10) s it prints, on stderr, prefix
 // [rsx-sample]:
 //   - share per leaf module (game exe, nvoglv64/amdvlk/igvk driver, vulkan-1, ntdll, ...);
 //   - top RSX_HOST_SAMPLE_TOP (default 30) self functions (leaf, outer function and innermost inlined function);
@@ -266,6 +266,9 @@ namespace rsx_host_sample
 		HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
 		if (snap == INVALID_HANDLE_VALUE) return nullptr;
 		HANDLE found = nullptr;
+		// RSX_HOST_SAMPLE_THREAD=<exact name>: sample another thread (e.g. main) instead of rsx::thread
+		wchar_t want[128] = L"rsx::thread";
+		if (const char* w = std::getenv("RSX_HOST_SAMPLE_THREAD"); w && *w) { size_t n = 0; mbstowcs_s(&n, want, w, _TRUNCATE); }
 		THREADENTRY32 te{};
 		te.dwSize = sizeof(te);
 		for (BOOL ok = Thread32First(snap, &te); ok && !found; ok = Thread32Next(snap, &te))
@@ -274,7 +277,10 @@ namespace rsx_host_sample
 			HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID);
 			if (!h) continue;
 			PWSTR d = nullptr;
-			if (SUCCEEDED(GetThreadDescription(h, &d)) && d && wcsstr(d, L"rsx::thread"))
+			static int s_dump = 0;
+			const bool named = SUCCEEDED(GetThreadDescription(h, &d)) && d;
+			if (named && std::getenv("RSX_HOST_SAMPLE_THREAD") && s_dump < 200) { s_dump++; std::fprintf(stderr, "[rsx-sample] thread %lu '%ls'\n", static_cast<unsigned long>(te.th32ThreadID), d); }
+			if (named && wcsstr(d, want) != nullptr)
 			{
 				found = h;
 				*tid_out = te.th32ThreadID;
@@ -317,13 +323,13 @@ namespace rsx_host_sample
 		HANDLE target = nullptr;
 		for (int tries = 0; !(target = find_rsx_thread(&tid)); tries++)
 		{
-			if (tries == 600) { std::fprintf(stdout, "[rsx-sample] rsx::thread not found after 10 min, sampler off\n"); std::fflush(stdout); return; }
+			if (tries == 600) { std::fprintf(stderr, "[rsx-sample] rsx::thread not found after 10 min, sampler off\n"); std::fflush(stderr); return; }
 			Sleep(1000);
 		}
 		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-		std::fprintf(stdout, "[rsx-sample] sampling rsx::thread (tid %lu) every %d ms, top %d every %d s, symbols %s "
+		std::fprintf(stderr, "[rsx-sample] sampling rsx::thread (tid %lu) every %d ms, top %d every %d s, symbols %s "
 			"(RSX_HOST_SAMPLE / _MS / _SECS / _TOP / _REPEAT / _SYMS)\n", static_cast<unsigned long>(tid), ms, top, secs, sym.on ? "on" : "off");
-		std::fflush(stdout);
+		std::fflush(stderr);
 		timeBeginPeriod(1);
 		// high-resolution timer: Sleep(1) wakes every ~2 ms
 		HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -498,8 +504,8 @@ namespace rsx_host_sample
 				std::snprintf(ln, sizeof(ln), "[rsx-sample] window %d end (symbolized in %.2f s)\n", win, (GetTickCount64() - t_sym) / 1000.0);
 				out += ln;
 			}
-			std::fwrite(out.data(), 1, out.size(), stdout);
-			std::fflush(stdout);
+			std::fwrite(out.data(), 1, out.size(), stderr);
+			std::fflush(stderr);
 			std::memset(s.fkey, 0, sizeof(s.fkey)); std::memset(s.fself, 0, sizeof(s.fself)); std::memset(s.fincl, 0, sizeof(s.fincl));
 			std::memset(s.rkey, 0, sizeof(s.rkey)); std::memset(s.rcnt, 0, sizeof(s.rcnt));
 			std::memset(s.bkey, 0, sizeof(s.bkey)); std::memset(s.bcnt, 0, sizeof(s.bcnt));
