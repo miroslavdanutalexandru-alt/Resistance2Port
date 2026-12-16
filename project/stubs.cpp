@@ -1450,7 +1450,20 @@ static int r2_pace_lock_div(double eff, double pace_fps, uint64_t frame_end, int
         const char* e = getenv("R2_PACE_LOCK_FG");
         fg_yield = !(e && (*e == '0' || !_stricmp(e, "off") || !_stricmp(e, "false") || !_stricmp(e, "no")));
     }
-    if (!on || !(eff > 0.0) || pace_fps > 0.0 || (fg_yield && g_r2fg_active > 1)) { k = 1; miss = 0; fit = 0; return 1; }
+    /* R2_PACE_LOCK_AVG (default on; 0 = old): lock only when the average frame work (16-frame mean) is too slow
+     * for the faster rate -- more than 1 / (0.75 x target / k), i.e. under 45 fps at a 60 target -- and release
+     * when the 2 s mean fits 85% of the faster rate (over 51 fps), instead of "every frame fits in 88%". The old
+     * rule locked on 3 slow frames in 16 and almost never released: 12-16 sweep, R2 at 1x with the lock off ran
+     * 50-60 fps at 11 of 17 spots that read a flat 30 with it (Chicago cp0 30 -> 54, Bayou cp0 30 -> 46). */
+    static int avg_rule = -1;
+    if (avg_rule < 0) {
+        const char* e = getenv("R2_PACE_LOCK_AVG");
+        avg_rule = !(e && (*e == '0' || !_stricmp(e, "off") || !_stricmp(e, "false") || !_stricmp(e, "no")));
+        if (on) fprintf(stderr, "[fps] cadence lock only under 75%% of the target on average (R2_PACE_LOCK_AVG): %s\n", avg_rule ? "on" : "off");
+    }
+    static double ema = 0.0, wsum = 0.0;
+    static int wn = 0;
+    if (!on || !(eff > 0.0) || pace_fps > 0.0 || (fg_yield && g_r2fg_active > 1)) { k = 1; miss = 0; fit = 0; ema = 0.0; wsum = 0.0; wn = 0; return 1; }
     static int fifo = -1;
     if (fifo < 0) {
         const char* v = getenv("RSX_VSYNC");
@@ -1461,22 +1474,35 @@ static int r2_pace_lock_div(double eff, double pace_fps, uint64_t frame_end, int
     const double vs_margin = fifo && (pv == 2 || pv == 3) ? 0.5 * 79800000.0 / r2_display_refresh_hz() : 0.0;
     int kmax = (int)(eff / 29.5);
     if (kmax < 1) kmax = 1;
-    if (eff != last_eff) { last_eff = eff; k = 1; miss = 0; fit = 0; }
+    if (eff != last_eff) { last_eff = eff; k = 1; miss = 0; fit = 0; ema = 0.0; wsum = 0.0; wn = 0; }
     if (k > kmax) k = kmax;
     if (discard || !s_pace_exit || frame_end <= s_pace_exit) return k;
     const double work = (double)(frame_end - s_pace_exit);
     const double vbl = 79800000.0 / eff;
+    /* a stall over 250 ms (loading, hitch) would hold the mean high for a while: clamp what it adds */
+    { const double w = work < 79800000.0 / 4.0 ? work : 79800000.0 / 4.0;
+      ema = ema > 0.0 ? ema + (w - ema) / 16.0 : w; }
     const int m = work > vbl * k + vs_margin ? 1 : 0;
     miss = ((miss << 1) | (uint32_t)m) & 0xFFFFu;
     int pop = 0; for (uint32_t b = miss; b; b &= b - 1) ++pop;
-    if (m && pop >= 3 && k < kmax) {
-        ++k; miss = 0; fit = 0;
+    if (m && pop >= 3 && k < kmax && (!avg_rule || ema > vbl * k / 0.75 + vs_margin)) {
+        ++k; miss = 0; fit = 0; wsum = 0.0; wn = 0;
         static int n = 0; if ((!g_port_hitch.off || r2_diag()) && n++ < 64)
             port_log_async(1, "[fps] cadence locked to %.2f fps (frame work %.1f ms over the %.1f ms slot)\n",
                            eff / k, work / 79800.0, vbl * (k - 1) / 79800.0);
         return k;
     }
-    if (k > 1) {
+    if (k > 1 && avg_rule) {
+        wsum += work < 79800000.0 / 4.0 ? work : 79800000.0 / 4.0;
+        if (++wn >= (int)(2.0 * eff / k)) {
+            if (wsum / wn <= vbl * (k - 1) / 0.85) {
+                --k; miss = 0; fit = 0;
+                static int n = 0; if ((!g_port_hitch.off || r2_diag()) && n++ < 64)
+                    port_log_async(1, "[fps] cadence back to %.2f fps (2 s mean work %.1f ms)\n", eff / k, wsum / wn / 79800.0);
+            }
+            wsum = 0.0; wn = 0;
+        }
+    } else if (k > 1) {
         if (work <= vbl * (k - 1) * 0.88) {
             if (++fit >= (int)(2.0 * eff / k)) {
                 --k; fit = 0; miss = 0;

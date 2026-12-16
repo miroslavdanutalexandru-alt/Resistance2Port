@@ -470,6 +470,12 @@ static void register_testing_options()
                "steady pacing stands aside while frame generation runs (it still works with frame generation off). "
                "Off: old behaviour.",
                "R2_PACE_LOCK_FG", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // stubs.cpp r2_pace_lock_div: R2_PACE_LOCK_AVG (lock / release by the average frame work)
+    add_option(SEC_PC, "t_pace_lock_avg", "Steady frame pacing: stay at 60 when the PC is just under it  (performance)",
+               "Steady frame pacing locked to 30 after 3 slow frames in 16 and went back to 60 only after 2 seconds in "
+               "which every frame had room to spare, so a PC doing 50-59 fps sat at a flat 30. On: it locks only when "
+               "the average is under 45 fps and goes back when the 2-second average is above about 51. Off: old rule.",
+               "R2_PACE_LOCK_AVG", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // ppu_loader.cpp ps3_indirect_call: one-flag fast dispatch (PPU_ICALL_FAST) and 2-way hit cache (PPU_ICALL_2WAY)
     add_option(SEC_PC, "t_icall_fast", "Faster game function calls  (performance)",
                "The game code calls about 9,000 of its functions a frame through tables. Each such call used to "
