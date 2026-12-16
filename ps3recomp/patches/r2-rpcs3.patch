@@ -37978,10 +37978,10 @@ index 0000000..41cee9c
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Preload.cpp b/rpcs3/Emu/RSX/VK/VKR2Preload.cpp
 new file mode 100644
-index 0000000..3fde227
+index 0000000..021db1f
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Preload.cpp
-@@ -0,0 +1,923 @@
+@@ -0,0 +1,925 @@
 +// R2PORT (GitHub issue #10): breadcrumb, quarantine and SEH guard of the shader preload (see port_r2preload.h).
 +
 +#include "Emu/RSX/port_r2preload.h"
@@ -38538,7 +38538,9 @@ index 0000000..3fde227
 +#endif
 +			for (;;)
 +			{
-+				std::this_thread::sleep_for(std::chrono::seconds(30));
++				// PORT: 3 s (was 30 s): the game is ended without a final save, so pipelines first used in the last 30 s of a
++				// session were lost and stalled the render thread again (100-270 ms each) at the next start
++				std::this_thread::sleep_for(std::chrono::seconds(3));
 +				save();
 +			}
 +		}

@@ -15,6 +15,7 @@
 # -Cutscenes  also skip story movies (PORT_FAST_BOOT_CUTSCENES=1).
 # -Bench N  benchmark: R2_BENCH=1 measures N s once gameplay has run -Settle s (default 10), story movies skipped,
 #           runs in the background, quits; waits for it and prints the logs\bench\bench_history.csv row (no menu script).
+# -DefaultSettings  ignore the launcher's settings.bat (except PORT_GAMEFILES): benchmarks of the default config.
 # -Env      @{NAME='value'} set after settings.bat and the fast boot switches ('' = unset), e.g.
 #           @{PORT_BOOT_DIFFICULTY='hard'} (casual / hard / superhuman instead of Normal).
 # -RenderDoc  run the game under RenderDoc (renderdoccmd, same environment); captures go to logs\rdoc\r2_frameN.rdc.
@@ -23,7 +24,7 @@
 # Saves: the savedata folder is copied first and put back by a watcher when the game exits (-KeepSaves: not).
 # Prints the game's PID. The game keeps running; close only that PID. Env: PORT_FAST_BOOT=1, PORT_BOOT_LEVEL=<level>.
 param([string]$Level = '', [string]$Exe = '', [int]$Seconds = 0, [string]$GameDir = '', [string]$Log = '',
-      [switch]$Cutscenes, [switch]$KeepSaves, [switch]$List, [int]$Bench = 0, [int]$Settle = 10, [string]$Checkpoint = '', [switch]$Menus, [hashtable]$Env = @{}, [switch]$RenderDoc)
+      [switch]$Cutscenes, [switch]$KeepSaves, [switch]$List, [int]$Bench = 0, [int]$Settle = 10, [string]$Checkpoint = '', [switch]$Menus, [hashtable]$Env = @{}, [switch]$RenderDoc, [switch]$DefaultSettings)
 
 $ErrorActionPreference = 'Stop'
 $ExeName = 'Resistance2.exe'
@@ -74,7 +75,7 @@ foreach ($p in Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Nam
 # run.bat's fixed settings, then the user's settings.bat, then the fast boot switches
 $envs = [ordered]@{}
 foreach ($k in $RunEnv.Keys) { $envs[$k] = $RunEnv[$k] }
-foreach ($k in $cfg.Keys) { $envs[$k] = $cfg[$k] }
+foreach ($k in $cfg.Keys) { if (-not $DefaultSettings -or $k -eq 'PORT_GAMEFILES') { $envs[$k] = $cfg[$k] } }   # -DefaultSettings: the defaults a new player gets
 $envs['PS3_VFS_ROOT'] = $vfs
 $envs['PORT_FAST_BOOT'] = '1'
 $envs['PORT_BOOT_LEVEL'] = $name
