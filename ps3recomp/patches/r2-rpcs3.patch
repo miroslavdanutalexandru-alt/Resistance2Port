@@ -11473,7 +11473,7 @@ index 0de96bb..e600356 100644
  
  	template<typename T>
 diff --git a/rpcs3/Emu/RSX/RSXThread.cpp b/rpcs3/Emu/RSX/RSXThread.cpp
-index a572df4..a5be80d 100644
+index a572df4..c92525f 100644
 --- a/rpcs3/Emu/RSX/RSXThread.cpp
 +++ b/rpcs3/Emu/RSX/RSXThread.cpp
 @@ -12,6 +12,14 @@
@@ -12390,17 +12390,18 @@ index a572df4..a5be80d 100644
  		}
  
  		// Save current state for the next flip
-@@ -2277,9 +2928,29 @@ namespace rsx
+@@ -2277,9 +2928,30 @@ namespace rsx
  			thread_ctrl::wait_for(30'000);
  		}
  
++		// PORT: frames and draws always (the benchmark's draws/frame without the R2_RSX_PROF timers)
++		r2prof::add(r2prof::g.frames, 1);
++		r2prof::add(r2prof::g.draws, ctx->stats.draw_calls);
 +		// R2PORT: fold this frame into the R2_RSX_PROF totals
 +		if (r2prof::enabled)
 +		{
 +			const auto& s = ctx->stats;
 +			auto& g = r2prof::g;
-+			r2prof::add(g.frames, 1);
-+			r2prof::add(g.draws, s.draw_calls);
 +			r2prof::add(g.submits, s.submit_count);
 +			r2prof::add(g.setup_us, static_cast<u64>(std::max<s64>(s.setup_time, 0)));
 +			r2prof::add(g.program_us, static_cast<u64>(std::max<s64>(s.program_time, 0)));

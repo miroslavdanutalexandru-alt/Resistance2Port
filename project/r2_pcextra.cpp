@@ -667,7 +667,10 @@ static void bench_tick(HWND game)
         if (s_bench_step >= (int)s_bench_steps.size()) {
             if (s_cap_on) cap_stop_report();     /* a hotkey capture still running is saved first */
             s_bench_state = 1; s_bench_m0 = now_s(); cap_start(1); bench_run_begin();
-            r2rsx_prof_enable(1); r2rsx_prof_sample(NULL, NULL, NULL);
+            /* <prefix>_BENCH_PROF=1: also time the renderer (us/draw column). Off by default: its ~40 clock reads per draw
+               cost ~19% of the RSX thread, so RSX-bound spots measured slower than they play. */
+            if (envi("BENCH_PROF", 0)) r2rsx_prof_enable(1);
+            r2rsx_prof_sample(NULL, NULL, NULL);
             LOG("benchmark: measuring for %.0f s", s_bench_secs);
         }
     } else if (now_s() - s_bench_m0 >= s_bench_secs) {

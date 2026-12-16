@@ -5,6 +5,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 
 ## Next release
 
+- **Benchmark shows the real frame rate**: *Run benchmark* timed the renderer internally while it measured, which slowed busy scenes down by up to a fifth (Resistance 3 New York at 1080p: 40 instead of 49 fps). It no longer does; the game itself was never affected. `R2_BENCH_PROF=1` = old.
 - **No more weapon ghosting when turning (DLSS / FSR / XeSS and Frame Generation)**: the gun in your hands was given the world's camera motion, so every turn smeared it. It now counts as moving with the camera (as in Resistance 3); `R2_DLSS_WEAPON_MV=0` = old.
 - **Slightly less graphics-card work for the post-AA passes**: two full-screen copies fewer per frame and a faster stabiliser pass (same picture; the big gain is at 4K in Resistance 3, at R2's default resolution it is small). `RSX_AA_POST_FUSE=0` / `RSX_AA_PSTAB_TILE=0` = old.
 - **Less renderer CPU time when the graphics card runs behind (e.g. 4K output)**: with more than 1792 visibility checks waiting for their results, the renderer sent the command buffer to the card after every new check (R3 New York Terraformer at 4K: about 180 extra sends per frame). It now sends once per 64 new checks; same results. The R2 test spots stay under that limit (Bayou 1080p: 962 checks per frame, no change). `RSX_ZCULL_DEPTH_BATCH=0` = old.
