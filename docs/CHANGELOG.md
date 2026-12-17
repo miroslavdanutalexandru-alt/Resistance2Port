@@ -4,6 +4,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 [RELEASE_HISTORY.md](RELEASE_HISTORY.md); every switch is explained in [SETTINGS.md](SETTINGS.md).
 
 ## Next release
+- R2: faster frames where water is on screen (Bay Area, Chicxulub). Each frame the game sends a batch of small SPU jobs to three job lists and waits for all of them at the end of the frame; a list finishes in order, and the slow water jobs (~12 ms here) sit at the front of the third list, so a third of the small jobs held the frame up to ~8 ms while the other SPUs were idle. Those jobs now go to the other two lists (same jobs, same results). Bay Area cp17: 50.9 -> 58.7 fps (1% low 27.8 -> 32.1); Bayou unchanged. `R2_QJOB_LIST2=0` = old.
 - R2: the water-grid SPU job's row fill (c91a 0x6220) now runs as native AVX2 code (byte-exact: in-game self-check 140/140). Part of the native water-grid switch (on by default). Small gain (under 0.3 ms per frame on that job).
 
 - **Faster grid job (+1.7 fps in Bay Area)**: the native PC version of the grid-marking step (job c91a, 0x93B0) is now on by default after checking exact on every call in game. Bay Area checkpoint 17, 4 runs each: 51.2 -> 52.9 fps, job 5.85 -> 5.18 ms. `R2_NATIVE_JOBS_C91A=0` turns it off.

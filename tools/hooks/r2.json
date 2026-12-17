@@ -1390,9 +1390,10 @@
      "void func_006B8A58(ppu_context* ctx) {"
     ],
     "add": [
-     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_cb_end(ppu_context*, uint32_t, uint32_t); extern \"C\" void r2fd_emit(ppu_context*, uint32_t); extern \"C\" void r2fd_job_param(ppu_context*, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_job_cmd(ppu_context*, uint32_t, uint32_t);   /* R2: FIFO-diff trace, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */",
+     "extern \"C\" int g_r2fd_on; extern \"C\" void r2fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_cb_end(ppu_context*, uint32_t, uint32_t); extern \"C\" void r2fd_emit(ppu_context*, uint32_t); extern \"C\" void r2fd_job_param(ppu_context*, uint32_t, uint32_t, uint32_t); extern \"C\" void r2fd_job_cmd(ppu_context*, uint32_t, uint32_t);   /* R2: FIFO-diff trace, R2_FIFO_DIFF (project/r2_fifodiff.cpp) */ extern \"C\" void r2_qjob_list(ppu_context* ctx);   /* + R2: frame query jobs off the water/c91a job list (stubs.cpp, R2_QJOB_LIST2) */",
      "void func_006B8A58(ppu_context* ctx) {",
-     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_emit(ctx, 0x006B8A58U);   /* R2: FIFO-diff emitter entry */"
+     "        if (__builtin_expect(g_r2fd_on, 0)) r2fd_emit(ctx, 0x006B8A58U);   /* R2: FIFO-diff emitter entry */",
+     "        r2_qjob_list(ctx);"
     ]
    }
   ],

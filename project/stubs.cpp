@@ -3408,6 +3408,28 @@ extern "C" void r2_spin_relax(void)
    is what it polls, so the wait is woken by the SPU store that completes the job instead of
    spinning 128 us laps. Opt-in: R2_JOBWAIT_WAKE=1 installs the hook; unset / 0 = the old spin
    (no in-game soak yet). */
+/* R2: the frame's small query jobs (func_006CD4EC -> 006CD2EC / 006CD150) are spread over job
+   lists n % 3, and func_006CD614 waits on every one of them at the end of the frame. A list's
+   wait completes in queue order (func_0079F4DC: min of the per-SPU done counters >= id), and the
+   water (006CC8B4) and c91a (006CC9E8) jobs, kicked earlier on list 2, take ~12 ms here, so the
+   third of the queries on list 2 held the main thread ~8 ms a frame with the other lanes idle.
+   Their list-2 slots go to list 0/1 (the shorter one) instead; same jobs, same results.
+   R2_QJOB_LIST2=0 = the original assignment. */
+extern "C" void r2_qjob_list(ppu_context* ctx)
+{
+    static const bool on = [] { const char* e = getenv("R2_QJOB_LIST2"); return !(e && e[0] == '0'); }();
+    const uint32_t lr = (uint32_t)ctx->lr;
+    if (!on || (lr != 0x006CD2A0u && lr != 0x006CD4A0u) || (uint32_t)ctx->gpr[4] != 2) return;
+    const uint32_t g = _byteswap_ulong(*(const uint32_t*)(vm_base + 0x00DDE254u));
+    if (!g) return;
+    const uint32_t lists = _byteswap_ulong(*(const uint32_t*)(vm_base + g + 0x40));
+    if (!lists) return;
+    const uint32_t n0 = _byteswap_ulong(*(const uint32_t*)(vm_base + lists + 0 * 0x610 + 0x600));
+    const uint32_t n1 = _byteswap_ulong(*(const uint32_t*)(vm_base + lists + 1 * 0x610 + 0x600));
+    const uint32_t pick = n1 < n0 ? 1u : 0u;
+    if ((pick ? n1 : n0) >= 120) return;          /* list full (128 slots): keep the game's choice */
+    ctx->gpr[4] = pick;
+}
 static int r2_jobwait_watch(void* vctx, uint32_t* lo, uint32_t* hi)
 {
     ppu_context* ctx = (ppu_context*)vctx;
