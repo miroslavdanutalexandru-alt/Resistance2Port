@@ -52,6 +52,7 @@ extern "C" {
 volatile int g_r2pc_paused = 0;                      /* read by stubs.cpp r2_frame_period, debugtools.inc */
 extern volatile int g_port_ui_modal;                 /* libs/input/cellPad.c: game input blocked */
 extern volatile int g_port_audio_mute;               /* libs/audio/cellAudio.c */
+extern "C" volatile int g_r2_freecam;               /* r2_patches.cpp: photo mode free camera (audio muted) */
 extern volatile long g_port_audio_focus_gen;         /* libs/audio/cellAudio.c: focus regained */
 extern volatile long g_savedata_busy;                /* libs/system/cellSaveData.c */
 extern volatile int g_kbm_capture;                   /* cellPad.c: F8 mouse release */
@@ -938,7 +939,7 @@ static void ui_tick(void* hwnd_)
     if (min_pause < 0) { const char* e = getenv("RSX_MIN_PAUSE"); const char* bn = getenv("R2_BENCH"); min_pause = !(e && *e == '0') && !(bn && *bn && !(bn[0] == '0' && !bn[1])); }
     const int min_hold = min_pause && IsIconic(hwnd);
     g_r2pc_paused = (prompt || bg_pause || min_hold || r2x_want_pause()) ? 1 : 0;
-    g_port_audio_mute = (g_r2pc_paused || (!focused && s_bg != BG_RUN)) ? 1 : 0;
+    g_port_audio_mute = (g_r2pc_paused || g_r2_freecam || (!focused && s_bg != BG_RUN)) ? 1 : 0;
     { static int was = 0;
       if (g_r2pc_paused != was) { was = g_r2pc_paused; fprintf(stderr, "[pcport] game %s%c", was ? "paused" : "resumed", 10);
           if (was) ClipCursor(NULL); } }

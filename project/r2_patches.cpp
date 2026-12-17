@@ -593,6 +593,7 @@ static void r2_phys_step_log(double dt0, double dt, double acc, double step)
 /* R2_PHYS_STEP_FILL: on by default when the frame limit is above 30 fps or unlocked
  * (0 = off, 1 = also at 30 fps). Entry of the physics frame func_006F3C64
  * (tools/hooks/r2.json): f1 = physics dt. See r2_physstep.h. */
+extern "C" volatile int g_r2_freecam = 0;   /* photo mode free camera (r2_pcextra.cpp); see r2_freecam_hook */
 extern "C" void r2_phys_dt_hook(ppu_context* ctx)
 {
     static int on = -1, log = 0;
@@ -608,6 +609,7 @@ extern "C" void r2_phys_dt_hook(ppu_context* ctx)
                 on ? "on (physics frames always run at least one step)" : "off");
     }
     if (!on && !log) return;
+    if (g_r2_freecam) return;   /* photo mode free camera: the world stays frozen (no topped-up step) */
     const double scale = (double)u2f(vm_read32(0x012F7308u + 0xA0u));
     double acc = -1.0;
     for (uint32_t g = 0x0134E100u; g <= 0x0134E108u; g += 4) {
@@ -620,4 +622,144 @@ extern "C" void r2_phys_dt_hook(ppu_context* ctx)
     const double dt0 = ctx->fpr[1];
     if (on) ctx->fpr[1] = (double)(float)r2_phys_fill_dt(ctx->fpr[1], acc, R2_PHYS_STEP_S * scale, &debt);
     if (log) r2_phys_step_log(dt0, ctx->fpr[1], acc, R2_PHYS_STEP_S * scale);
+}
+
+/* R2_FREECAM (opt-in, photo mode): a free camera. While on (g_r2_freecam, set by r2_pcextra.cpp's photo
+ * mode) the game keeps running with the game clock's step held at 0.1 ms (r2_freecam_clock), so the scene
+ * keeps being drawn but nothing moves, and the player camera's view matrix is replaced here.
+ * func_0067E5E0 (r3 = frustum, r4 = 4x4 view matrix, row vectors) copies the view to frustum+0xC0,
+ * derives the camera (+0x100), view x projection (+0x180) and the culling planes from it, so culling,
+ * LOD and lighting follow the new camera. The player camera calls it per frame from func_00712A50:
+ * at 0x00712B5C for the scene frustum (camera + 0xD00, view + 0xDC0) and at 0x00712B70 for the
+ * first-person viewmodel frustum (+0x1100, view +0x11C0), which gets the same change, so the gun
+ * stays where the player stands. */
+namespace {
+std::mutex g_fc_mu;
+struct FreeCam {
+    bool have = false;
+    double p[3] = { 0, 0, 0 }, ax[3][3] = {};          /* position, rows right / up / axis (camera = view^-1) */
+    double mv[3] = { 0, 0, 0 }, dyaw = 0, dpitch = 0;   /* pending input */
+    double w0[16] = {}, v1[16] = {};                    /* this frame: the game's camera, our view */
+    bool frame = false; uint32_t scene_m = 0;
+    float clk_min = 0.0f, clk_max = 0.0f; bool clk_saved = false;
+} g_fc;
+bool fc_inv4(const double* m, double* o)
+{
+    double a[4][8];
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 8; c++) a[r][c] = c < 4 ? m[r * 4 + c] : (c - 4 == r ? 1.0 : 0.0);
+    for (int c = 0; c < 4; c++) {
+        int pv = c;
+        for (int r = c + 1; r < 4; r++) if (std::fabs(a[r][c]) > std::fabs(a[pv][c])) pv = r;
+        if (std::fabs(a[pv][c]) < 1e-12) return false;
+        if (pv != c) for (int k = 0; k < 8; k++) std::swap(a[c][k], a[pv][k]);
+        const double d = a[c][c];
+        for (int k = 0; k < 8; k++) a[c][k] /= d;
+        for (int r = 0; r < 4; r++) if (r != c) { const double f = a[r][c]; for (int k = 0; k < 8; k++) a[r][k] -= f * a[c][k]; }
+    }
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) o[r * 4 + c] = a[r][c + 4];
+    return true;
+}
+void fc_mul4(const double* x, const double* y, double* o)
+{
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) {
+        double t = 0; for (int k = 0; k < 4; k++) t += x[r * 4 + k] * y[k * 4 + c]; o[r * 4 + c] = t;
+    }
+}
+void fc_rot(double v[3], const double k[3], double a)
+{
+    const double c = std::cos(a), s = std::sin(a), d = k[0] * v[0] + k[1] * v[1] + k[2] * v[2];
+    const double cr[3] = { k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0] };
+    for (int i = 0; i < 3; i++) v[i] = v[i] * c + cr[i] * s + k[i] * d * (1.0 - c);
+}
+void fc_norm(double v[3])
+{
+    const double l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (l > 1e-9) for (int i = 0; i < 3; i++) v[i] /= l;
+}
+void fc_read(uint32_t m, double* o) { for (int i = 0; i < 16; i++) o[i] = (double)u2f(vm_read32(m + 4u * (uint32_t)i)); }
+void fc_write(uint32_t m, const double* v) { for (int i = 0; i < 16; i++) vm_write32(m + 4u * (uint32_t)i, f2u((float)v[i])); }
+}
+extern "C" void r2_freecam_input(double right, double up, double fwd, double dyaw, double dpitch)
+{
+    std::lock_guard<std::mutex> lk(g_fc_mu);
+    g_fc.mv[0] += right; g_fc.mv[1] += up; g_fc.mv[2] += fwd; g_fc.dyaw += dyaw; g_fc.dpitch += dpitch;
+}
+/* func_0067E4CC entry (tools/hooks/r2.json): sets a frustum (r3) from a camera WORLD matrix (r4: rows right, up,
+ * axis, position): +0x100 = world, +0xC0 = its inverse, then planes. The player camera calls it in pairs, scene
+ * frustum (view+0xD00) then viewmodel (view+0x1100) with the same matrix: from func_00175FD4 (LR 0x0017606C /
+ * 0x00176080) and func_0071ADC0 (LR 0x0071B228 / 0x0071B238). While the free camera is on the scene matrix is
+ * replaced by ours; the viewmodel gets the same change (W_vm' = W_vm * W_game^-1 * W_ours), so the gun stays
+ * where the player stands. Culling, LOD and lighting use these frusta, so they follow the free camera. */
+extern "C" void r2_freecam_hook(ppu_context* ctx)
+{
+    std::lock_guard<std::mutex> lk(g_fc_mu);
+    if (!g_r2_freecam) {
+        g_fc.have = g_fc.frame = false; g_fc.mv[0] = g_fc.mv[1] = g_fc.mv[2] = g_fc.dyaw = g_fc.dpitch = 0.0;
+        return;
+    }
+    const uint32_t lr = (uint32_t)ctx->lr, m = (uint32_t)ctx->gpr[4];
+    if (!m) return;
+    if (lr == 0x00176080u || lr == 0x0071B238u) {   /* viewmodel */
+        if (!g_fc.frame) return;
+        if (m == g_fc.scene_m) { g_fc.frame = false; return; }   /* the same buffer: already ours */
+        double w[16], t[16], o[16];
+        fc_read(m, w); fc_mul4(w, g_fc.v1, t); fc_mul4(t, g_fc.w0, o); fc_write(m, o);
+        g_fc.frame = false;
+        return;
+    }
+    if (lr != 0x0017606Cu && lr != 0x0071B228u) return;
+    double w[16];
+    fc_read(m, w);
+    if (!g_fc.have) {
+        for (int j = 0; j < 3; j++) { for (int i = 0; i < 3; i++) g_fc.ax[j][i] = w[4 * j + i]; fc_norm(g_fc.ax[j]); }
+        g_fc.p[0] = w[12]; g_fc.p[1] = w[13]; g_fc.p[2] = w[14];
+        g_fc.have = true;
+        fprintf(stderr, "[freecam] on at (%.2f, %.2f, %.2f) axis (%.3f, %.3f, %.3f) up (%.3f, %.3f, %.3f)\n", g_fc.p[0], g_fc.p[1], g_fc.p[2],
+                g_fc.ax[2][0], g_fc.ax[2][1], g_fc.ax[2][2], g_fc.ax[1][0], g_fc.ax[1][1], g_fc.ax[1][2]);
+    }
+    double (*ax)[3] = g_fc.ax;
+    if (g_fc.dyaw != 0.0) { const double wy[3] = { 0, 1, 0 }; for (int j = 0; j < 3; j++) fc_rot(ax[j], wy, g_fc.dyaw); }
+    if (g_fc.dpitch != 0.0) {
+        double y2[3] = { ax[1][0], ax[1][1], ax[1][2] }, z2[3] = { ax[2][0], ax[2][1], ax[2][2] };
+        fc_rot(y2, ax[0], g_fc.dpitch); fc_rot(z2, ax[0], g_fc.dpitch);
+        if (std::fabs(z2[1]) < 0.995 && y2[1] * ax[1][1] > 0.0)
+            for (int i = 0; i < 3; i++) { ax[1][i] = y2[i]; ax[2][i] = z2[i]; }
+    }
+    {
+        fc_norm(ax[2]);
+        double d = ax[0][0] * ax[2][0] + ax[0][1] * ax[2][1] + ax[0][2] * ax[2][2];
+        for (int i = 0; i < 3; i++) ax[0][i] -= d * ax[2][i];
+        fc_norm(ax[0]);
+        d = ax[1][0] * ax[2][0] + ax[1][1] * ax[2][1] + ax[1][2] * ax[2][2];
+        const double e = ax[1][0] * ax[0][0] + ax[1][1] * ax[0][1] + ax[1][2] * ax[0][2];
+        for (int i = 0; i < 3; i++) ax[1][i] -= d * ax[2][i] + e * ax[0][i];
+        fc_norm(ax[1]);
+    }
+    for (int i = 0; i < 3; i++) g_fc.p[i] += ax[0][i] * g_fc.mv[0] + ax[1][i] * g_fc.mv[1] + ax[2][i] * g_fc.mv[2];
+    g_fc.mv[0] = g_fc.mv[1] = g_fc.mv[2] = g_fc.dyaw = g_fc.dpitch = 0.0;
+    double w1[16] = { ax[0][0], ax[0][1], ax[0][2], w[3], ax[1][0], ax[1][1], ax[1][2], w[7],
+                      ax[2][0], ax[2][1], ax[2][2], w[11], g_fc.p[0], g_fc.p[1], g_fc.p[2], w[15] };
+    double v0[16];
+    if (!fc_inv4(w, v0)) return;
+    for (int i = 0; i < 16; i++) { g_fc.v1[i] = v0[i]; g_fc.w0[i] = w1[i]; }   /* viewmodel: W_vm * W_game^-1 * W_ours */
+    g_fc.frame = true; g_fc.scene_m = m;
+    fc_write(m, w1);
+}
+/* func_006BFD50 entry (tools/hooks/r2.json): the game clock's update clamps each frame's step to
+ * [+4, +8] (seconds). While the free camera is on both are 0.1 ms, so the world stays still while
+ * it is drawn; the game's own limits come back when it is turned off. */
+extern "C" void r2_freecam_clock(ppu_context* ctx)
+{
+    const uint32_t c = (uint32_t)ctx->gpr[3];
+    if (c != 0x012F7308u) return;   /* the game clock */
+    const uint32_t tiny = f2u(0.0001f);
+    std::lock_guard<std::mutex> lk(g_fc_mu);
+    if (g_r2_freecam) {
+        if (!g_fc.clk_saved) { g_fc.clk_min = u2f(vm_read32(c + 4u)); g_fc.clk_max = u2f(vm_read32(c + 8u)); g_fc.clk_saved = true; }
+        vm_write32(c + 4u, tiny); vm_write32(c + 8u, tiny);
+    } else if (g_fc.clk_saved) {
+        if (vm_read32(c + 4u) == tiny) vm_write32(c + 4u, f2u(g_fc.clk_min));
+        if (vm_read32(c + 8u) == tiny) vm_write32(c + 8u, f2u(g_fc.clk_max));
+        g_fc.clk_saved = false;
+    }
 }

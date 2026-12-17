@@ -1554,6 +1554,34 @@
      "static void func_002C8F4C_body(ppu_context* ctx) {"
     ]
    }
+  ],
+  "func_0067E4CC": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_0067E4CC(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r2_freecam_hook(ppu_context* ctx);   /* R2: photo mode free camera (r2_patches.cpp, R2_FREECAM) */",
+     "void func_0067E4CC(ppu_context* ctx) {",
+     "        r2_freecam_hook(ctx);"
+    ]
+   }
+  ],
+  "func_006BFD50": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006BFD50(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r2_freecam_clock(ppu_context* ctx);   /* R2: game clock held while the free camera flies (r2_patches.cpp) */",
+     "void func_006BFD50(ppu_context* ctx) {",
+     "        r2_freecam_clock(ctx);"
+    ]
+   }
   ]
  },
  "preamble": [],

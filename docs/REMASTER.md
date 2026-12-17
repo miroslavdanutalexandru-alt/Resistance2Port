@@ -16,6 +16,7 @@ The port plays like the PS3 game by default. The **PC remaster** options add thi
 | DualSense adaptive triggers | `PAD_ADAPTIVE_TRIGGERS` | Trigger resistance when firing and aiming (PS5 controller). |
 | **Number keys pick weapons** (new) | `PORT_WEAPON_KEYS` | Key 1 picks the first weapon slot, key 2 the second (Resistance 2 carries two weapons), through the game's own weapon swap. While it's on, whatever `controls.txt` puts on 1 and 2 is unused (by default 1 = grenade type), so give that a new key. See [CONTROLS.md](CONTROLS.md). |
 | Discord status (now with difficulty) | `R2_DISCORD` | Shows the level and the campaign difficulty, e.g. "Chicxulub Crater, Mexico - Hard". Every campaign level shows its place name from the game's own chapter title cards (Holar, San Francisco, Orick, Bryce Canyon, Twin Falls, Chicago, Cocodrie, Chicxulub Crater); co-op and multiplayer maps show their folder name. |
+| **Free camera in photo mode** (new) | `R2_FREECAM` | In photo mode (F7) the game freezes and the camera flies freely: WASD move, Q / E down / up, right mouse button + mouse (or arrow keys) look, Shift fast, Ctrl slow. The game's own camera is moved, so culling, level of detail and lighting follow it. Your gun stays where the player stands. |
 
 ## Looked at, not possible yet
 
@@ -23,7 +24,6 @@ These were researched in the game code. Each one is blocked for the reason given
 
 | Idea | Why not yet |
 |---|---|
-| Free-camera photo mode | F7 photo mode pauses the game and hides the overlays. A free camera needs the game's camera position and matrices, which haven't been decoded. Moving the view in the renderer alone would break the game's culling and lighting. |
 | Longer-lasting shell casings and decals | Their lifetime comes from fixed-size pools (the oldest are reused), not from a timer. Bigger pools means moving game memory, which isn't safe. |
 | Subtitle background box, recolouring the game's own crosshair | The renderer sees the HUD as anonymous textured draws, so subtitles and the crosshair can't be told apart reliably. |
 | Contact shadows, volumetric fog, god rays | They need the sun / main light direction, which hasn't been found in the game's data. |

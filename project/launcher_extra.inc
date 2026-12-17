@@ -112,6 +112,9 @@ static void register_extra_options()
     add_option(SEC_X_DISPLAY, "photo", "Photo mode  (F7)",
                "Press F7 in game to pause and hide the overlays for clean F12 screenshots.",
                LX_ENV("PHOTO"), { {"On", ""}, {"Off", "0"} }, 0);
+    add_option(SEC_X_DISPLAY, "freecam", "Photo mode free camera",
+               "In photo mode (F7) the camera flies freely: WASD move, Q / E down / up, hold the right mouse button and move the mouse (or arrow keys) to look, Shift fast, Ctrl slow. The game stays frozen.",
+               LX_ENV("FREECAM"), { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_X_DISPLAY, "cutscene_skip", "Hold to skip movies",
                "Hold Space, Enter or A for a second to skip a movie.",
                LX_ENV("CUTSCENE_SKIP"), { {"On", ""}, {"Off", "0"} }, 0);

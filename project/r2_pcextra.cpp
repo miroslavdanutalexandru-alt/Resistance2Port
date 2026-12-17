@@ -1972,7 +1972,37 @@ extern "C" int r2x_boot_direct(uint32_t* level, uint32_t* cp, uint32_t toc)
     fprintf(stderr, "[fastboot] direct start: %s not found in the level/checkpoint table (%d levels): front end kept\n", find, nl);
     fflush(stderr);
     return 0;
-}/* R2_PHOTO_HIDE_HUD: 1 = enabled, 2 = enabled and photo mode on (VKR2FrameGen.cpp r2fg_photo_source) */
+}
+/* R2_FREECAM=1 (opt-in): photo mode flies a free camera (r2_patches.cpp r2_freecam_hook) instead of pausing:
+ * the game keeps drawing with its clock frozen (g_r2_freecam), our keys move the camera. */
+static int s_freecam = 0;
+extern "C" volatile int g_r2_freecam;
+extern "C" void r2_freecam_input(double right, double up, double fwd, double dyaw, double dpitch);
+static volatile LONG s_photo_req = 0;   /* debug console "freecam toggle": F7 without focus */
+extern "C" void r2_photo_toggle_request(void) { InterlockedExchange(&s_photo_req, 1); }
+static void freecam_tick(int focused)
+{
+    static ULONGLONG last = 0; static POINT cur0; static int drag = 0;
+    const ULONGLONG t = GetTickCount64();
+    double dt = last ? (double)(t - last) / 1000.0 : 0.0; last = t;
+    if (dt > 0.1) dt = 0.1;
+    if (!g_r2_freecam || !focused) { drag = 0; return; }
+    auto k = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    double sp = 4.0 * dt, rot = 1.6 * dt;   /* m/s, rad/s */
+    if (k(VK_SHIFT)) { sp *= 5.0; rot *= 2.0; }
+    if (k(VK_CONTROL)) { sp *= 0.2; rot *= 0.3; }
+    const double fwd = (k('W') ? 1 : 0) - (k('S') ? 1 : 0), right = (k('D') ? 1 : 0) - (k('A') ? 1 : 0),
+                 up = (k('E') ? 1 : 0) - (k('Q') ? 1 : 0);
+    double dyaw = ((k(VK_RIGHT) ? 1 : 0) - (k(VK_LEFT) ? 1 : 0)) * rot, dpitch = ((k(VK_DOWN) ? 1 : 0) - (k(VK_UP) ? 1 : 0)) * rot;   /* + = look down */
+    if (k(VK_RBUTTON)) {
+        POINT p; GetCursorPos(&p);
+        if (drag) { dyaw += (p.x - cur0.x) * 0.003; dpitch += (p.y - cur0.y) * 0.003; SetCursorPos(cur0.x, cur0.y); }
+        else { cur0 = p; drag = 1; }
+    } else drag = 0;
+    if (fwd || right || up || dyaw || dpitch) r2_freecam_input(right * sp, up * sp, fwd * sp, dyaw, dpitch);
+}
+
+/* R2_PHOTO_HIDE_HUD: 1 = enabled, 2 = enabled and photo mode on (VKR2FrameGen.cpp r2fg_photo_source) */
 extern "C" { volatile int g_port_photo_hud = 0; }
 static void init_once(void)
 {
@@ -1981,6 +2011,8 @@ static void init_once(void)
     opts_init();
     for (auto& o : s_opts) if (o.live) o.live(o.ch[o.run].value);   /* apply the start-up values */
     s_photo_allowed = envi("PHOTO", 1) != 0;
+    s_freecam = s_photo_allowed && envi("FREECAM", 0) != 0;
+    if (s_freecam) LOG("photo mode: free camera on (R2_FREECAM=1): WASD / Q E move, right mouse button + mouse or arrow keys look, Shift fast, Ctrl slow");
     s_photo_hide = s_photo_allowed && envi("PHOTO_HIDE_HUD", 1) != 0;
     g_port_photo_hud = s_photo_hide ? 1 : 0;
     if (envi("DISCORD", 0)) { HANDLE t = CreateThread(NULL, 0, discord_thread, NULL, 0, NULL); if (t) CloseHandle(t); }
@@ -2164,11 +2196,14 @@ extern "C" void r2x_ui_tick(void* hwnd_, int focused, int other_prompt)
 
     /* photo mode */
     { static int was = 0; const int d = focused && (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
-      if (d && !was && s_photo_allowed && !s_open && !other_prompt) {
+      const int req = InterlockedExchange(&s_photo_req, 0) != 0;
+      if (((d && !was) || req) && s_photo_allowed && !s_open && !other_prompt) {
           s_photo_on = !s_photo_on;
+          g_r2_freecam = s_photo_on && s_freecam;
           static int ov_was = 0;
-          if (s_photo_on) { ov_was = r2pf_overlay_get(); r2pf_overlay_set(0); s_msg1 = L"Photo mode"; s_msg2 = L"F12 screenshot    F7 back to the game";
-                            ov_show(2); s_photo_ov = 1; LOG("photo mode on"); }
+          if (s_photo_on) { ov_was = r2pf_overlay_get(); r2pf_overlay_set(0); s_msg1 = L"Photo mode";
+                            s_msg2 = s_freecam ? L"WASD / Q E move, right mouse look, Shift fast, F12 screenshot, F7 back" : L"F12 screenshot    F7 back to the game";
+                            ov_show(2); s_photo_ov = 1; LOG("photo mode on%s", s_freecam ? " (free camera)" : ""); }
           else { r2pf_overlay_set(ov_was); ov_hide(); s_photo_ov = 0; s_release = 1; LOG("photo mode off"); }
       }
       was = d;
@@ -2177,6 +2212,7 @@ extern "C" void r2x_ui_tick(void* hwnd_, int focused, int other_prompt)
     { static ULONGLONG t_on = 0;
       if (s_photo_on && s_photo_ov) { if (!t_on) t_on = now; if (now - t_on > 2000) { ov_hide(); s_photo_ov = 0; } }
       if (!s_photo_on) t_on = 0; }
+    freecam_tick(focused);
 
     /* pause when the controller in use goes away */
     { int conn = 0; xi_raw(&conn);
@@ -2241,7 +2277,7 @@ extern "C" void r2x_ui_tick(void* hwnd_, int focused, int other_prompt)
     crosshair_tick(s_crosshair && focused && on_foot && !s_open && !s_photo_on && !other_prompt);
 
     ov_follow();
-    s_want_pause = s_open || s_photo_on || s_disc_paused;
+    s_want_pause = s_open || (s_photo_on && !g_r2_freecam) || s_disc_paused;
     /* the game gets no input while any of ours is up; released once, when they all end */
     { static int held = 0;
       if (s_open || s_release || s_photo_on || s_disc_paused) { g_port_ui_modal = 1; held = 1; }

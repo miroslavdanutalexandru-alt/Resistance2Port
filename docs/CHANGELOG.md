@@ -5,6 +5,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 
 ## Next release
 
+- **Free camera in photo mode** *(opt-in, `R2_FREECAM`, launcher: Photo mode free camera)*: press F7 and fly the camera around the frozen scene (WASD, Q / E, right mouse button + mouse or arrow keys to look, Shift fast, Ctrl slow), then F12 for the screenshot. The game's own camera is moved, so the world is culled, lit and detailed for the new view. Same as Resistance 3.
 - **Discord status: every campaign level has its place name** *(opt-in, `R2_DISCORD`)*: Orick, Bryce Canyon, the return to Holar and Cocodrie (Bayou) now show the name from the game's own chapter title card instead of the level folder name.
 - **Fewer shader stutters with "Faster start: recent shaders first"** (`R2_PIPE_RECENT`): the list of recently used shaders was saved every 30 s, and the game ends without a final save, so shaders first used in the last half minute of a session were forgotten and froze the picture again at the next start. It is now saved within 3 s (same fix as Resistance 3, where it cut 15 freezes to 1).
 - Vertex data the renderer already copied earlier in the frame is reused when its bytes are unchanged (shared with Resistance 3, where it gives about +2% in Haven; within noise in Resistance 2's heaviest spots). Same picture. `RSX_VTX_REUSE=0` = old.
