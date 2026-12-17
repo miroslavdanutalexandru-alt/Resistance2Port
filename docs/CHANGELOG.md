@@ -5,6 +5,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 
 ## Next release
 
+- **Faster geometry jobs (+1 to +4 fps in busy fights)**: the PC versions of the SPU vertex transform and culling jobs skip their slow overflow-safe math unless a value actually overflows, and then redo just that group the safe way, so the result is bit-identical. Checked on ~600,000 jobs of each kind at Chicxulub with no difference. 1080p, no upscaler, 3 runs each: Bay Area checkpoint 17 45.4 → 48.0 fps (1% low 20 → 30), Scotia 23 48.4 → 49.7, Chicxulub 29 55.5 → 59.2. Always on (part of `R2_NATIVE_JOBS`).
 - **Custom difficulty: enemy damage** (new, opt-in): launcher Advanced › Gameplay › *Enemy damage* (`R2_DIFF_DAMAGE`) multiplies the damage you take (x0.5 to x3) on top of the in-game difficulty.
 - **Fix: Adaptive difficulty Off** (`PORT_DYNDIFF=0`) did nothing: it wrote to memory addresses from an older build. It now pins the game's damage scalar to the chosen difficulty's base (struct 0x00DF7F88, read the way the game's own reset at 0x002BE8EC does).
 - **Test switch for black flashes on AMD GPUs** *(opt-in, `RSX_FP_SAFE=1`)*: 32-bit shader math and NaN / infinity clean-up of shader constants on every GPU, not only NVIDIA. Same frame rate on NVIDIA.

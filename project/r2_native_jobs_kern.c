@@ -12,6 +12,9 @@
 #define NJ_QM 0x3FFF0u
 /* Force the per-op helpers inline: outlined, every __m256 argument goes through memory (Win64 ABI). */
 #define NJ_AI static inline __attribute__((always_inline))
+#ifndef R2NJ_SLOWTEST
+#define R2NJ_SLOWTEST 0 /* offline exactness test: 1 = always take the guarded path */
+#endif
 
 #if defined(__AVX2__)
 /* ---- LS access: LS is the big-endian image; "host form" = the u128 layout
@@ -167,17 +170,50 @@ int r2nj_dd413_xform4(uint8_t* ls, u128* gpr)
         const __m256 x = nj_csflt16(nj_shf_ap(&T3, t52, t53));
         const __m256 y = nj_csflt16(nj_shf_ap(&T4, t52, t53));
         const __m256 z = nj_csflt16(nj_shf_ap(&T5, t52, t53));
-        const __m256 X = nj_fma(z, M[0][2], nj_fma(y, M[0][1], nj_fma(x, M[0][0], M[0][3])));
-        const __m256 Y = nj_fma(z, M[1][2], nj_fma(y, M[1][1], nj_fma(x, M[1][0], M[1][3])));
-        const __m256 Z = nj_fma(z, M[2][2], nj_fma(y, M[2][1], nj_fma(x, M[2][0], M[2][3])));
-        const __m256 W = nj_fma(z, M[3][2], nj_fma(y, M[3][1], nj_fma(x, M[3][0], M[3][3])));
+        __m256 X, Y, Z, W, SX, SY;
+        {
+            /* R2NJ_FASTXF: plain ops, one batched |r| >= FLT_MAX test; any such lane redoes the pair with the
+             * guarded ops below. Without it xf_out's clamp is the identity and the guards never fire: same bits. */
+            const __m256 z0 = _mm256_setzero_ps();
+            const __m256i AB = _mm256_set1_epi32(0x7FFFFFFF);
+#if defined(__FMA__)
+#define NJ_FF(a, b, c) _mm256_add_ps(_mm256_fmadd_ps(a, b, c), z0)
+#else
+#define NJ_FF(a, b, c) _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(a, b), c), z0)
+#endif
+#define NJ_BAD(acc, r) acc = _mm256_max_epu32(acc, _mm256_and_si256(_mm256_castps_si256(r), AB))
+            __m256i bad = _mm256_setzero_si256();
+            X = NJ_FF(z, M[0][2], NJ_FF(y, M[0][1], NJ_FF(x, M[0][0], M[0][3])));
+            Y = NJ_FF(z, M[1][2], NJ_FF(y, M[1][1], NJ_FF(x, M[1][0], M[1][3])));
+            Z = NJ_FF(z, M[2][2], NJ_FF(y, M[2][1], NJ_FF(x, M[2][0], M[2][3])));
+            W = NJ_FF(z, M[3][2], NJ_FF(y, M[3][1], NJ_FF(x, M[3][0], M[3][3])));
+            SX = _mm256_add_ps(_mm256_add_ps(X, W), z0);
+            SY = _mm256_add_ps(_mm256_add_ps(Y, W), z0);
+            /* intermediates of the chains: |final| < FLT_MAX does not imply finite partials */
+            NJ_BAD(bad, NJ_FF(x, M[0][0], M[0][3])); NJ_BAD(bad, NJ_FF(y, M[0][1], NJ_FF(x, M[0][0], M[0][3])));
+            NJ_BAD(bad, NJ_FF(x, M[1][0], M[1][3])); NJ_BAD(bad, NJ_FF(y, M[1][1], NJ_FF(x, M[1][0], M[1][3])));
+            NJ_BAD(bad, NJ_FF(x, M[2][0], M[2][3])); NJ_BAD(bad, NJ_FF(y, M[2][1], NJ_FF(x, M[2][0], M[2][3])));
+            NJ_BAD(bad, NJ_FF(x, M[3][0], M[3][3])); NJ_BAD(bad, NJ_FF(y, M[3][1], NJ_FF(x, M[3][0], M[3][3])));
+            NJ_BAD(bad, X); NJ_BAD(bad, Y); NJ_BAD(bad, Z); NJ_BAD(bad, W); NJ_BAD(bad, SX); NJ_BAD(bad, SY);
+#undef NJ_FF
+#undef NJ_BAD
+            const __m256i hit = _mm256_cmpgt_epi32(bad, _mm256_set1_epi32(0x7F7FFFFE));
+            if (R2NJ_SLOWTEST || __builtin_expect(!_mm256_testz_si256(hit, hit), 0)) {
+                X = nj_fma(z, M[0][2], nj_fma(y, M[0][1], nj_fma(x, M[0][0], M[0][3])));
+                Y = nj_fma(z, M[1][2], nj_fma(y, M[1][1], nj_fma(x, M[1][0], M[1][3])));
+                Z = nj_fma(z, M[2][2], nj_fma(y, M[2][1], nj_fma(x, M[2][0], M[2][3])));
+                W = nj_fma(z, M[3][2], nj_fma(y, M[3][1], nj_fma(x, M[3][0], M[3][3])));
+                SX = nj_fa(X, W);
+                SY = nj_fa(Y, W);
+            }
+        }
         const __m256i Xi = _mm256_castps_si256(X), Yi = _mm256_castps_si256(Y);
         const __m256i Zi = _mm256_castps_si256(Z), Wi = _mm256_castps_si256(W);
         /* selb(fcgt, sum, 0x80000000): sign bit from the second operand */
         const __m256i cx = _mm256_or_si256(_mm256_andnot_si256(SIGN, nj_fcgt(X, W)),
-                                           _mm256_and_si256(SIGN, _mm256_castps_si256(nj_fa(X, W))));
+                                           _mm256_and_si256(SIGN, _mm256_castps_si256(SX)));
         const __m256i cy = _mm256_or_si256(_mm256_andnot_si256(SIGN, nj_fcgt(Y, W)),
-                                           _mm256_and_si256(SIGN, _mm256_castps_si256(nj_fa(Y, W))));
+                                           _mm256_and_si256(SIGN, _mm256_castps_si256(SY)));
         const __m256i cz = _mm256_or_si256(_mm256_andnot_si256(SIGN, nj_fcgt(Z, W)),
                                            _mm256_and_si256(SIGN, Zi));
         const __m256i lo = nj_shf_ap(&L60, Xi, Wi), hi = nj_shf_ap(&L70, Xi, Wi);
@@ -608,10 +644,40 @@ int r2nj_dd413_cull(uint8_t* ls, u128* gpr)
         const __m256 a1 = nj_xf_in(A[1]), a2 = nj_xf_in(A[2]), a3 = nj_xf_in(A[3]);
         const __m256 b1 = nj_xf_in(B[1]), b2 = nj_xf_in(B[2]), b3 = nj_xf_in(B[3]);
         const __m256 c1 = nj_xf_in(C[1]), c2 = nj_xf_in(C[2]), c3 = nj_xf_in(C[3]);
-        const __m256 e1 = nj_fms(b1, c2, nj_fm(b2, c1));
-        const __m256 e2 = nj_fms(b3, c1, nj_fm(b1, c3));
-        const __m256 e3 = nj_fms(b2, c3, nj_fm(b3, c2));
-        const __m256 d = nj_fma(e1, a3, nj_fma(e2, a2, nj_fm(e3, a1)));
+        __m256 d;
+        {
+            /* R2NJ_FASTXF: plain ops + one batched |r| >= FLT_MAX test (see xform4); rare lanes redo the group guarded */
+            const __m256 z0 = _mm256_setzero_ps();
+            const __m256i AB = _mm256_set1_epi32(0x7FFFFFFF);
+#define NJ_Z(v) _mm256_add_ps(v, z0)
+#define NJ_BAD(acc, r) acc = _mm256_max_epu32(acc, _mm256_and_si256(_mm256_castps_si256(r), AB))
+#if defined(__FMA__)
+#define NJ_FMS(a, b, c) NJ_Z(_mm256_fmsub_ps(a, b, c))
+#define NJ_FMA(a, b, c) NJ_Z(_mm256_fmadd_ps(a, b, c))
+#else
+#define NJ_FMS(a, b, c) NJ_Z(_mm256_sub_ps(_mm256_mul_ps(a, b), c))
+#define NJ_FMA(a, b, c) NJ_Z(_mm256_add_ps(_mm256_mul_ps(a, b), c))
+#endif
+            const __m256 m1 = NJ_Z(_mm256_mul_ps(b2, c1)), m2 = NJ_Z(_mm256_mul_ps(b1, c3)), m3 = NJ_Z(_mm256_mul_ps(b3, c2));
+            const __m256 f1 = NJ_FMS(b1, c2, m1), f2 = NJ_FMS(b3, c1, m2), f3 = NJ_FMS(b2, c3, m3);
+            const __m256 g3 = NJ_Z(_mm256_mul_ps(f3, a1));
+            const __m256 g2 = NJ_FMA(f2, a2, g3);
+            d = NJ_FMA(f1, a3, g2);
+            __m256i bad = _mm256_setzero_si256();
+            NJ_BAD(bad, m1); NJ_BAD(bad, m2); NJ_BAD(bad, m3); NJ_BAD(bad, f1); NJ_BAD(bad, f2); NJ_BAD(bad, f3);
+            NJ_BAD(bad, g3); NJ_BAD(bad, g2); NJ_BAD(bad, d);
+#undef NJ_Z
+#undef NJ_BAD
+#undef NJ_FMS
+#undef NJ_FMA
+            const __m256i hit = _mm256_cmpgt_epi32(bad, _mm256_set1_epi32(0x7F7FFFFE));
+            if (R2NJ_SLOWTEST || __builtin_expect(!_mm256_testz_si256(hit, hit), 0)) {
+                const __m256 e1 = nj_fms(b1, c2, nj_fm(b2, c1));
+                const __m256 e2 = nj_fms(b3, c1, nj_fm(b1, c3));
+                const __m256 e3 = nj_fms(b2, c3, nj_fm(b3, c2));
+                d = nj_fma(e1, a3, nj_fma(e2, a2, nj_fm(e3, a1)));
+            }
+        }
         const __m256i drop = _mm256_or_si256(out, _mm256_xor_si256(_mm256_castps_si256(d), flip));
         const uint32_t v = ~(uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(drop)) & 0xFFu;
         const uint32_t m = (uint32_t)((((v * 0x0802ull & 0x22110ull) | (v * 0x8020ull & 0x88440ull)) * 0x10101ull) >> 16) & 0xFFu;   /* bit-reverse: gbh puts triangle 0 in bit 7 */
