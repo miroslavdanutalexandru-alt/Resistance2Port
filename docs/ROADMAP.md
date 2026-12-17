@@ -21,7 +21,7 @@ What's planned after the 0.4.0-beta, roughly in priority order. Nothing here has
 
 ## PC remaster ideas
 
-All opt-in. Done: motion blur, colour grading, HD texture packs, headphone 3D audio, full dynamic range, Sixaxis motion, DualSense adaptive triggers, the handheld preset, **number keys pick weapons** and the **difficulty in the Discord status** (both new). Still open, each with the reason it is blocked: [REMASTER.md](REMASTER.md) (free-camera photo mode, chapter names for every level, contact shadows / fog / god rays, distant animation, subtitle box, reversed-Z, skin shading, longer-lasting casings, ray tracing, two-monitor split-screen).
+All opt-in. Done: motion blur, colour grading, HD texture packs, headphone 3D audio, full dynamic range, Sixaxis motion, DualSense adaptive triggers, the handheld preset, **number keys pick weapons** and the **difficulty and place name of every campaign level in the Discord status** (new). Still open, each with the reason it is blocked: [REMASTER.md](REMASTER.md) (free-camera photo mode, contact shadows / fog / god rays, distant animation, subtitle box, reversed-Z, skin shading, longer-lasting casings, ray tracing, two-monitor split-screen).
 
 ## Features
 

@@ -390,12 +390,15 @@ static std::string level_pretty(bool discord = false)
     if (lv.empty()) return "Starting up";
     if (lv == "lobby" || lv == "frontend" || lv == "mainmenu") return "In the menus";
     const bool campaign = lv.find("_coop") == std::string::npos && lv.find("multiplayer") == std::string::npos;
-    if (discord && lv == "iceland") lv = "Holar, Iceland";
-    else if (discord && lv == "chicxulub") lv = "Chicxulub, Mexico";
+    /* place names from the game's own chapter title cards (core_text_tags: "Orick, California\r\nMarch 16, 1953") */
+    if (discord && (lv == "iceland" || lv == "iceland2")) lv = "Holar, Iceland";
+    else if (discord && lv == "chicxulub") lv = "Chicxulub Crater, Mexico";
     else if (discord && lv == "twin falls") lv = "Twin Falls, Idaho";
     else if (discord && (lv == "chicago" || lv == "downtown_chicago")) lv = "Chicago, Illinois";
     else if (discord && lv == "bay area") lv = "San Francisco, California";
-    else if (discord && lv == "bayou") lv = "Bayou, Louisiana";
+    else if (discord && lv == "bayou") lv = "Cocodrie, Louisiana";
+    else if (discord && lv == "badlands") lv = "Bryce Canyon, Utah";
+    else if (discord && (lv == "scotia" || lv == "scotia ship")) lv = "Orick, California";
     else {
         for (auto& c : lv) if (c == '_') c = ' ';
         bool up = true;
