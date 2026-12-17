@@ -1542,6 +1542,10 @@ static void register_pc_options()
                "The game quietly lowers enemy damage when you die often. Off keeps your chosen difficulty at "
                "full strength.",
                "PORT_DYNDIFF", { {"On  (PS3 original)", ""}, {"Off", "0"} }, 0);
+    add_option(SEC_PC, "diff_dmg", "Enemy damage",
+               "Custom difficulty: multiplies the damage you take on every difficulty (on top of the difficulty "
+               "you pick in the game). Off is the PS3 game. Lower than x1 turns trophies off until restart.",
+               "R2_DIFF_DAMAGE", { {"Off  (PS3 original)", ""}, {"x0.5", "0.5"}, {"x0.75", "0.75"}, {"x1.5", "1.5"}, {"x2", "2"}, {"x3", "3"} }, 0);
     // r2_cheats.cpp: optional single-player cheats (also F9 rows; never online or in a benchmark run)
     add_option(SEC_PC, "cheat_god", "God mode",
                "You cannot die. Trophies are off until the game restarts.",

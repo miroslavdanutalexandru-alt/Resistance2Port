@@ -305,6 +305,60 @@ static void god_death(int god, int ndead)
     was = god && ndead;
 }
 
+/* Custom difficulty: enemy damage multiplier (R2_DIFF_DAMAGE, 0.1-10, opt-in).
+ * Each frame every local player's health (component func_000EBBD0(player), the
+ * one set_hero_health_min func_00034854 uses; measured in game: +0xE0 current,
+ * +0xFC the value after the last hit (regen climbs back from it), +0xF8 the
+ * current cap, +0xDC max) is
+ * compared with last frame; a drop is rescaled to last - drop * mult. Rises
+ * (regen, pickups, respawn) are left alone. A drop that the game already made
+ * lethal stays lethal; a scaled drop never kills by itself (it leaves 1% so the
+ * game's own damage path does the dying on the next hit). */
+struct DiffHp { uint32_t comp; float last; };
+static DiffHp s_dhp[8];
+static float diff_damage(void)
+{
+    static float m = -1.0f;
+    if (m < 0.0f) {
+        const char* e = getenv("R2_DIFF_DAMAGE");
+        m = e && *e ? (float)atof(e) : 0.0f;
+        if (m < 0.1f || m > 10.0f || (m > 0.999f && m < 1.001f)) m = 0.0f;
+        if (m > 0.0f) fprintf(stderr, "[diff] enemy damage x%.2f (R2_DIFF_DAMAGE)\n", m);
+    }
+    return m;
+}
+static float vm_readf(uint32_t a) { uint32_t u = vm_read32(a); float f; memcpy(&f, &u, 4); return f; }
+static void vm_writef(uint32_t a, float f) { uint32_t u; memcpy(&u, &f, 4); vm_write32(a, u); }
+static void diff_player(ppu_context* c, int slot, uint32_t player, float mult)
+{
+    const uint32_t comp = (uint32_t)gcall(c, func_000EBBD0, player);
+    DiffHp& d = s_dhp[slot & 7];
+    if (!comp) { d.comp = 0; return; }
+    const float cur = vm_readf(comp + 0xE0), mx = vm_readf(comp + 0xDC);
+    if (d.comp != comp || !(cur == cur) || mx <= 0.0f) { d.comp = comp; d.last = cur; return; }
+    if (const char* hl = getenv("R2_HEALTH_LOG")) if (hl[0] == '2') {
+        static float prev[0x40];
+        char buf[1024]; int n = 0, ch = 0;
+        for (int k = 0; k < 0x40; k++) {
+            const float f = vm_readf(comp + 0x80 + k * 4);
+            if (f != prev[k]) { ch = 1; if (n < 960) n += snprintf(buf + n, sizeof buf - n, " +%X=%g", 0x80 + k * 4, f); prev[k] = f; }
+        }
+        if (ch) fprintf(stderr, "[hp2] comp 0x%08X%s\n", comp, buf);
+    }
+    if (cur < d.last && cur > 0.0f) {
+        float nv = d.last - (d.last - cur) * mult;
+        if (nv <= 0.0f) nv = mx * 0.01f;
+        if (nv > mx) nv = mx;
+        vm_writef(comp + 0xE0, nv);
+        if (vm_readf(comp + 0xFC) == cur) vm_writef(comp + 0xFC, nv);
+        if (getenv("R2_HEALTH_LOG")) fprintf(stderr, "[hp] %.1f -> %.1f (game %.1f, max %.1f)\n", d.last, nv, cur, mx);
+        d.last = nv;
+        return;
+    }
+    if (cur != d.last && getenv("R2_HEALTH_LOG")) fprintf(stderr, "[hp] %.1f -> %.1f (max %.1f)\n", d.last, cur, mx);
+    d.last = cur;
+}
+
 extern "C" void r2_weapon_keys_frame(ppu_context* ctx);   /* r2_weaponkeys.cpp: PORT_WEAPON_KEYS (benchmark runs too) */
 extern "C" void r2_cheats_frame(ppu_context* ctx)
 {
@@ -324,14 +378,16 @@ extern "C" void r2_cheats_frame(ppu_context* ctx)
     if (cheats_blocked()) return;
     static int hold_was = 0, god_was = 0, restore = 0;
     const int god = g_r2_cheat_god, ammo = g_r2_cheat_ammo, gren = g_r2_cheat_gren;
-    if (god || ammo || gren) block_trophies();
+    const float dmult = god ? 0.0f : diff_damage();
+    if (god || ammo || gren || (dmult > 0.0f && dmult < 1.0f)) block_trophies();
     const int hold = ammo || gren;
     if (hold && !hold_was) { s_nhwm = 0; s_ndiag = 0; s_gdiag = 0; s_diag = 1; }   /* fresh start every time it is turned on */
     hold_was = hold;
     if (god_was && !god) restore = 1;    /* turned off: give back the invulnerability bits (once a player exists) */
     if (god) restore = 0;
     god_was = god;
-    if (!god && !hold && !restore) return;
+    const int hplog = getenv("R2_HEALTH_LOG") != nullptr;
+    if (!god && !hold && !restore && dmult <= 0.0f && !hplog) return;
     if (g_trampoline_fn) return;         /* never expected at function entry; don't disturb it */
 
     static ppu_context save;             /* main thread only */
@@ -358,6 +414,7 @@ extern "C" void r2_cheats_frame(ppu_context* ctx)
             }
             if (ammo) ammo_player(c, player);
             if (gren) grenades_player(player);
+            if (dmult > 0.0f || (hplog && !god)) diff_player(c, np - 1, player, dmult > 0.0f ? dmult : 1.0f);
         }
         gcall(c, func_0071DD34, iter);                    /* next */
     }

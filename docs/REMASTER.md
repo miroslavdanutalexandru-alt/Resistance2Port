@@ -18,6 +18,7 @@ The port plays like the PS3 game by default. The **PC remaster** options add thi
 | **Number keys pick weapons** (new) | `PORT_WEAPON_KEYS` | Key 1 picks the first weapon slot, key 2 the second (Resistance 2 carries two weapons), through the game's own weapon swap. While it's on, whatever `controls.txt` puts on 1 and 2 is unused (by default 1 = grenade type), so give that a new key. See [CONTROLS.md](CONTROLS.md). |
 | Discord status (now with difficulty) | `R2_DISCORD` | Shows the level and the campaign difficulty, e.g. "Chicxulub Crater, Mexico - Hard". Every campaign level shows its place name from the game's own chapter title cards (Holar, San Francisco, Orick, Bryce Canyon, Twin Falls, Chicago, Cocodrie, Chicxulub Crater); co-op and multiplayer maps show their folder name. |
 | **Free camera in photo mode** (new) | `R2_FREECAM` | In photo mode (F7) the game freezes and the camera flies freely: WASD move, Q / E down / up, right mouse button + mouse (or arrow keys) look, Shift fast, Ctrl slow. The game's own camera is moved, so culling, level of detail and lighting follow it. Your gun stays where the player stands. |
+| **Custom difficulty: enemy damage** (new) | `R2_DIFF_DAMAGE` | Advanced › Gameplay › *Enemy damage*: x0.5 to x3 of the damage you take, on any difficulty. |
 
 ## Looked at, not possible yet
 
