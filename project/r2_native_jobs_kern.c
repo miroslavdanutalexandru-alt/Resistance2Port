@@ -751,6 +751,78 @@ NJ_AI void nj_st2(uint8_t* ls, uint32_t a0, uint32_t a1, __m256i v)
     _mm_storeu_si128((__m128i*)(ls + (a1 & NJ_QM)), _mm256_extracti128_si256(r, 1));
 }
 #include "r2_native_jobs_fft.inc"
+/* 7db0 (img 216 water) 0x75C0: in-place complex multiply, software-pipelined.
+ * Per 32-byte chunk k (A at $r3 + 32k, B at $r4 + 32k): with the shufb
+ * controls at 0x3A960..0x3A990 (Q18, Q17, Q16, Q15)
+ *   b6 = shuf(B0,B1,Q17) b10 = shuf(B0,B1,Q18) a22 = shuf(A0,A1,Q18) a9 = shuf(A0,A1,Q17)
+ *   s8 = a22*b6  s7 = a22*b10  s19 = fma(a9,b10,s8)  s20 = fnms(a9,b6,s7)
+ *   A0 <- shuf(s20,s19,Q16)  A1 <- shuf(s20,s19,Q15)
+ * for chunks 0..n-1, n = $r5 / 4. The pipeline also loads chunks n and n+1
+ * and leaves chunk n's partial values / chunk n-1's outputs in registers:
+ * reproduced exactly. Two chunks per ymm. */
+int r2nj_7db0_cmul_75c0(uint8_t* ls, u128* gpr)
+{
+    const uint32_t p3 = gpr[3]._u32[0], p4 = gpr[4]._u32[0], c5 = gpr[5]._u32[0];
+    if (c5 == 0 || (c5 & 3u) || c5 > 0x40000u) return 0;
+    const uint32_t n = c5 / 4u;
+    const uint64_t span = 32ull * (n + 2u);
+    if ((uint64_t)(p3 & ~15u) + span > R2NJ_LS_SIZE || (uint64_t)(p4 & ~15u) + span > R2NJ_LS_SIZE) return 0;
+    const uint32_t a3 = p3 & ~15u, a4 = p4 & ~15u;
+    /* in place: stores hit A chunks 0..n-1 only; A chunk j is read before its own
+     * store in both versions, so only B reads can see a reordered store -- need
+     * the written range clear of B's read range (or B == A exactly) */
+    if (a3 != a4 && a3 < a4 + span && a4 < a3 + 32ull * n) return 0;
+    /* the controls are loaded once before any store, in the lifted code too */
+    const __m128i q18 = nj_ldq(ls, 0x3A960u), q17 = nj_ldq(ls, 0x3A970u),
+                  q16 = nj_ldq(ls, 0x3A980u), q15 = nj_ldq(ls, 0x3A990u);
+    nj_wperm K17, K18, K16, K15;
+    if (!nj_wperm_mk(&K17, q17) || !nj_wperm_mk(&K18, q18) || !nj_wperm_mk(&K16, q16) || !nj_wperm_mk(&K15, q15))
+        return 0;
+    __m128i r6 = _mm_setzero_si128(), r10 = r6, r22 = r6, r9 = r6, r8 = r6, r7 = r6, r19 = r6, r20 = r6, r21 = r6, r23 = r6;
+    for (uint32_t k = 0; k <= n; k += 2) {
+        const uint32_t x0 = a3 + 32u * k, x1 = x0 + 32u, y0 = a4 + 32u * k, y1 = y0 + 32u;
+        const __m256 B0 = _mm256_castsi256_ps(nj_ld2(ls, y0, y1)), B1 = _mm256_castsi256_ps(nj_ld2(ls, y0 + 16u, y1 + 16u));
+        const __m256 A0 = _mm256_castsi256_ps(nj_ld2(ls, x0, x1)), A1 = _mm256_castsi256_ps(nj_ld2(ls, x0 + 16u, x1 + 16u));
+        const __m256 b6 = nj_wperm_ap(&K17, B0, B1), b10 = nj_wperm_ap(&K18, B0, B1);
+        const __m256 a22 = nj_wperm_ap(&K18, A0, A1), a9 = nj_wperm_ap(&K17, A0, A1);
+        const __m256 b6i = nj_in(_mm256_castps_si256(b6)), b10i = nj_in(_mm256_castps_si256(b10));
+        const __m256 a22i = nj_in(_mm256_castps_si256(a22)), a9i = nj_in(_mm256_castps_si256(a9));
+        const __m256 s8 = njf_fm(a22i, b6i), s7 = njf_fm(a22i, b10i);
+        const __m256 s19 = njf_fma(a9i, b10i, s8), s20 = njf_fnms(a9i, b6i, s7);
+        const __m256 o23 = nj_wperm_ap(&K16, s20, s19), o21 = nj_wperm_ap(&K15, s20, s19);
+        /* lane h of every ymm = chunk k + h */
+        for (uint32_t h = 0; h < 2; h++) {
+            const uint32_t c = k + h;
+#define NJ_L(v) (h ? _mm256_extracti128_si256(_mm256_castps_si256(v), 1) : _mm256_castsi256_si128(_mm256_castps_si256(v)))
+            if (c < n) {
+                const uint32_t xa = a3 + 32u * c;
+                _mm_storeu_si128((__m128i*)(ls + (xa & NJ_QM)), _mm_shuffle_epi8(NJ_L(o23), nj_wswap128()));
+                _mm_storeu_si128((__m128i*)(ls + ((xa + 16u) & NJ_QM)), _mm_shuffle_epi8(NJ_L(o21), nj_wswap128()));
+                if (c == n - 1u) { r20 = NJ_L(s20); r21 = NJ_L(o21); r23 = NJ_L(o23); }
+            } else if (c == n) {
+                /* register values are the raw shuffles (not the nj_in forms) */
+                r6 = NJ_L(b6); r10 = NJ_L(b10); r22 = NJ_L(a22); r9 = NJ_L(a9);
+                r8 = NJ_L(s8); r7 = NJ_L(s7); r19 = NJ_L(s19);
+            }
+#undef NJ_L
+        }
+    }
+    const uint32_t xe = a3 + 32u * (n + 1u), ye = a4 + 32u * (n + 1u);
+    const __m128i r14 = nj_ldq(ls, ye), r13 = nj_ldq(ls, ye + 16u), r11 = nj_ldq(ls, xe), r12 = nj_ldq(ls, xe + 16u);
+    const __m128i d3 = _mm_set1_epi32((int)(32u * (n + 1u)));
+    const __m128i v3 = _mm_add_epi32(_mm_loadu_si128((const __m128i*)gpr[3]._u32), d3);
+    _mm_storeu_si128((__m128i*)gpr[2]._u32, _mm_sub_epi32(v3, _mm_set1_epi32(32)));
+    _mm_storeu_si128((__m128i*)gpr[3]._u32, v3);
+    _mm_storeu_si128((__m128i*)gpr[4]._u32, _mm_add_epi32(_mm_loadu_si128((const __m128i*)gpr[4]._u32), d3));
+    _mm_storeu_si128((__m128i*)gpr[5]._u32, _mm_sub_epi32(_mm_loadu_si128((const __m128i*)gpr[5]._u32), _mm_set1_epi32((int)c5)));
+#define NJ_SR(r, v) _mm_storeu_si128((__m128i*)gpr[r]._u32, v)
+    NJ_SR(6, r6); NJ_SR(7, r7); NJ_SR(8, r8); NJ_SR(9, r9); NJ_SR(10, r10); NJ_SR(11, r11); NJ_SR(12, r12);
+    NJ_SR(13, r13); NJ_SR(14, r14); NJ_SR(15, q15); NJ_SR(16, q16); NJ_SR(17, q17); NJ_SR(18, q18);
+    NJ_SR(19, r19); NJ_SR(20, r20); NJ_SR(21, r21); NJ_SR(22, r22); NJ_SR(23, r23);
+#undef NJ_SR
+    return 1;
+}
+#define R2NJ_7DB0_CMUL_OUTREGS 0x0000000000FFFFFCULL
 #else
 int r2nj_4154_fft_4d88(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 int r2nj_4154_fft_4430(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
@@ -760,6 +832,7 @@ int r2nj_7db0_fft_4d88(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; 
 int r2nj_7db0_fft_4430(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 int r2nj_7db0_fft_4030(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 int r2nj_7db0_fft_47b0(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
+int r2nj_7db0_cmul_75c0(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 #endif
 
 /* ======================================================================
@@ -869,6 +942,7 @@ int r2nj_7db0_fft_4d88(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; 
 int r2nj_7db0_fft_4430(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 int r2nj_7db0_fft_4030(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 int r2nj_7db0_fft_47b0(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
+int r2nj_7db0_cmul_75c0(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 uint32_t r2nj_4154_compact_ls(uint8_t* ls, uint32_t base, uint32_t end) { (void)ls; (void)base; (void)end; return 0; }
 int r2nj_c91a_mark(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 #endif
@@ -933,6 +1007,7 @@ static int nj_kernel_run(int k, uint8_t* ls, u128* gpr)
     case R2NJ_K_7DB0_FFT_ROW:  return r2nj_7db0_fft_4430(ls, gpr);
     case R2NJ_K_7DB0_FFT_ROW0: return r2nj_7db0_fft_4030(ls, gpr);
     case R2NJ_K_7DB0_FFT_COL0: return r2nj_7db0_fft_47b0(ls, gpr);
+    case R2NJ_K_7DB0_CMUL:     return r2nj_7db0_cmul_75c0(ls, gpr);
     default:                  return 0;
     }
 }
@@ -984,12 +1059,12 @@ const char* r2nj_kernel_name(int k)
 {
     static const char* const n[R2NJ_K_COUNT] = { "dd413_xform4", "edge_zlib", "7db0_grad", "7db0_upblend", "4154_phasor", "dd413_cull", "029d_memcpy", "rawb_memset",
                                                         "4154_fft_col", "4154_fft_row", "4154_fft_row0", "4154_fft_col0", "4154_compact", "delay_48f0", "c91a_mark",
-                                                        "7db0_fft_col", "7db0_fft_row", "7db0_fft_row0", "7db0_fft_col0" };
+                                                        "7db0_fft_col", "7db0_fft_row", "7db0_fft_row0", "7db0_fft_col0", "7db0_cmul" };
     return (unsigned)k < R2NJ_K_COUNT ? n[k] : "?";
 }
 uint32_t r2nj_kernel_entry(int k)
 {
-    static const uint32_t e[R2NJ_K_COUNT] = { 0x4030u, 0x8240u, 0x9440u, 0xAC48u, 0x81C0u, 0x42E0u, 0x1DF90u, 0x13AE8u, 0x4D88u, 0x4430u, 0x4030u, 0x47B0u, 0x9CBCu, 0x48F0u, 0x93B0u, 0x4D88u, 0x4430u, 0x4030u, 0x47B0u };
+    static const uint32_t e[R2NJ_K_COUNT] = { 0x4030u, 0x8240u, 0x9440u, 0xAC48u, 0x81C0u, 0x42E0u, 0x1DF90u, 0x13AE8u, 0x4D88u, 0x4430u, 0x4030u, 0x47B0u, 0x9CBCu, 0x48F0u, 0x93B0u, 0x4D88u, 0x4430u, 0x4030u, 0x47B0u, 0x75C0u };
     return (unsigned)k < R2NJ_K_COUNT ? e[k] : 0;
 }
 /* No caller reads a volatile register these routines leave behind
@@ -1020,6 +1095,7 @@ uint64_t r2nj_kernel_outregs(int k)
     case R2NJ_K_7DB0_FFT_ROW:  return R2NJ_7DB0_FFT_4430_OUTREGS;
     case R2NJ_K_7DB0_FFT_ROW0: return R2NJ_7DB0_FFT_4030_OUTREGS;
     case R2NJ_K_7DB0_FFT_COL0: return R2NJ_7DB0_FFT_47B0_OUTREGS;
+    case R2NJ_K_7DB0_CMUL:     return R2NJ_7DB0_CMUL_OUTREGS;
 #endif
     default: return 0;
     }

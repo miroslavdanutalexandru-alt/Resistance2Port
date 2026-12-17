@@ -5,6 +5,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 
 ## Next release
 
+- **Water job complex multiply on PC**: the water job's per-frame complex multiply (0x75C0) now also runs as AVX2 code, checked exact on ~55,000 calls. Water job ~0.2 ms shorter at Bay Area checkpoint 17 (5 runs each); fps change within noise. Part of `R2_NATIVE_JOBS_WATER`.
 - **Faster water simulation (+3 fps in Bay Area)**: the water job's FFT stages (the SPU job the frame waits on longest) now run as AVX2 code on PC, generated from the same lifted code as the ocean job's and checked byte-exact on every call of a test run (~70,000 calls, no difference). 1080p, no upscaler, 3 runs each: Bay Area checkpoint 17 48.0 → 51.1 fps (1% low 29 → 33), water job 8.8 → 7.4 ms. Always on (part of `R2_NATIVE_JOBS` / `R2_NATIVE_JOBS_WATER`).
 - **Faster geometry jobs (+1 to +4 fps in busy fights)**: the PC versions of the SPU vertex transform and culling jobs skip their slow overflow-safe math unless a value actually overflows, and then redo just that group the safe way, so the result is bit-identical. Checked on ~600,000 jobs of each kind at Chicxulub with no difference. 1080p, no upscaler, 3 runs each: Bay Area checkpoint 17 45.4 â†’ 48.0 fps (1% low 20 â†’ 30), Scotia 23 48.4 â†’ 49.7, Chicxulub 29 55.5 â†’ 59.2. Always on (part of `R2_NATIVE_JOBS`).
 - **Custom difficulty: enemy damage** (new, opt-in): launcher Advanced â€º Gameplay â€º *Enemy damage* (`R2_DIFF_DAMAGE`) multiplies the damage you take (x0.5 to x3) on top of the in-game difficulty.
