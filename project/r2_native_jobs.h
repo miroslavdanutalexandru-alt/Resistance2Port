@@ -57,6 +57,10 @@
  *   R2NJ_K_7DB0_CMUL      7db0 0x75C0 (bit 19): software-pipelined in-place complex
  *                         multiply (2 chunks of 8 floats per ymm, final register
  *                         state reproduced). On by default, part of the water group.
+ *   R2NJ_K_C91A_6220      c91a 0x6220 (bit 20): grid fill (5 fma positions -> sign-bit cell code,
+ *                         masked byte merge per row). The lifted function with rows 0..n-2 of each
+ *                         inner loop done in AVX2 (gen_c91a.py); the last row runs the lifted ops.
+ *                         On by default with the c91a switch (R2_NATIVE_JOBS_C91A).
  *   Kernel bits 0..6 and 8..12 are on by default: byte-exact on the offline
  *   fuzz (tools/native_jobs_test: lifted vs native, whole LS + registers;
  *   dd413 0x4030 also on replayed real inputs; bit 6, the 029d memcpy at
@@ -140,6 +144,7 @@ enum {
     R2NJ_K_7DB0_FFT_ROW0,    /* 7db0 0x4030 */
     R2NJ_K_7DB0_FFT_COL0,    /* 7db0 0x47B0 */
     R2NJ_K_7DB0_CMUL,        /* 7db0 0x75C0: in-place complex multiply */
+    R2NJ_K_C91A_6220,        /* c91a (img 225) 0x6220: grid fill rows (gen_c91a.py) */
     R2NJ_K_COUNT
 };
 
@@ -175,6 +180,7 @@ int r2nj_7db0_fft_4030(uint8_t* ls, u128* gpr);
 int r2nj_7db0_fft_47b0(uint8_t* ls, u128* gpr);
 int r2nj_7db0_cmul_75c0(uint8_t* ls, u128* gpr);
 int r2nj_c91a_mark(uint8_t* ls, u128* gpr);
+int r2nj_c91a_6220(uint8_t* ls, u128* gpr);
 /* 4154 0x9CBC compaction: LS word base + 4i = word base + 8i for
  * i = 0 .. k-1, k = (end - base) / 8 - 1 (the lifted loop then runs its
  * last iteration itself). Returns k, or 0 = declined (nothing written). */

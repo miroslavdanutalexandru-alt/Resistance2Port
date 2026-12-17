@@ -4,6 +4,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 [RELEASE_HISTORY.md](RELEASE_HISTORY.md); every switch is explained in [SETTINGS.md](SETTINGS.md).
 
 ## Next release
+- R2: the water-grid SPU job's row fill (c91a 0x6220) now runs as native AVX2 code (byte-exact: in-game self-check 140/140). Part of the native water-grid switch (on by default). Small gain (under 0.3 ms per frame on that job).
 
 - **Faster grid job (+1.7 fps in Bay Area)**: the native PC version of the grid-marking step (job c91a, 0x93B0) is now on by default after checking exact on every call in game. Bay Area checkpoint 17, 4 runs each: 51.2 -> 52.9 fps, job 5.85 -> 5.18 ms. `R2_NATIVE_JOBS_C91A=0` turns it off.
 - **Water job complex multiply on PC**: the water job's per-frame complex multiply (0x75C0) now also runs as AVX2 code, checked exact on ~55,000 calls. Water job ~0.2 ms shorter at Bay Area checkpoint 17 (5 runs each); fps change within noise. Part of `R2_NATIVE_JOBS_WATER`.

@@ -823,7 +823,9 @@ int r2nj_7db0_cmul_75c0(uint8_t* ls, u128* gpr)
     return 1;
 }
 #define R2NJ_7DB0_CMUL_OUTREGS 0x0000000000FFFFFCULL
+#include "r2_native_jobs_c91a.inc"
 #else
+int r2nj_c91a_6220(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 int r2nj_4154_fft_4d88(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 int r2nj_4154_fft_4430(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 int r2nj_4154_fft_4030(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
@@ -945,6 +947,7 @@ int r2nj_7db0_fft_47b0(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; 
 int r2nj_7db0_cmul_75c0(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 uint32_t r2nj_4154_compact_ls(uint8_t* ls, uint32_t base, uint32_t end) { (void)ls; (void)base; (void)end; return 0; }
 int r2nj_c91a_mark(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
+int r2nj_c91a_6220(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 #endif
 
 /* ======================================================================
@@ -1008,6 +1011,7 @@ static int nj_kernel_run(int k, uint8_t* ls, u128* gpr)
     case R2NJ_K_7DB0_FFT_ROW0: return r2nj_7db0_fft_4030(ls, gpr);
     case R2NJ_K_7DB0_FFT_COL0: return r2nj_7db0_fft_47b0(ls, gpr);
     case R2NJ_K_7DB0_CMUL:     return r2nj_7db0_cmul_75c0(ls, gpr);
+    case R2NJ_K_C91A_6220:     return r2nj_c91a_6220(ls, gpr);
     default:                  return 0;
     }
 }
@@ -1059,12 +1063,12 @@ const char* r2nj_kernel_name(int k)
 {
     static const char* const n[R2NJ_K_COUNT] = { "dd413_xform4", "edge_zlib", "7db0_grad", "7db0_upblend", "4154_phasor", "dd413_cull", "029d_memcpy", "rawb_memset",
                                                         "4154_fft_col", "4154_fft_row", "4154_fft_row0", "4154_fft_col0", "4154_compact", "delay_48f0", "c91a_mark",
-                                                        "7db0_fft_col", "7db0_fft_row", "7db0_fft_row0", "7db0_fft_col0", "7db0_cmul" };
+                                                        "7db0_fft_col", "7db0_fft_row", "7db0_fft_row0", "7db0_fft_col0", "7db0_cmul", "c91a_6220" };
     return (unsigned)k < R2NJ_K_COUNT ? n[k] : "?";
 }
 uint32_t r2nj_kernel_entry(int k)
 {
-    static const uint32_t e[R2NJ_K_COUNT] = { 0x4030u, 0x8240u, 0x9440u, 0xAC48u, 0x81C0u, 0x42E0u, 0x1DF90u, 0x13AE8u, 0x4D88u, 0x4430u, 0x4030u, 0x47B0u, 0x9CBCu, 0x48F0u, 0x93B0u, 0x4D88u, 0x4430u, 0x4030u, 0x47B0u, 0x75C0u };
+    static const uint32_t e[R2NJ_K_COUNT] = { 0x4030u, 0x8240u, 0x9440u, 0xAC48u, 0x81C0u, 0x42E0u, 0x1DF90u, 0x13AE8u, 0x4D88u, 0x4430u, 0x4030u, 0x47B0u, 0x9CBCu, 0x48F0u, 0x93B0u, 0x4D88u, 0x4430u, 0x4030u, 0x47B0u, 0x75C0u, 0x6220u };
     return (unsigned)k < R2NJ_K_COUNT ? e[k] : 0;
 }
 /* No caller reads a volatile register these routines leave behind
@@ -1096,6 +1100,7 @@ uint64_t r2nj_kernel_outregs(int k)
     case R2NJ_K_7DB0_FFT_ROW0: return R2NJ_7DB0_FFT_4030_OUTREGS;
     case R2NJ_K_7DB0_FFT_COL0: return R2NJ_7DB0_FFT_47B0_OUTREGS;
     case R2NJ_K_7DB0_CMUL:     return R2NJ_7DB0_CMUL_OUTREGS;
+    case R2NJ_K_C91A_6220:     return 0xFFFFFFFFFFFFFBFCull;   /* r2..r79 except r10 (r64+ not checked) */
 #endif
     default: return 0;
     }
