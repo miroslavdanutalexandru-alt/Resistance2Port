@@ -18693,7 +18693,7 @@ index 941c8c5..4742d68 100644
  
  	struct occlusion_data
 diff --git a/rpcs3/Emu/RSX/VK/VKHelpers.cpp b/rpcs3/Emu/RSX/VK/VKHelpers.cpp
-index 1283f5d..b52a732 100644
+index 1283f5d..28d9551 100644
 --- a/rpcs3/Emu/RSX/VK/VKHelpers.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKHelpers.cpp
 @@ -1,4 +1,5 @@
@@ -18743,7 +18743,17 @@ index 1283f5d..b52a732 100644
  		g_drv_emulate_cond_render = (g_cfg.video.relaxed_zcull_sync && !g_render_device->get_conditional_render_support());
  		g_num_processed_frames = 0;
  		g_num_total_frames = 0;
-@@ -254,6 +264,12 @@ namespace vk
+@@ -101,7 +111,8 @@ namespace vk
+ 		const auto gpu_name = gpu.get_name();
+ 
+ 		g_driver_vendor = gpu.get_driver_vendor();
+-		g_chip_class = gpu.get_chip_class();
++		g_chip_class = gpu.get_chip_class();
++		if (const char* e = std::getenv("RSX_FP_SAFE"); e && e[0] == '1') g_drv_sanitize_fp_values = true; // opt-in NaN/Inf constant sanitizing on every vendor
+ 
+ 		switch (g_driver_vendor)
+ 		{
+@@ -254,6 +265,12 @@ namespace vk
  		return !g_render_device->get_unrestricted_depth_range_support() && g_cfg.video.emulate_extended_depth_range;
  	}
  
@@ -65634,7 +65644,7 @@ index e169caa..761147c 100644
  	}
  }
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/device.cpp b/rpcs3/Emu/RSX/VK/vkutils/device.cpp
-index dae7b29..4181137 100644
+index dae7b29..f0dadeb 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/device.cpp
 +++ b/rpcs3/Emu/RSX/VK/vkutils/device.cpp
 @@ -1,5 +1,9 @@
@@ -65657,7 +65667,7 @@ index dae7b29..4181137 100644
  
  		// Core features
  		shader_support_info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
-@@ -101,6 +108,28 @@ namespace vk
+@@ -101,10 +108,33 @@ namespace vk
  			features2.pNext             = &provoking_vertex_info;
  		}
  
@@ -65686,7 +65696,13 @@ index dae7b29..4181137 100644
  		vkGetPhysicalDeviceFeatures2(dev, &features2);
  
  		shader_types_support.allow_float64 = !!features2.features.shaderFloat64;
-@@ -119,6 +148,19 @@ namespace vk
+-		shader_types_support.allow_float16 = !!shader_support_info.shaderFloat16;
++		shader_types_support.allow_float16 = !!shader_support_info.shaderFloat16;
++		if (const char* e = std::getenv("RSX_FP_SAFE"); e && e[0] == '1') shader_types_support.allow_float16 = false; // opt-in: fp32 math (AMD fp16 overflow test)
+ 		shader_types_support.allow_int8    = !!shader_support_info.shaderInt8;
+ 
+ 		custom_border_color_support.supported = !!custom_border_color_info.customBorderColors && !!custom_border_color_info.customBorderColorWithoutFormat;
+@@ -119,6 +149,19 @@ namespace vk
  		optional_features_support.extended_device_fault = !!device_fault_info.deviceFault;
  		optional_features_support.provoking_vertex_last = !!provoking_vertex_info.provokingVertexLast;
  		optional_features_support.shader_draw_parameters = !!shader_draw_parameters_info.shaderDrawParameters;
@@ -65706,7 +65722,7 @@ index dae7b29..4181137 100644
  
  		features = features2.features;
  
-@@ -135,9 +177,24 @@ namespace vk
+@@ -135,9 +178,24 @@ namespace vk
  
  		optional_features_support.shader_stencil_export    = device_extensions.is_supported(VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME);
  		optional_features_support.conditional_rendering    = device_extensions.is_supported(VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME);
@@ -65731,7 +65747,7 @@ index dae7b29..4181137 100644
  #ifdef __APPLE__
  		optional_features_support.portability              = device_extensions.is_supported(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
  #endif
-@@ -203,11 +260,27 @@ namespace vk
+@@ -203,11 +261,27 @@ namespace vk
  
  		VkPhysicalDeviceDescriptorIndexingPropertiesEXT descriptor_indexing_props{};
  		VkPhysicalDeviceMultiDrawPropertiesEXT multidraw_props{};
@@ -65759,7 +65775,7 @@ index dae7b29..4181137 100644
  		if (multidraw_support.supported)
  		{
  			multidraw_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTI_DRAW_PROPERTIES_EXT;
-@@ -218,6 +291,22 @@ namespace vk
+@@ -218,6 +292,22 @@ namespace vk
  		vkGetPhysicalDeviceProperties2(dev, &properties2);
  		props = properties2.properties;
  
@@ -65782,7 +65798,7 @@ index dae7b29..4181137 100644
  		if (descriptor_indexing_support)
  		{
  			if (descriptor_indexing_props.maxUpdateAfterBindDescriptorsInAllPools < 800'000)
-@@ -580,6 +669,16 @@ namespace vk
+@@ -580,6 +670,16 @@ namespace vk
  			requested_extensions.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
  		}
  
@@ -65799,7 +65815,7 @@ index dae7b29..4181137 100644
  		if (pgpu->optional_features_support.shader_stencil_export)
  		{
  			requested_extensions.push_back(VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME);
-@@ -609,6 +708,41 @@ namespace vk
+@@ -609,6 +709,41 @@ namespace vk
  		{
  			requested_extensions.push_back(VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME);
  		}
@@ -65841,7 +65857,7 @@ index dae7b29..4181137 100644
  		
  #ifdef __APPLE__
  		if (pgpu->optional_features_support.portability)
-@@ -871,7 +1005,38 @@ namespace vk
+@@ -871,7 +1006,38 @@ namespace vk
  			device.pNext = &provoking_vertex_info;
  		}
  
@@ -65881,7 +65897,7 @@ index dae7b29..4181137 100644
  		{
  			dump_debug_info(requested_extensions, enabled_features);
  			vk::die_with_error(error);
-@@ -919,6 +1084,7 @@ namespace vk
+@@ -919,6 +1085,7 @@ namespace vk
  
  		if (dev && pgpu)
  		{

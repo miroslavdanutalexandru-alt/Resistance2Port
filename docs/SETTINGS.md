@@ -289,6 +289,7 @@ All of these are in the launcher (on the Display, Graphics, Upscaling & Frame Ge
 
 ## Graphics options
 
+- **AMD black flashes test** (`RSX_FP_SAFE=1`, off by default): does shader math in 32-bit floats instead of the GPU's native 16-bit floats, and cleans invalid numbers (NaN / infinity) out of shader constants as the renderer already does on NVIDIA. For AMD cards that show short whole-screen black flashes during explosions, muzzle flashes or smoke. No cost on an RTX 4090.
 - **Frame rate:** 60 fps by default (the game was 30 fps on PS3). The game's own frame limiter is replaced by a precise PC-side one, the same idea as RPCS3's "Unlock FPS" patch. 30 fps is still available in the launcher.
 - **Display mode:** borderless fullscreen, exclusive fullscreen or windowed, with VSync off / on / adaptive.
 - **Anti-aliasing → NVIDIA DLSS** uses DLSS on GeForce RTX cards and falls back to FSR 3.1 on other GPUs. The DLSS SDK is downloaded by Setup into `tools\dlss` (if that fails, the port still builds without it). The DLSS model follows *DLSS preset* (`RSX_DLSS_PRESET`, see the launcher table): by default the DLSS 4 transformer model on RTX 40/50 and the CNN model on RTX 20/30.
