@@ -710,9 +710,16 @@ int rsx_null_backend_init(u32 width, u32 height, const char* title)
               pcx_winpos_fit(&fp, wk);
           }
           wx = fp.x; wy = fp.y; ww = fp.w; wh = fp.h; } }
+    /* test runs: off every monitor and out of the taskbar, so nothing appears on the player's desktop;
+     * the off-screen position is never saved as the window position */
+    if (start_bg) {
+        s_winpos_on = 0;
+        wx = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64;
+        wy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    }
 
     s_state.hwnd = CreateWindowExA(
-        0, "ps3recomp_null",
+        start_bg ? (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) : 0, "ps3recomp_null",
         title ? title : "ps3recomp",
         nb_win_style() | (start_full || start_bg ? 0 : WS_VISIBLE),
         wx, wy, ww, wh,
