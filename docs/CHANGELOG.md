@@ -6,6 +6,7 @@ Short, plain-language list of what changed in each release. The long, technical 
 ## Next release
 
 - **Custom difficulty: enemy damage** (new, opt-in): launcher Advanced › Gameplay › *Enemy damage* (`R2_DIFF_DAMAGE`) multiplies the damage you take (x0.5 to x3) on top of the in-game difficulty.
+- **Fix: Adaptive difficulty Off** (`PORT_DYNDIFF=0`) did nothing: it wrote to memory addresses from an older build. It now pins the game's damage scalar to the chosen difficulty's base (struct 0x00DF7F88, read the way the game's own reset at 0x002BE8EC does).
 - **Test switch for black flashes on AMD GPUs** *(opt-in, `RSX_FP_SAFE=1`)*: 32-bit shader math and NaN / infinity clean-up of shader constants on every GPU, not only NVIDIA. Same frame rate on NVIDIA.
 - **Longer-lasting bullet holes and scorch marks** *(opt-in, `R2_DECALS=2..8`, launcher: Graphics › PC remaster › Longer-lasting bullet holes)*: the game keeps at most 512 marks and each one fades after about 80 s. With x4 it keeps 2048 for about 5 minutes. Measured at Twin Falls (holding fire for 30 s): the marks were all gone after ~130 s before, and all still there at 150 s with x4. Same frame rate (60 fps at 1080p).
 

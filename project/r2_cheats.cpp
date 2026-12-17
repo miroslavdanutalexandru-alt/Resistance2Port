@@ -337,6 +337,12 @@ static void diff_player(ppu_context* c, int slot, uint32_t player, float mult)
     const float cur = vm_readf(comp + 0xE0), mx = vm_readf(comp + 0xDC);
     if (d.comp != comp || !(cur == cur) || mx <= 0.0f) { d.comp = comp; d.last = cur; return; }
     if (const char* hl = getenv("R2_HEALTH_LOG")) if (hl[0] == '2') {
+        static int nd = 0;
+        if (nd++ % 600 == 0) {
+            fprintf(stderr, "[dd] S 0x00DF7F88:");
+            for (uint32_t k = 0; k < 0x30; k += 4) fprintf(stderr, " %g", vm_readf(0x00DF7F88u + k));
+            fprintf(stderr, "\n");
+        }
         static float prev[0x40];
         char buf[1024]; int n = 0, ch = 0;
         for (int k = 0; k < 0x40; k++) {

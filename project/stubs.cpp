@@ -955,30 +955,35 @@ extern "C" void port_mouselook_pre(uint32_t player)
           if (force > 0 && g == 1) vm_write32(ea, 2);
           else if (force < 0 && g == 2) vm_write32(ea, 1);   /* v163e: PORT_GORE=-1 = reduced gore (A/B test) */
       } }
-    /* v164: dynamic difficulty. func_000108C0 eases the damage scalar d (0x10040654) the longer you
-       spend in a section and the more you die: penalty (0x10179DB0, only ever grows, capped at 3) is
-       subtracted from the difficulty's base d, floored at its minimum (Hard: base 8.5, min 7.0, max 11).
-       The timers persist through Continue, so a long-tested section stays at the floor. From d the
-       game derives 0x10040644 = 1.5^x, 0x10040648/0x1004064C = 0.667^x, 0x10040650 = 2^x, x = (d-5)/5.
-       Default keeps the original behaviour; PORT_DYNDIFF=0 pins d to the selected difficulty's base. */
-    { static int dyn = -1; if (dyn < 0) { const char* e = getenv("PORT_DYNDIFF"); dyn = (e && atoi(e) == 0) ? 0 : 1; }   /* v164b: original behaviour by default; PORT_DYNDIFF=0 pins d */
-      const uint32_t diff = vm_read32(0x1033CB00u);
-      if (!dyn && diff >= 1 && diff <= 4) {
-          const float base = ml_rdf(0x1004052Cu + 56u * diff + 0xCu);   /* per-difficulty table, entry +0xC */
-          const float d = ml_rdf(0x10040654u);
-          if (base > 0.0f && base < 20.0f && (d != base || ml_rdf(0x10179DB0u) != 0.0f)) {
-              const float x0 = (d - 5.0f) / 5.0f, x = (base - 5.0f) / 5.0f;
-              const float m644 = ml_rdf(0x10040644u);
-              ml_wrf(0x10179DB0u, 0.0f);
-              ml_wrf(0x10040654u, base);
-              ml_wrf(0x10040650u, powf(2.0f, x));
-              ml_wrf(0x1004064Cu, powf(0.667f, x));
-              ml_wrf(0x10040648u, powf(0.667f, x));
-              ml_wrf(0x10040644u, m644 * powf(1.5f, x - x0));   /* keeps the co-op factor, if any */
-              static int n = 0;
-              if (r2_diag() && n++ < 50) { FILE* f = fopen("logs\\dyndiff.txt", n == 1 ? "w" : "a");
-                  if (f) { fprintf(f, "t=%llu diff=%u d %.3f -> %.3f\n", GetTickCount64(), diff, d, base); fclose(f); } }
-          } } }
+    /* v164: dynamic difficulty (PORT_DYNDIFF=0 turns it off). The game keeps the damage scalar d
+       at S+8, S = [TOC-0x7FF4] (0x00DF7F88, TOC 0x00D5A204). The level start / checkpoint reset
+       func_002BE8EC sets d = S+0xC = row+0x10, row = [G+0x1F8] + difficulty*0x20, G = [TOC-0x8000],
+       difficulty = [[TOC-0x7FDC]]. func_002BEE54 then eases d down (penalty G+0x1E0, clamped to
+       row+0xC .. row+0x14) and derives S+0x18 = c2^x, S+0x1C = (x<0 ? c4 : c3)^x, S+0x24 = c3^x,
+       S+0x28 = c5^x, x = (d - c0) * c1 (constants in the TOC). Off: d is pinned to the
+       difficulty's base and the four factors recomputed from it. (Before v170 this block used
+       heap addresses from an older build that read 0 here, so Off did nothing.) */
+    { static int dyn = -1; if (dyn < 0) { const char* e = getenv("PORT_DYNDIFF"); dyn = (e && atoi(e) == 0) ? 0 : 1; }
+      if (!dyn) {
+          const uint32_t toc = 0x00D5A204u;
+          const uint32_t S = vm_read32(toc - 0x7FF4u), G = vm_read32(toc - 0x8000u), pd = vm_read32(toc - 0x7FDCu);
+          const uint32_t tbl = G ? vm_read32(G + 0x1F8u) : 0;
+          const uint32_t diff = pd ? vm_read32(pd) : 0xFFFFFFFFu;
+          if (S && tbl && diff < 8) {
+              const float base = ml_rdf(tbl + diff * 0x20u + 0x10u), d = ml_rdf(S + 8u);
+              if (base > 0.0f && base < 20.0f && d != base) {
+                  const float c0 = ml_rdf(toc - 0x7FC4u), c1 = ml_rdf(toc - 0x7FB4u);
+                  const float x = (base - c0) * c1;
+                  ml_wrf(G + 0x1E0u, 0.0f);
+                  ml_wrf(S + 8u, base);
+                  ml_wrf(S + 0xCu, base);
+                  ml_wrf(S + 0x18u, powf(ml_rdf(toc - 0x7FA4u), x));
+                  ml_wrf(S + 0x1Cu, powf(ml_rdf(x < 0.0f ? toc - 0x7F94u : toc - 0x7F9Cu), x));
+                  ml_wrf(S + 0x24u, powf(ml_rdf(toc - 0x7F9Cu), x));
+                  ml_wrf(S + 0x28u, powf(ml_rdf(toc - 0x7F5Cu), x));
+                  static int n = 0;
+                  if (n++ < 20) fprintf(stderr, "[dyndiff] off: difficulty %u, d %.3f -> %.3f\n", diff, d, base);
+              } } } }
     if (!g_ml_mode || !player) return;
     if (port_local_players() > 1) return;   /* split-screen: the mouse is a right stick */
     ml_load();
