@@ -25,12 +25,12 @@ static void* R2NJ_AALLOC(size_t n) { void* p = 0; return posix_memalign(&p, 64, 
 
 extern SPU_THREAD_LOCAL uint32_t g_spu_grp_entry;
 
-#define R2NJ_DEFAULT_MASK 0xF9F7Fu  /* kernels proven byte-exact (bits 0..6, 8..12, 15..19; bit 6 = 029d memcpy, replay-gated on the real img-203 capture; 8..12 = 4154 FFT stages + compaction, 15..18 = the same FFT stages in 7db0, tools/native_jobs_test) */
+#define R2NJ_DEFAULT_MASK 0xFDF7Fu  /* kernels proven byte-exact (bits 0..6, 8..12, 14..19; bit 14 = c91a mark, CHECK_ALL in game 0 BAD; bit 6 = 029d memcpy, replay-gated on the real img-203 capture; 8..12 = 4154 FFT stages + compaction, 15..18 = the same FFT stages in 7db0, tools/native_jobs_test) */
 #define R2NJ_4154_FFT_BITS ((1u << R2NJ_K_4154_FFT_COL) | (1u << R2NJ_K_4154_FFT_ROW) | (1u << R2NJ_K_4154_FFT_ROW0) | (1u << R2NJ_K_4154_FFT_COL0) | \
                             (1u << R2NJ_K_7DB0_FFT_COL) | (1u << R2NJ_K_7DB0_FFT_ROW) | (1u << R2NJ_K_7DB0_FFT_ROW0) | (1u << R2NJ_K_7DB0_FFT_COL0) | (1u << R2NJ_K_7DB0_CMUL))
 #define R2NJ_FILL_BIT (1u << R2NJ_K_RAWB_MEMSET)   /* opt in (R2_NATIVE_JOBS_FILL=1) */
 #define R2NJ_DELAY_BIT (1u << R2NJ_K_DELAY_48F0)   /* opt in (R2_NATIVE_JOBS_DELAY=1) */
-#define R2NJ_C91A_BIT (1u << R2NJ_K_C91A_MARK)   /* opt in (R2_NATIVE_JOBS_C91A=1): fuzz-verified only, no recorded game inputs yet */
+#define R2NJ_C91A_BIT (1u << R2NJ_K_C91A_MARK)   /* on by default (R2_NATIVE_JOBS_C91A=0 turns it off) */
 #define R2NJ_FIRST_CHECKS 8u
 
 static volatile int g_r2nj_en = -1;          /* -1 = not read yet */
