@@ -763,3 +763,62 @@ extern "C" void r2_freecam_clock(ppu_context* ctx)
         g_fc.clk_saved = false;
     }
 }
+
+/* R2_DECALS=<2..8> (opt-in remaster): longer-lasting bullet holes / scorch marks. The level start creates the decal
+ * pool with 512 decals and a 384 KB decal geometry heap (func_005F82E8: li r6,0x200; lis r7,6; bl func_0061A57C;
+ * r4 = level allocator for the 0x80-byte records, r5 = allocator for the heap; allocators are {base, size, used}).
+ * The oldest decal is reused when the pool is full, so marks vanish after a few hundred shots. This multiplies the
+ * count and the heap (at most 4096 decals), only when both allocators have room for the extra memory plus 1 MB;
+ * otherwise the original sizes are kept. */
+static int r2_decals_k(void)
+{
+    static int k = -1;
+    if (k < 0) { const char* e = getenv("R2_DECALS"); k = e && *e ? atoi(e) : 1; if (k < 1) k = 1; if (k > 8) k = 8; }
+    return k;
+}
+extern "C" void r2_decal_pool(ppu_context* ctx, uint64_t* count, uint64_t* bytes)
+{
+    const int k = r2_decals_k();
+    if (k <= 1) return;
+    const uint32_t n = (uint32_t)*count, b = (uint32_t)*bytes;
+    if (n == 0 || n > 4096 || b == 0) return;
+    uint32_t n2 = n * (uint32_t)k; if (n2 > 4096) n2 = 4096;
+    const uint32_t b2 = (uint32_t)((uint64_t)b * n2 / n);
+    const uint32_t ar = (uint32_t)ctx->gpr[4], ah = (uint32_t)ctx->gpr[5];
+    auto room = [](uint32_t a) -> int64_t {
+        if (!a) return -1;
+        const uint32_t size = vm_read32(a + 4), used = vm_read32(a + 8);
+        if (size == 0 || size > 0x20000000u || used > size) return -1;
+        return (int64_t)size - (int64_t)used;
+    };
+    const int64_t rr = room(ar), rh = room(ah);
+    const int64_t needr = (int64_t)(n2 - n) * 0x84 + (n2 >> 3) + 0x100000;
+    const int64_t needh = (int64_t)(b2 - b) + (int64_t)(n2 - n) * 24 + 0x100000;
+    static int said = 0;
+    bool ok = ar == ah ? (rr >= needr + needh) : (rr >= needr && rh >= needh);
+    if (!ok) {
+        if (said++ < 4) fprintf(stderr, "[decals] kept %u decals: level memory free %lld / %lld KB, needed %lld / %lld KB\n", n,
+                                (long long)(rr >> 10), (long long)(rh >> 10), (long long)(needr >> 10), (long long)(needh >> 10));
+        return;
+    }
+    *count = n2; *bytes = b2;
+    if (said++ < 4) fprintf(stderr, "[decals] pool %u -> %u decals, heap %u -> %u KB (level memory free %lld / %lld KB)\n",
+                            n, n2, b >> 10, b2 >> 10, (long long)(rr >> 10), (long long)(rh >> 10));
+}
+
+/* R2_DECALS also slows decal ageing by the same factor (marks fade N times later). func_0061BB58 (decal update) reads
+ * the ticks since its last update from obj+0x1E, adds them to each decal's age (+0x30) and fades / frees the decal once
+ * the age passes its lifetime (+0x38 << 12). The ticks are divided by N here; the remainder is carried per object. */
+extern "C" uint64_t r2_decal_age(uint32_t obj, uint64_t delta)
+{
+    const int k = r2_decals_k();
+    if (k <= 1) return delta;
+    static uint32_t key[8]; static uint32_t rem[8];
+    int i = 0;
+    while (i < 8 && key[i] && key[i] != obj) i++;
+    if (i == 8) i = (int)(obj >> 7) & 7;
+    if (key[i] != obj) { key[i] = obj; rem[i] = 0; }
+    const uint32_t t = (uint32_t)(delta & 0xFFFF) + rem[i];
+    rem[i] = t % (uint32_t)k;
+    return t / (uint32_t)k;
+}

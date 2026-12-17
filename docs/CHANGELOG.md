@@ -5,6 +5,8 @@ Short, plain-language list of what changed in each release. The long, technical 
 
 ## Next release
 
+- **Longer-lasting bullet holes and scorch marks** *(opt-in, `R2_DECALS=2..8`, launcher: Graphics › PC remaster › Longer-lasting bullet holes)*: the game keeps at most 512 marks and each one fades after about 80 s. With x4 it keeps 2048 for about 5 minutes. Measured at Twin Falls (holding fire for 30 s): the marks were all gone after ~130 s before, and all still there at 150 s with x4. Same frame rate (60 fps at 1080p).
+
 - **Free camera in photo mode** *(opt-in, `R2_FREECAM`, launcher: Photo mode free camera)*: press F7 and fly the camera around the frozen scene (WASD, Q / E, right mouse button + mouse or arrow keys to look, Shift fast, Ctrl slow), then F12 for the screenshot. The game's own camera is moved, so the world is culled, lit and detailed for the new view. Same as Resistance 3.
 - **Discord status: every campaign level has its place name** *(opt-in, `R2_DISCORD`)*: Orick, Bryce Canyon, the return to Holar and Cocodrie (Bayou) now show the name from the game's own chapter title card instead of the level folder name.
 - **Fewer shader stutters with "Faster start: recent shaders first"** (`R2_PIPE_RECENT`): the list of recently used shaders was saved every 30 s, and the game ends without a final save, so shaders first used in the last half minute of a session were forgotten and froze the picture again at the next start. It is now saved within 3 s (same fix as Resistance 3, where it cut 15 freezes to 1).

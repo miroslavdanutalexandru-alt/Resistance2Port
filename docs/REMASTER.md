@@ -9,6 +9,7 @@ The port plays like the PS3 game by default. The **PC remaster** options add thi
 | Motion blur | `PORT_MBLUR` (25-100) | Blurs moving parts of the picture. Needs DLSS, DLAA, FSR 3.1 or XeSS anti-aliasing. |
 | Colour grading (LUT) | LUT + strength | Grades the picture with a `.cube` file from the `luts` folder. |
 | HD texture pack | `RSX_TEXTURES_HD` | Loads HD replacement textures from the `textures_hd` folder. |
+| **Longer-lasting bullet holes** (new) | `R2_DECALS` | Bullet holes and scorch marks stay 2-8x longer (PS3: about 80 s) and 2-8x more of them are kept (PS3: 512). The pool only grows when the level has the memory to spare. |
 | Handheld 800p preset | (launcher button) | Battery-friendly settings for handheld PCs. |
 | Headphone 3D audio | `PORT_SPATIAL_AUDIO` | 3D sound on headphones through Windows Sonic, Dolby Atmos or DTS Headphone:X. |
 | Full dynamic range | `PORT_AUDIO_FULL_RANGE` | Keeps loud and quiet sounds apart, so explosions don't pump. |
@@ -24,7 +25,7 @@ These were researched in the game code. Each one is blocked for the reason given
 
 | Idea | Why not yet |
 |---|---|
-| Longer-lasting shell casings and decals | Their lifetime comes from fixed-size pools (the oldest are reused), not from a timer. Bigger pools means moving game memory, which isn't safe. |
+| Longer-lasting shell casings | Casings come from a different pool that hasn't been found yet (bullet holes and scorch marks are done: `R2_DECALS`). |
 | Subtitle background box, recolouring the game's own crosshair | The renderer sees the HUD as anonymous textured draws, so subtitles and the crosshair can't be told apart reliably. |
 | Contact shadows, volumetric fog, god rays | They need the sun / main light direction, which hasn't been found in the game's data. |
 | Full-rate animation for far-away characters | No switch for the distance slow-down has been found. |

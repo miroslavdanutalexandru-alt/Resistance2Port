@@ -1582,6 +1582,54 @@
      "        r2_freecam_clock(ctx);"
     ]
    }
+  ],
+  "func_0061A57C": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_0061A57C(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r2_decal_pool(ppu_context* ctx, uint64_t* count, uint64_t* bytes);   /* R2_DECALS (r2_patches.cpp) */",
+     "void func_0061A57C(ppu_context* ctx) {"
+    ]
+   },
+   {
+    "at": 9,
+    "ctx": "        uint64_t R_7 = ctx->gpr[7];",
+    "rm": [
+     "        uint64_t R_8 = ctx->gpr[8];"
+    ],
+    "add": [
+     "        r2_decal_pool(ctx, &R_6, &R_7);",
+     "        uint64_t R_8 = ctx->gpr[8];"
+    ]
+   }
+  ],
+  "func_0061BB58": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_0061BB58(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" uint64_t r2_decal_age(uint32_t obj, uint64_t delta);   /* R2_DECALS (r2_patches.cpp) */",
+     "void func_0061BB58(ppu_context* ctx) {"
+    ]
+   },
+   {
+    "at": 210,
+    "ctx": "        ctx->gpr[19] = R_19 = vm_read16(R_28 + 0x1E);",
+    "rm": [
+     "        ctx->gpr[12] = R_12 = R_7 + (int64_t)(0x200);"
+    ],
+    "add": [
+     "        ctx->gpr[19] = R_19 = r2_decal_age((uint32_t)R_28, R_19);",
+     "        ctx->gpr[12] = R_12 = R_7 + (int64_t)(0x200);"
+    ]
+   }
   ]
  },
  "preamble": [],
