@@ -10,18 +10,20 @@
 #include <stdlib.h>
 
 #define NJ_QM 0x3FFF0u
+/* Force the per-op helpers inline: outlined, every __m256 argument goes through memory (Win64 ABI). */
+#define NJ_AI static inline __attribute__((always_inline))
 
 #if defined(__AVX2__)
 /* ---- LS access: LS is the big-endian image; "host form" = the u128 layout
  * the lifted code uses (each 32-bit word byte-swapped). ------------------ */
-static inline __m128i nj_wswap128(void)
+NJ_AI __m128i nj_wswap128(void)
 { return _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12); }
-static inline __m128i nj_ldq(const uint8_t* ls, uint32_t a)
+NJ_AI __m128i nj_ldq(const uint8_t* ls, uint32_t a)
 { return _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(ls + (a & NJ_QM))), nj_wswap128()); }
-static inline void nj_stq(uint8_t* ls, uint32_t a, __m128i v)
+NJ_AI void nj_stq(uint8_t* ls, uint32_t a, __m128i v)
 { _mm_storeu_si128((__m128i*)(ls + (a & NJ_QM)), _mm_shuffle_epi8(v, nj_wswap128())); }
 /* two quads (record pair) in one ymm, already in host form */
-static inline __m256i nj_ld2(const uint8_t* ls, uint32_t a0, uint32_t a1)
+NJ_AI __m256i nj_ld2(const uint8_t* ls, uint32_t a0, uint32_t a1)
 {
     const __m256i raw = _mm256_inserti128_si256(
         _mm256_castsi128_si256(_mm_loadu_si128((const __m128i*)(ls + (a0 & NJ_QM)))),
@@ -34,7 +36,7 @@ static inline __m256i nj_ld2(const uint8_t* ls, uint32_t a0, uint32_t a1)
  * (sel & 15) ^ 3 of a (sel bit 4 clear) or b; specials 10x -> 00,
  * 110 -> FF, 111 -> 80. Precomputed into pshufb index / blend / OR masks. */
 typedef struct { __m256i idx, sel, spec; } nj_shf;
-static inline void nj_shf_mk(nj_shf* s, __m128i c)
+NJ_AI void nj_shf_mk(nj_shf* s, __m128i c)
 {
     const __m128i e0m = _mm_set1_epi8((char)0xE0);
     const __m128i hi = _mm_cmplt_epi8(c, _mm_setzero_si128());                  /* 1xxxxxxx: special */
@@ -48,7 +50,7 @@ static inline void nj_shf_mk(nj_shf* s, __m128i c)
     s->sel  = _mm256_broadcastsi128_si256(sb);
     s->spec = _mm256_broadcastsi128_si256(pb);
 }
-static inline __m256i nj_shf_ap(const nj_shf* s, __m256i a, __m256i b)
+NJ_AI __m256i nj_shf_ap(const nj_shf* s, __m256i a, __m256i b)
 {
     return _mm256_or_si256(_mm256_blendv_epi8(_mm256_shuffle_epi8(a, s->idx),
                                               _mm256_shuffle_epi8(b, s->idx), s->sel), s->spec);
@@ -61,8 +63,8 @@ static inline __m256i nj_shf_ap(const nj_shf* s, __m256i a, __m256i b)
  * result has |x| >= FLT_MAX -- bit-exact to the lifted spu_fa/fm/fma.. With
  * the switch off nj_xf_in clamps them (the old behaviour) and the guard's
  * cold path returns the fast result. */
-static inline __m256 nj_xf_in(__m256i x) { return spu__xf8_in(x); }
-static inline __m256 nj_xf_out(__m256 r)
+NJ_AI __m256 nj_xf_in(__m256i x) { return spu__xf8_in(x); }
+NJ_AI __m256 nj_xf_out(__m256 r)
 {
     const __m256 mx = _mm256_set1_ps(3.40282347e+38f);
     return _mm256_min_ps(_mm256_max_ps(_mm256_add_ps(r, _mm256_setzero_ps()),
@@ -70,7 +72,7 @@ static inline __m256 nj_xf_out(__m256 r)
 }
 /* Operands here are xf_out results or csflt results (finite, in range), for
  * which the helper's xf_in is the identity; matrix splats are xf_in'd once. */
-static inline __m256 nj_fma(__m256 a, __m256 b, __m256 c)
+NJ_AI __m256 nj_fma(__m256 a, __m256 b, __m256 c)
 {
 #if defined(__FMA__)
     __m256 r = nj_xf_out(_mm256_fmadd_ps(a, b, c));
@@ -80,9 +82,9 @@ static inline __m256 nj_fma(__m256 a, __m256 b, __m256 c)
     SPU__XF8_3(r, a, b, c, 0, 0);
     return r;
 }
-static inline __m256 nj_fa(__m256 a, __m256 b) { __m256 r = nj_xf_out(_mm256_add_ps(a, b)); SPU__XF8_2(r, a, b, 0); return r; }
+NJ_AI __m256 nj_fa(__m256 a, __m256 b) { __m256 r = nj_xf_out(_mm256_add_ps(a, b)); SPU__XF8_2(r, a, b, 0); return r; }
 /* fcgt: compare keys (zero/denormal = 0, sign-magnitude order) */
-static inline __m256i nj_key(__m256i x)
+NJ_AI __m256i nj_key(__m256i x)
 {
     const __m256i m = _mm256_and_si256(x, _mm256_set1_epi32(0x7FFFFFFF));
     const __m256i dn = _mm256_cmpeq_epi32(_mm256_and_si256(x, _mm256_set1_epi32(0x7F800000)), _mm256_setzero_si256());
@@ -90,18 +92,18 @@ static inline __m256i nj_key(__m256i x)
     const __m256i neg = _mm256_srai_epi32(x, 31);
     return _mm256_sub_epi32(_mm256_xor_si256(mag, neg), neg);
 }
-static inline __m256i nj_fcgt(__m256 a, __m256 b)
+NJ_AI __m256i nj_fcgt(__m256 a, __m256 b)
 { return _mm256_cmpgt_epi32(nj_key(_mm256_castps_si256(a)), nj_key(_mm256_castps_si256(b))); }
 /* csflt(v, 139) = v * 2^-16 as an SPU single (truncated to 24 bits). Exact via
  * double like spu__x_dsf; the common |v| < 2^24 case converts exactly. */
-static inline __m128 nj_csflt16_half(__m128i v)
+NJ_AI __m128 nj_csflt16_half(__m128i v)
 {
     const __m256d d = _mm256_mul_pd(_mm256_cvtepi32_pd(v), _mm256_set1_pd(1.0 / 65536.0));
     const __m256d t = _mm256_castsi256_pd(_mm256_and_si256(_mm256_castpd_si256(d), _mm256_set1_epi64x(~0x1FFFFFFFll)));
     const __m256d tiny = _mm256_cmp_pd(_mm256_andnot_pd(_mm256_set1_pd(-0.0), t), _mm256_set1_pd(1.1754943508222875e-38), _CMP_LT_OQ);
     return _mm256_cvtpd_ps(_mm256_andnot_pd(tiny, t));
 }
-static inline __m256 nj_csflt16(__m256i v)
+NJ_AI __m256 nj_csflt16(__m256i v)
 {
     /* exact in a single (no truncation needed) when |v| <= 2^24 or the low 8
      * bits are 0 (<= 24 significant bits) -- the game's data is int16 << 16 */
@@ -199,9 +201,9 @@ int r2nj_dd413_xform4(uint8_t* ls, u128* gpr)
     return 1;
 }
 /* ---- helpers for the round-2 kernels ----------------------------------- */
-static inline __m256 nj_fs(__m256 a, __m256 b) { __m256 r = nj_xf_out(_mm256_sub_ps(a, b)); SPU__XF8_2(r, a, b, 1); return r; }
-static inline __m256 nj_fm(__m256 a, __m256 b) { __m256 r = nj_xf_out(_mm256_mul_ps(a, b)); SPU__XF8_2(r, a, b, 2); return r; }
-static inline __m256 nj_fms(__m256 a, __m256 b, __m256 c)      /* a*b - c */
+NJ_AI __m256 nj_fs(__m256 a, __m256 b) { __m256 r = nj_xf_out(_mm256_sub_ps(a, b)); SPU__XF8_2(r, a, b, 1); return r; }
+NJ_AI __m256 nj_fm(__m256 a, __m256 b) { __m256 r = nj_xf_out(_mm256_mul_ps(a, b)); SPU__XF8_2(r, a, b, 2); return r; }
+NJ_AI __m256 nj_fms(__m256 a, __m256 b, __m256 c)      /* a*b - c */
 {
 #if defined(__FMA__)
     __m256 r = nj_xf_out(_mm256_fmsub_ps(a, b, c));
@@ -214,15 +216,15 @@ static inline __m256 nj_fms(__m256 a, __m256 b, __m256 c)      /* a*b - c */
 /* FFT ops (r2_native_jobs_fft.inc): the lifted fast path without the output
  * clamp (SPU_XF_RZ_TRUST), plus the same guard. */
 #define NJ_FZ(e) _mm256_add_ps((e), _mm256_setzero_ps())
-static inline __m256 njf_fa(__m256 a, __m256 b) { __m256 r = NJ_FZ(_mm256_add_ps(a, b)); SPU__XF8_2(r, a, b, 0); return r; }
-static inline __m256 njf_fs(__m256 a, __m256 b) { __m256 r = NJ_FZ(_mm256_sub_ps(a, b)); SPU__XF8_2(r, a, b, 1); return r; }
-static inline __m256 njf_fm(__m256 a, __m256 b) { __m256 r = NJ_FZ(_mm256_mul_ps(a, b)); SPU__XF8_2(r, a, b, 2); return r; }
-static inline __m256 njf_fma(__m256 a, __m256 b, __m256 c) { __m256 r = NJ_FZ(_mm256_fmadd_ps(a, b, c)); SPU__XF8_3(r, a, b, c, 0, 0); return r; }
-static inline __m256 njf_fms(__m256 a, __m256 b, __m256 c) { __m256 r = NJ_FZ(_mm256_fmsub_ps(a, b, c)); SPU__XF8_3(r, a, b, c, 0, 0x80000000u); return r; }
-static inline __m256 njf_fnms(__m256 a, __m256 b, __m256 c) { __m256 r = NJ_FZ(_mm256_fnmadd_ps(a, b, c)); SPU__XF8_3(r, a, b, c, 0x80000000u, 0); return r; }
-static inline __m256 nj_in(__m256i x) { return nj_xf_in(x); }
+NJ_AI __m256 njf_fa(__m256 a, __m256 b) { __m256 r = NJ_FZ(_mm256_add_ps(a, b)); SPU__XF8_2(r, a, b, 0); return r; }
+NJ_AI __m256 njf_fs(__m256 a, __m256 b) { __m256 r = NJ_FZ(_mm256_sub_ps(a, b)); SPU__XF8_2(r, a, b, 1); return r; }
+NJ_AI __m256 njf_fm(__m256 a, __m256 b) { __m256 r = NJ_FZ(_mm256_mul_ps(a, b)); SPU__XF8_2(r, a, b, 2); return r; }
+NJ_AI __m256 njf_fma(__m256 a, __m256 b, __m256 c) { __m256 r = NJ_FZ(_mm256_fmadd_ps(a, b, c)); SPU__XF8_3(r, a, b, c, 0, 0); return r; }
+NJ_AI __m256 njf_fms(__m256 a, __m256 b, __m256 c) { __m256 r = NJ_FZ(_mm256_fmsub_ps(a, b, c)); SPU__XF8_3(r, a, b, c, 0, 0x80000000u); return r; }
+NJ_AI __m256 njf_fnms(__m256 a, __m256 b, __m256 c) { __m256 r = NJ_FZ(_mm256_fnmadd_ps(a, b, c)); SPU__XF8_3(r, a, b, c, 0x80000000u, 0); return r; }
+NJ_AI __m256 nj_in(__m256i x) { return nj_xf_in(x); }
 /* shufb with a different control in each 128-bit half */
-static inline void nj_shf_mk2(nj_shf* s, __m128i clo, __m128i chi)
+NJ_AI void nj_shf_mk2(nj_shf* s, __m128i clo, __m128i chi)
 {
     nj_shf a, b;
     nj_shf_mk(&a, clo); nj_shf_mk(&b, chi);
@@ -231,29 +233,29 @@ static inline void nj_shf_mk2(nj_shf* s, __m128i clo, __m128i chi)
     s->spec = _mm256_permute2x128_si256(a.spec, b.spec, 0x20);
 }
 /* 32 contiguous LS bytes (two quads) in host form */
-static inline __m256i nj_ld32(const uint8_t* ls, uint32_t a)
+NJ_AI __m256i nj_ld32(const uint8_t* ls, uint32_t a)
 {
     return _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)(ls + (a & NJ_QM))),
                                _mm256_broadcastsi128_si256(nj_wswap128()));
 }
-static inline void nj_st32(uint8_t* ls, uint32_t a, __m256i v)
+NJ_AI void nj_st32(uint8_t* ls, uint32_t a, __m256i v)
 {
     _mm256_storeu_si256((__m256i*)(ls + (a & NJ_QM)), _mm256_shuffle_epi8(v, _mm256_broadcastsi128_si256(nj_wswap128())));
 }
-static inline __m256i nj_bc(const u128* r) { return _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i*)r->_u32)); }
+NJ_AI __m256i nj_bc(const u128* r) { return _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i*)r->_u32)); }
 /* cflts(v, 149) = v * 2^24 truncated, saturating. v is an op result (never
  * denormal), so v * 2^24 is exact unless it is >= 2^31; exponent-255 values
  * (accurate xfloat) saturate like any |v| >= 128 (cvtt gives INT_MIN for the
  * negative ones, the bit compare catches the positive ones). */
-static inline __m256i nj_cflts24(__m256 v)
+NJ_AI __m256i nj_cflts24(__m256 v)
 {
     const __m256i r = _mm256_cvttps_epi32(_mm256_mul_ps(v, _mm256_set1_ps(16777216.0f)));
     const __m256i big = _mm256_cmpgt_epi32(_mm256_castps_si256(v), _mm256_set1_epi32(0x42FFFFFF));
     return _mm256_blendv_epi8(r, _mm256_set1_epi32(0x7FFFFFFF), big);
 }
 /* [lo, hi) overlap of two byte ranges */
-static inline int nj_ovl(int64_t alo, int64_t ahi, int64_t blo, int64_t bhi) { return alo < bhi && blo < ahi; }
-static inline int nj_inls(int64_t lo, int64_t hi) { return lo >= 0 && hi <= (int64_t)R2NJ_LS_SIZE && lo <= hi; }
+NJ_AI int nj_ovl(int64_t alo, int64_t ahi, int64_t blo, int64_t bhi) { return alo < bhi && blo < ahi; }
+NJ_AI int nj_inls(int64_t lo, int64_t hi) { return lo >= 0 && hi <= (int64_t)R2NJ_LS_SIZE && lo <= hi; }
 
 /* ======================================================================
  * 7db0 0x9440 -- water height field -> packed 2-channel s8 gradient map.
@@ -423,7 +425,7 @@ int r2nj_7db0_upblend(uint8_t* ls, u128* gpr)
  *   A = a / 128, B = b / 128 (csflt 155, fm 2^-7: exact), (c, s) = table[idx]
  *   dst[0] = fms(c, A, fm(s, B)) = c*A - s*B,  dst[4] = fma(s, A, fm(c, B)) = s*A + c*B.
  * Declines on unaligned table / dst words, LS wrap and stores into any input. */
-static inline void nj_phasor8(const uint8_t* ls, uint32_t tab, const __m256i idx, const __m256i ab32a,
+NJ_AI void nj_phasor8(const uint8_t* ls, uint32_t tab, const __m256i idx, const __m256i ab32a,
                               const __m256i ab32b, __m256i* w0, __m256i* w4)
 {
     const __m256i bsw = _mm256_broadcastsi128_si256(nj_wswap128());
@@ -517,10 +519,10 @@ static const uint8_t nj_cull_tab[0x70] = {
     0x08,0x09,0x0A,0x0B,0x0C,0x0D,0x0E,0x0F,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,
     0x08,0x09,0x18,0x19,0x0C,0x0D,0x1C,0x1D,0x00,0x01,0x10,0x11,0x04,0x05,0x14,0x15 };
 /* raw (LS byte order) quads */
-static inline __m128i nj_ldr(const uint8_t* ls, uint32_t a) { return _mm_loadu_si128((const __m128i*)(ls + (a & NJ_QM))); }
-static inline void nj_str(uint8_t* ls, uint32_t a, __m128i v) { _mm_storeu_si128((__m128i*)(ls + (a & NJ_QM)), v); }
+NJ_AI __m128i nj_ldr(const uint8_t* ls, uint32_t a) { return _mm_loadu_si128((const __m128i*)(ls + (a & NJ_QM))); }
+NJ_AI void nj_str(uint8_t* ls, uint32_t a, __m128i v) { _mm_storeu_si128((__m128i*)(ls + (a & NJ_QM)), v); }
 /* shufb on raw quads with a data-dependent control */
-static inline __m128i nj_shufb_raw(__m128i a, __m128i b, __m128i c)
+NJ_AI __m128i nj_shufb_raw(__m128i a, __m128i b, __m128i c)
 {
     const __m128i e0m = _mm_set1_epi8((char)0xE0);
     const __m128i hi = _mm_cmplt_epi8(c, _mm_setzero_si128());
@@ -531,11 +533,11 @@ static inline __m128i nj_shufb_raw(__m128i a, __m128i b, __m128i c)
     const __m128i r = _mm_blendv_epi8(_mm_shuffle_epi8(a, ix), _mm_shuffle_epi8(b, ix), _mm_slli_epi16(c, 3));
     return _mm_or_si128(r, spec);
 }
-static inline __m128i nj_selb(__m128i a, __m128i b, __m128i m) { return _mm_or_si128(_mm_andnot_si128(m, a), _mm_and_si128(b, m)); }
+NJ_AI __m128i nj_selb(__m128i a, __m128i b, __m128i m) { return _mm_or_si128(_mm_andnot_si128(m, a), _mm_and_si128(b, m)); }
 typedef struct { __m128i I[3], q3; __m128i V[24]; } nj_cull_grp;
 /* index quads (q0 = the previous group's 4th quad, loaded with it) + the
  * 24 vertex quads of one group */
-static inline void nj_cull_ld(const uint8_t* ls, uint32_t ib, uint32_t r5, __m128i q0, nj_cull_grp* g)
+NJ_AI void nj_cull_ld(const uint8_t* ls, uint32_t ib, uint32_t r5, __m128i q0, nj_cull_grp* g)
 {
     _Alignas(16) uint8_t b[64];
     const uint32_t s = ib & 15u;
@@ -553,7 +555,7 @@ static inline void nj_cull_ld(const uint8_t* ls, uint32_t ib, uint32_t r5, __m12
     }
 }
 /* the 4 words of vertex role r (0..2) of the 8 triangles, host form, lane t = triangle t */
-static inline void nj_cull_soa(const nj_cull_grp* g, int r, __m256i c[4])
+NJ_AI void nj_cull_soa(const nj_cull_grp* g, int r, __m256i c[4])
 {
     __m256i x[4];
     for (int t = 0; t < 4; t++)
@@ -653,7 +655,7 @@ int r2nj_dd413_cull(uint8_t* ls, u128* gpr)
 /* shufb control that moves whole words in order (no special bytes): output
  * word w = word k_w & 3 of a (k_w < 4) or b. Anything else: 0 (decline). */
 typedef struct { __m256i idx; __m256 selb; } nj_wperm;
-static inline int nj_wperm_mk(nj_wperm* p, __m128i c)
+NJ_AI int nj_wperm_mk(nj_wperm* p, __m128i c)
 {
     uint32_t cw[4];
     int32_t ix[8], sb[8];
@@ -673,10 +675,10 @@ static inline int nj_wperm_mk(nj_wperm* p, __m128i c)
     p->selb = _mm256_castsi256_ps(_mm256_loadu_si256((const __m256i*)sb));
     return 1;
 }
-static inline __m256 nj_wperm_ap(const nj_wperm* p, __m256 a, __m256 b)
+NJ_AI __m256 nj_wperm_ap(const nj_wperm* p, __m256 a, __m256 b)
 { return _mm256_blendv_ps(_mm256_permutevar_ps(a, p->idx), _mm256_permutevar_ps(b, p->idx), p->selb); }
 /* host-form ymm -> two quads (low lane at a0, high lane at a1) */
-static inline void nj_st2(uint8_t* ls, uint32_t a0, uint32_t a1, __m256i v)
+NJ_AI void nj_st2(uint8_t* ls, uint32_t a0, uint32_t a1, __m256i v)
 {
     const __m256i r = _mm256_shuffle_epi8(v, _mm256_broadcastsi128_si256(nj_wswap128()));
     _mm_storeu_si128((__m128i*)(ls + (a0 & NJ_QM)), _mm256_castsi256_si128(r));
@@ -730,9 +732,9 @@ uint32_t r2nj_4154_compact_ls(uint8_t* ls, uint32_t base, uint32_t end)
  * The lifted loop re-reads rows / cols / base / A / B / C every iteration;
  * the native one reads them once, so it declines when the grid could
  * overwrite them (0x35340..0x3547F) or run past LS. */
-static inline uint32_t nj_ldw(const uint8_t* ls, uint32_t a)
+NJ_AI uint32_t nj_ldw(const uint8_t* ls, uint32_t a)
 { uint32_t v; memcpy(&v, ls + a, 4); return __builtin_bswap32(v); }
-static inline __m256 nj_bcw(uint32_t w) { return nj_xf_in(_mm256_set1_epi32((int)w)); }
+NJ_AI __m256 nj_bcw(uint32_t w) { return nj_xf_in(_mm256_set1_epi32((int)w)); }
 int r2nj_c91a_mark(uint8_t* ls, u128* gpr)
 {
     const int32_t rows = (int32_t)nj_ldw(ls, 0x353F0u), cols = (int32_t)nj_ldw(ls, 0x353E0u);
